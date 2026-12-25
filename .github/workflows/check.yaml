@@ -1,0 +1,58 @@
+# R CMD check. A push runs Linux and Windows with the current version of R. The full set, with
+# macOS and other versions of R, runs for pull requests and on request:
+#   gh workflow run check.yaml
+# The two sets differ because runs in a private repository count against a monthly allowance,
+# and those on macOS cost the most.
+name: R package checks
+on:
+  push:
+    paths-ignore: ['bench/**', 'README.md']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+jobs:
+  check:
+    name: ${{ matrix.config.os }}, R ${{ matrix.config.r }}
+    strategy:
+      fail-fast: false
+      matrix:
+        config: >-
+          ${{ fromJSON(github.event_name == 'push' && '[
+            {"os": "ubuntu-latest", "r": "release"},
+            {"os": "windows-latest", "r": "release"}
+          ]' || '[
+            {"os": "ubuntu-latest", "r": "release"},
+            {"os": "windows-latest", "r": "release"},
+            {"os": "macos-latest", "r": "release"},
+            {"os": "ubuntu-latest", "r": "devel"},
+            {"os": "ubuntu-latest", "r": "oldrel-1"},
+            {"os": "ubuntu-22.04", "r": "4.1", "deps": "\"hard\"",
+             "args": "c(\"--no-manual\", \"--ignore-vignettes\")", "build": "c(\"--no-manual\", \"--no-build-vignettes\")"}
+          ]') }}
+    runs-on: ${{ matrix.config.os }}
+    timeout-minutes: 45
+    env:
+      R_KEEP_PKG_SOURCE: yes
+      _R_CHECK_FORCE_SUGGESTS_: false
+    steps:
+      - uses: actions/checkout@v7
+      - uses: r-lib/actions/setup-pandoc@v2
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: ${{ matrix.config.r }}
+          use-public-rspm: true
+      # The job for the oldest supported version of R installs required packages only. It also
+      # checks that the tests skip what needs a suggested package.
+      - uses: r-lib/actions/setup-r-dependencies@v2
+        with:
+          dependencies: ${{ matrix.config.deps || '"all"' }}
+          extra-packages: any::rcmdcheck, any::testthat
+      - uses: r-lib/actions/check-r-package@v2
+        with:
+          args: ${{ matrix.config.args || 'c("--no-manual", "--as-cran")' }}
+          build_args: ${{ matrix.config.build || '"--no-manual"' }}
+          error-on: '"warning"'
