@@ -7,3 +7,5 @@
 ^tests/testthat/_snaps$
 ^bench$
 ^\.github$
+^README\.Rmd$
+^data-raw$

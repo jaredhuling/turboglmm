@@ -34,7 +34,7 @@ test_that("emmeans and broom generics work", {
 })
 test_that("the automatic choice of quadrature works with the other functions", {
     set.seed(4); d <- data.frame(id = factor(rep(1:200, each = 2)), x = rnorm(400), z = rnorm(400), h = factor(rep(1:10, 40))); d$y <- rbinom(400, 1, plogis(4 * rnorm(200)[d$id] + d$x))
-    a <- turboglmm(y ~ x + z + (1 | id), d, binomial); a0 <- turboglmm(y ~ 1 + (1 | id), d, binomial); expect_gt(a$nAGQ, 1); expect_output(print(a), "quadrature")
+    a <- turboglmm(y ~ x + z + (1 | id), d, binomial); a0 <- turboglmm(y ~ 1 + (1 | id), d, binomial); expect_gt(a$nAGQ, 1); expect_output(print(a), "Quadrature")
     g <- diagnose(a); expect_true("quadrature" %in% g$check); expect_lt(a$fit$agq_change, 0.05)
     # nested models fitted with different numbers of points are compared with the same number
     l0 <- update(a0, nAGQ = 1); expect_message(t1 <- anova(l0, a), "refitted"); expect_equal(t1$Chisq[2], 2 * (a$loglik - update(a0, nAGQ = a$nAGQ)$loglik), tolerance = 1e-5)

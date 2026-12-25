@@ -60,7 +60,25 @@ confint(robust)
 
 The object returned by `cluster_robust()` contains the new standard errors, and `confint()`, `summary()`, and `anova()` use them in subsequent calculations. These standard errors are justified when the number of clusters is large and can be too small with fewer than about 30 clusters.
 
-## Conditional and marginal predictions
+The function `test_effects()` tests a term of the formula or a contrast by a method that suits the data. The sign-flip score test, based on the work of Hemerik, Goeman, and Finos (2020) and De Santis et al. (2026), is useful when there are few clusters and the variances may be incorrect. It compares the observed score with the values obtained by changing the signs of the contributions of whole clusters.
+
+```{r}
+test_effects(fit, "treated", method = "flip")
+test_effects(fit, "treated", method = "lr")
+```
+
+The help page `?test_effects` describes the five available methods and reports how often each rejected a true hypothesis in simulations.
+
+## Tests and intervals for random effects
+
+A variance cannot be negative, so the hypothesis that it is zero lies on the boundary of the possible values, and the usual chi-squared distribution yields p-values that are too large. The function `test_random()` accounts for this. A profile likelihood interval is a useful complement, because it describes which standard deviations are compatible with the data.
+
+```{r}
+test_random(fit)
+confint(fit, method = "profile", component = "varpar")
+```
+
+## Effects on the probability scale
 
 With a nonlinear link, the probability for a clinic whose random effect is zero differs from the average probability over all clinics. The first describes a typical clinic. The second describes the population of clinics, and it is often the more relevant quantity when a treatment would be used in clinics that were not part of the study.
 
@@ -71,6 +89,16 @@ predict(fit, new, marginal = TRUE, se.fit = TRUE)
 ```
 
 The predictions with `marginal = TRUE` are closer to one half than those with `re.form = NA`, because averaging over the clinics attenuates probabilities toward one half under the logit link. The standard errors account for the estimated variance of the random effects.
+
+These predictions are for patients aged 50. The function `average_effects()` averages over the ages of all patients in the data as well, and compares the averages with and without treatment.
+
+```{r}
+average_predictions(fit, "treated")
+average_effects(fit, "treated")
+average_effects(fit, "treated", compare = "ratio")
+```
+
+The estimated difference is about 5 percentage points, and the confidence interval includes zero as well as the difference of about 10 percentage points that corresponds to the simulation. When the treatment is randomized, this quantity is an estimate of the average treatment effect.
 
 ## Separation
 
@@ -149,6 +177,10 @@ All five responses with a true difference have adjusted p-values below 0.01. One
 
 Fitted models can be used with *emmeans* and *marginaleffects* for contrasts and marginal effects, with *DHARMa* for simulation-based residuals, and with *performance* for the intraclass correlation, the coefficient of determination, and a check of overdispersion. The functions `tidy()` and `glance()` return results as data frames. In *marginaleffects*, the argument `vcov = ~ clinic` requests cluster-robust standard errors, and `marginal = TRUE` averages over the random effects.
 
-## Reference
+## References
+
+De Santis, R., Goeman, J. J., Hemerik, J., Davenport, S., and Finos, L. (2026). Inference in generalized linear models with robustness to misspecified variances. *arXiv preprint* arXiv:2209.13918.
+
+Hemerik, J., Goeman, J. J., and Finos, L. (2020). Robust testing in generalized linear models by sign flipping score contributions. *Journal of the Royal Statistical Society: Series B*, 82(3), 841-864.
 
 Sterzinger, P. and Kosmidis, I. (2023). Maximum softly-penalized likelihood for mixed effects logistic regression. *Statistics and Computing*, 33(2), 53.

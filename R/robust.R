@@ -40,6 +40,28 @@ cluster_robust <- function(object, cluster = NULL) {
     if (isTRUE(object$corrected)) stop("cluster_robust() is not available after correct_laplace()", call. = FALSE)
     if (any(object$smooth)) stop("cluster_robust() is not available with smooth terms, which all clusters share", call. = FALSE)
     e <- engine_of(object); M <- e$model; it <- object$internal; n <- object$nobs
+    cl <- cluster_ids(object, cluster); f <- cl$f; label <- cl$label; m <- cl$m
+    psi <- c(it$beta, it$theta, it$aux); gh <- gauss_hermite(object$nAGQ)
+    engine_set_state_cpp(e$ptr, it$u, it$beta)
+    s <- engine_scores_cpp(e$ptr, psi, gh$node, log(gh$weight), as.integer(f)[M$perm] - 1L, m)
+    engine_set_state_cpp(e$ptr, it$u, it$beta); if (length(M$terms)) engine_state_cpp(e$ptr, it$psi, object$REML)
+    p <- length(it$beta); nt <- length(it$theta); V <- it$V
+    if (object$REML) { V[-seq_len(p), ] <- 0; V[, -seq_len(p)] <- 0 }
+    R <- m / (m - 1) * crossprod(s %*% V)
+    if (object$REML) R[-seq_len(p), -seq_len(p)] <- it$V[-seq_len(p), -seq_len(p)]
+    nm <- dimnames(object$vcov); object$vcov <- it$map %*% R %*% t(it$map); dimnames(object$vcov) <- nm
+    if (nt && !object$REML) {
+        J <- num_jacobian(function(t) natural_theta(M, t), it$theta); J[!is.finite(J)] <- 0; k <- p + seq_len(nt)
+        nm <- dimnames(object$vcov_varpar); object$vcov_varpar <- J %*% R[k, k, drop = FALSE] %*% t(J); dimnames(object$vcov_varpar) <- nm
+    }
+    object$robust <- list(cluster = label, m = m)
+    if (nt && !object$REML) { object$robust$theta <- R[k, k, drop = FALSE]; object$robust$cross <- it$map %*% R[, k, drop = FALSE] } # for predict()
+    object
+}
+
+# Clusters of a fit: a factor, its label, and the number of levels.
+cluster_ids <- function(object, cluster) {
+    M <- engine_of(object)$model; n <- object$nobs
     if (is.null(cluster)) {
         if (!length(M$terms)) stop("'cluster' is needed for a model without random effects", call. = FALSE)
         if (any(vapply(M$terms, `[[`, TRUE, "known"))) stop("with a known covariance matrix between levels, levels are not independent; give 'cluster'", call. = FALSE)
@@ -58,22 +80,7 @@ cluster_robust <- function(object, cluster = NULL) {
         first <- match(levels(id), id)
         if (any(f != f[first][as.integer(id)])) stop(sprintf("levels of '%s' are in more than one cluster of '%s', so the clusters are not independent", t$name, label), call. = FALSE)
     }
-    psi <- c(it$beta, it$theta, it$aux); gh <- gauss_hermite(object$nAGQ)
-    engine_set_state_cpp(e$ptr, it$u, it$beta)
-    s <- engine_scores_cpp(e$ptr, psi, gh$node, log(gh$weight), as.integer(f)[M$perm] - 1L, m)
-    engine_set_state_cpp(e$ptr, it$u, it$beta); if (length(M$terms)) engine_state_cpp(e$ptr, it$psi, object$REML)
-    p <- length(it$beta); nt <- length(it$theta); V <- it$V
-    if (object$REML) { V[-seq_len(p), ] <- 0; V[, -seq_len(p)] <- 0 }
-    R <- m / (m - 1) * crossprod(s %*% V)
-    if (object$REML) R[-seq_len(p), -seq_len(p)] <- it$V[-seq_len(p), -seq_len(p)]
-    nm <- dimnames(object$vcov); object$vcov <- it$map %*% R %*% t(it$map); dimnames(object$vcov) <- nm
-    if (nt && !object$REML) {
-        J <- num_jacobian(function(t) natural_theta(M, t), it$theta); J[!is.finite(J)] <- 0; k <- p + seq_len(nt)
-        nm <- dimnames(object$vcov_varpar); object$vcov_varpar <- J %*% R[k, k, drop = FALSE] %*% t(J); dimnames(object$vcov_varpar) <- nm
-    }
-    object$robust <- list(cluster = label, m = m)
-    if (nt && !object$REML) { object$robust$theta <- R[k, k, drop = FALSE]; object$robust$cross <- it$map %*% R[, k, drop = FALSE] } # for predict()
-    object
+    list(f = f, label = label, m = m)
 }
 
 # Denominator degrees of freedom for the rows of L (contrasts of the estimable

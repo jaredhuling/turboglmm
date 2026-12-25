@@ -24,7 +24,8 @@
 
 \item{method}{\code{"wald"} computes intervals from the standard errors, on the log scale for standard
 deviations and on the inverse hyperbolic tangent scale for correlations. \code{"profile"} inverts the
-likelihood ratio test and is available for fixed effects. \code{"boot"} uses percentiles of a parametric
+likelihood ratio test. For standard deviations and correlations these intervals are preferable to Wald intervals when there are few groups or a
+variance is near zero, in which case the lower limit can be zero. \code{"boot"} uses percentiles of a parametric
 bootstrap, which requires much more time but does not assume that the estimates are normally distributed.}
 
 \item{component}{\code{"cond"} for fixed effects, \code{"varpar"} for standard deviations and

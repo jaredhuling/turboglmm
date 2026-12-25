@@ -5,6 +5,8 @@
 \alias{turboglmm-package}
 \title{turboglmm: Fast and Robust Generalized Linear Mixed Models}
 \description{
+\if{html}{\figure{logo.png}{options: style='float: right' alt='logo' width='120'}}
+
 Fits generalized linear mixed models by maximum likelihood or restricted maximum likelihood. The Laplace approximation to the likelihood is maximized with its exact analytic gradient, and the random effects are eliminated with a threaded block Cholesky factorization, which reduces the computing time for models with nested, crossed, and multivariate random effects. Supports Gaussian, binomial, count, positive continuous, proportion, and ordinal responses, zero inflation, dispersion models, structured covariance matrices, smooth terms, and adaptive Gauss-Hermite quadrature. Very large crossed designs are fitted with an iterative method. When separation would make estimates infinite, a mild penalty keeps them finite.
 }
 \author{

@@ -1,4 +1,8 @@
-# turboglmm
+<!-- README.md is generated from README.Rmd: knitr::knit("README.Rmd") -->
+
+
+
+# turboglmm <img src="man/figures/logo.png" align="right" height="160" alt="The turboglmm logo: a snail whose shell is a turbocharger" />
 
 *turboglmm* fits generalized linear mixed models in R by maximum likelihood or restricted maximum likelihood (REML). Its formula syntax is that of *lme4*, and it covers the response distributions, zero-inflation models, and dispersion models that are often fitted with *glmmTMB*. It is intended for two situations in which these models can be difficult to use: data sets for which a fit takes minutes or longer, and data sets that lead to convergence warnings or implausible estimates. On crossed designs with 73,000 to 100,000 binary observations, *turboglmm* required 10 to 21 times less computing time than *glmmTMB* and 36 to 150 times less than *lme4*, at the same maximized likelihood.
 
@@ -12,17 +16,111 @@ remotes::install_github("jaredhuling/turboglmm", build_vignettes = TRUE)
 
 ## Example
 
-The `cbpp` data from *lme4* record the incidence of a disease in 15 herds of cattle over four periods. We model the number of cases as binomial, with a random intercept for each herd.
+The `cbpp` data from *lme4* record how many cattle in each of 15 herds contracted a contagious lung disease in four successive periods. We model the number of cases as binomial, with a random intercept for each herd because herds differ in their risk.
 
-```r
+
+``` r
 library(turboglmm)
 data(cbpp, package = "lme4")
 fit <- turboglmm(cbind(incidence, size - incidence) ~ period + (1 | herd), data = cbpp, family = binomial)
 summary(fit)
-diagnose(fit)
+#> Generalized linear mixed model fit by maximum likelihood (Laplace Approximation).
+#>   t-tests use between-within degrees of freedom ['turboglmm']
+#>  Family: binomial  ( logit )
+#> Formula: cbind(incidence, size - incidence) ~ period + (1 | herd)
+#>    Data: cbpp
+#> 
+#>       AIC       BIC    logLik -2*log(L)  df.resid 
+#>     194.1     204.2     -92.0     184.1        51 
+#> 
+#> Scaled residuals:
+#>     Min      1Q  Median      3Q     Max 
+#> -2.3818 -0.7888 -0.2024  0.5146  2.8796 
+#> 
+#> Random effects:
+#>  Groups Name        Variance Std.Dev.
+#>  herd   (Intercept) 0.4125   0.6423  
+#> Number of obs: 56, groups:  herd, 15
+#> 
+#> Fixed effects:
+#>             Estimate Std. Error df t value Pr(>|t|)    
+#> (Intercept)  -1.3985     0.2325 14  -6.016 3.17e-05 ***
+#> period2      -0.9923     0.3066 38  -3.236 0.002513 ** 
+#> period3      -1.1287     0.3266 38  -3.455 0.001367 ** 
+#> period4      -1.5803     0.4274 38  -3.697 0.000686 ***
+#> ---
+#> Signif. codes:  0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1
+#> 
+#> Correlation of Fixed Effects:
+#>         (Intr) perid2 perid3
+#> period2 -0.364              
+#> period3 -0.340  0.278       
+#> period4 -0.261  0.212  0.196
 ```
 
-The function `diagnose()` reports in words whether the fit converged and whether features of the data, such as separation, a variance estimated as zero, or overdispersion, affect its interpretation. The vignette, `vignette("turboglmm")`, demonstrates tests, predictions, crossed random effects, and smooth terms.
+The layout is that of *lme4*. The coefficients are log odds ratios relative to the first period, and they indicate that the disease became less frequent. A joint test addresses whether incidence differed between periods at all.
+
+
+``` r
+test_effects(fit, "period")
+#> Wald test
+#> 
+#>        statistic df1 df2  p.value
+#> period     8.316   3  38 0.000224
+#> 
+#> Hypothesis:
+#>  period2, period3, period4 = 0
+```
+
+Log odds ratios do not state how many animals were affected. The following averages do, because they are on the probability scale and refer to a population of herds rather than to a typical herd.
+
+
+``` r
+risk <- average_predictions(fit, "period")
+risk
+#> Average predicted mean, averaged over the random effects
+#> 
+#>  period estimate std.error conf.low conf.high
+#>       1   0.2160    0.0364   0.1420     0.290
+#>       2   0.0970    0.0269   0.0425     0.152
+#>       3   0.0861    0.0258   0.0339     0.138
+#>       4   0.0573    0.0232   0.0104     0.104
+#> 
+#> 95% confidence intervals
+average_effects(fit, "period", compare = "ratio")
+#> Ratio of average means, averaged over the random effects
+#> 
+#>  contrast estimate std.error conf.low conf.high statistic df p.value
+#>     2 / 1    0.449     0.261    0.265     0.762     -3.06 38 0.00401
+#>     3 / 1    0.399     0.283    0.225     0.707     -3.25 38 0.00243
+#>     4 / 1    0.265     0.390    0.120     0.584     -3.41 38 0.00157
+#> 
+#> 95% confidence intervals; standard errors are for the logarithm
+```
+
+![](man/figures/README-figure-1.png)
+
+The estimated probability of disease decreases from 22% in the first period to 6% in the fourth. The ratio of these probabilities is 0.27, with a 95% confidence interval from 0.12 to 0.58. The bars in the figure are 95% confidence intervals.
+
+The function `diagnose()` reports in words whether the fit converged and whether features of the data affect its interpretation.
+
+
+``` r
+diagnose(fit)
+#> [ok] convergence
+#>   The predicted remaining improvement in the log likelihood is 1.9e-16.
+#> [ok] variance components
+#>   All covariance matrices have full rank.
+#> [ok] separation
+#>   No sign of separation.
+#> [ok] Laplace approximation
+#>   The approximation changes the estimates by up to about 0.03 standard
+#>   errors.
+#> [ok] overdispersion
+#>   The mean squared Pearson residual is 1.13.
+```
+
+The vignette, `vignette("turboglmm")`, demonstrates tests with few groups, effects on the probability scale, crossed random effects, and smooth terms.
 
 ## Models and inference
 
@@ -33,7 +131,10 @@ The function `diagnose()` reports in words whether the fit converged and whether
 | Excess zeros and unequal dispersion | Separate models for the zero-inflation probability (`ziformula`) and the dispersion (`dispformula`), each with fixed and random effects |
 | Nonlinear covariate effects | The smooth terms `s()` and `t2()` of *mgcv* |
 | Estimation | Maximum likelihood or REML, which is the default for Gaussian models, with the Laplace approximation, adaptive Gauss-Hermite quadrature for one grouping factor, or a second-order correction for crossed factors (`correct_laplace()`) |
-| Tests and intervals | Satterthwaite degrees of freedom for Gaussian models and between-within degrees of freedom for other mixed models; Wald, profile, and bootstrap intervals; type III and likelihood ratio tests; cluster-robust standard errors |
+| Tests of terms and contrasts | `test_effects()`: Wald tests with small-sample degrees of freedom, likelihood ratio, score, and parametric bootstrap tests, and a sign-flip score test that does not require the variances and correlations to be correct |
+| Effect sizes | `average_effects()`: risk differences, risk ratios, odds ratios, and slopes for a population, with standard errors |
+| Tests of random effects | `test_random()`, with a reference distribution that accounts for the boundary at zero |
+| Intervals and standard errors | Wald, profile likelihood (including standard deviations and correlations), and bootstrap intervals; cluster-robust standard errors |
 | Predictions and assessment | Conditional and marginal predictions with standard errors, simulation, and quantile residuals |
 | Many responses | `turboglmm_many()` fits one model to each column of a matrix |
 | Other packages | Methods for *emmeans*, *marginaleffects*, *performance*, *DHARMa*, and *broom*-style summaries |

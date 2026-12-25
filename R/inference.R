@@ -30,7 +30,8 @@ satterthwaite_df <- function(object, L) {
 #' @param level Confidence level.
 #' @param method `"wald"` computes intervals from the standard errors, on the log scale for standard
 #'   deviations and on the inverse hyperbolic tangent scale for correlations. `"profile"` inverts the
-#'   likelihood ratio test and is available for fixed effects. `"boot"` uses percentiles of a parametric
+#'   likelihood ratio test. For standard deviations and correlations these intervals are preferable to Wald intervals when there are few groups or a
+#'   variance is near zero, in which case the lower limit can be zero. `"boot"` uses percentiles of a parametric
 #'   bootstrap, which requires much more time but does not assume that the estimates are normally distributed.
 #' @param component `"cond"` for fixed effects, `"varpar"` for standard deviations and
 #'   correlations of the random effects, `"all"` for both.
@@ -54,8 +55,15 @@ confint.turboglmm <- function(object, parm, level = 0.95, method = c("wald", "pr
         return(pick(switch(component, cond = m[seq_along(beta), , drop = FALSE], varpar = m[-seq_along(beta), , drop = FALSE], m)))
     }
     if (method == "profile") {
-        if (component != "cond") stop("profile intervals are available for fixed effects; use method = \"boot\" for variance parameters", call. = FALSE)
         if (isTRUE(object$corrected)) stop("profile intervals are not available after correct_laplace()", call. = FALSE)
+        no_iterative(object, "method = \"profile\"")
+        if (component != "cond") {
+            if (isTRUE(object$spec$prior$soft)) object <- refit_ml(object)
+            k <- if (is.null(parm)) seq_along(object$varpar) else if (is.numeric(parm)) parm else match(parm, names(object$varpar)); if (anyNA(k) || component == "all") k <- seq_along(object$varpar)
+            m2 <- if (length(object$varpar)) profile_varpar(object, k, level); if (length(m2)) dimnames(m2) <- list(names(object$varpar)[k], lab)
+            if (component == "varpar") return(m2)
+            m1 <- if (length(beta)) confint.turboglmm(object, level = level, method = "profile"); m <- rbind(m1, m2); return(if (is.null(parm)) m else m[parm, , drop = FALSE])
+        }
         object <- refit_ml(object)
         nm <- names(beta); if (!is.null(parm)) nm <- if (is.numeric(parm)) nm[parm] else parm
         m <- t(vapply(nm, function(v) profile_interval(object, v, level), numeric(2L))); rownames(m) <- nm; colnames(m) <- lab
@@ -211,8 +219,7 @@ wald_terms <- function(object) {
         if (!is.null(object$robust)) return(c(W / q, q, nu <- object$robust$m - 1, stats::pf(W / q, q, nu, lower.tail = FALSE)))
         # denominator degrees of freedom from the Satterthwaite values of the
         # independent contrasts, by matching the mean of the F distribution
-        nu <- coef_df(object, t(eigen(Vi, symmetric = TRUE)$vectors) %*% L)
-        d <- if (diff(range(nu)) < 1e-8 || all(is.infinite(nu))) nu[1L] else if (any(nu <= 2)) 2 else { E <- sum(ifelse(is.finite(nu), nu / (nu - 2), 1)); 2 * E / (E - q) }
+        d <- f_df(object, L, Vi)
         c(W / q, q, d, stats::pf(W / q, q, d, lower.tail = FALSE))
     })
     m <- do.call(rbind, rows); if (is.null(m)) stop("the model has no fixed-effects terms to test", call. = FALSE)
@@ -430,3 +437,34 @@ chisq_error <- function(mods) vapply(seq_along(mods)[-1L], function(k) {
     if (n && n == length(y) && identical(mods[[k - 1L]]$groups, mods[[k]]$groups)) return(2 * stats::sd(x - y) / sqrt(n))
     2 * sqrt(sum(vapply(list(a, b), function(f) if (isTRUE(f$iterative)) f$mc_loglik^2 else 0, 0)))
 }, 0)
+
+# Profile likelihood intervals for standard deviations and correlations. For a scalar function g of the
+# parameters, the minimizer of -log L + k (g - t)^2 / 2 minimizes -log L among all parameters with the same
+# value of g, because the penalty depends on g only. It is therefore a point on the profile of g for every
+# target t, and the limits are found by varying t until the profile has decreased by the critical value.
+profile_varpar <- function(object, which, level) {
+    M <- engine_of(object)$model; it <- object$internal; p <- if (object$REML) 0L else length(it$beta); nt <- length(it$theta); ti <- p + seq_len(nt); gh <- if (object$nAGQ > 1L) gauss_hermite(object$nAGQ)
+    ptr <- small_engine(object); est <- object$varpar; cor <- startsWith(names(est), "cor("); psi0 <- c(if (!object$REML) it$beta, it$theta, it$aux)
+    nat <- function(theta) { v <- natural_theta(M, theta); ifelse(cor, tanh(v), exp(v)) } # on the original scale
+    value <- function(psi) { # -log L with its gradient
+        r <- if (is.null(gh)) engine_eval_cpp(ptr, psi, object$REML, TRUE, 1e-12) else { v <- engine_agq_value_cpp(ptr, psi, gh$node, log(gh$weight), TRUE); list(value = as.numeric(v), gradient = attr(v, "gradient")) }
+        if (!is.finite(r$value) || !all(is.finite(r$gradient))) list(value = 1e10, gradient = 0 * psi) else r }
+    reset <- function() engine_set_state_cpp(ptr, it$u, it$beta)
+    reset(); base <- value(psi0)$value; cut <- stats::qchisq(level, 1) / 2; H <- it$hessian; scale <- if (length(H) && all(diag(H) > 0)) sqrt(diag(H)) else rep(1, length(psi0))
+    out <- t(vapply(which, function(i) {
+        g <- function(psi) nat(psi[ti])[i]; g0 <- g(psi0); se <- sqrt(object$vcov_varpar[i, i]) * (if (cor[i]) 1 - g0^2 else g0); if (!is.finite(se) || se <= 0) se <- if (cor[i]) 0.3 else max(0.1 * g0, 0.05 / scale[ti[1L]]); se <- min(se, if (cor[i]) 0.5 else g0 + 1e-8)
+        k <- 4 / se^2; last <- psi0
+        at <- function(t) { # one point of the profile: g and the decrease of the log likelihood
+            f <- function(x) { psi <- x / scale; g1 <- g(psi); value(psi)$value - base + k * (g1 - t)^2 / 2 }
+            d <- function(x) { psi <- x / scale; g1 <- g(psi); G <- value(psi)$gradient; dg <- numeric(length(psi)); dg[ti] <- num_jacobian(function(th) nat(th)[i], psi[ti]); (G + k * (g1 - t) * dg) / scale }
+            o <- stats::nlminb(last * scale, f, d, control = list(rel.tol = 1e-12, abs.tol = 0, iter.max = 200, eval.max = 300)); psi <- o$par / scale; if (is.finite(o$objective) && o$objective < 1e9) last <<- psi
+            c(g(psi), value(psi)$value - base) }
+        side <- function(s) {
+            last <<- psi0; reset(); a <- 0; fa <- -cut; ga <- g0; b <- 1.96; edge <- if (cor[i]) s else if (s < 0) 0 else Inf
+            for (j in 1:14) { r <- at(g0 + s * b * se); if (r[2L] >= cut) break; a <- b; fa <- r[2L] - cut; ga <- r[1L]; if (abs(ga - edge) < 1e-4 * max(1, g0)) return(edge); b <- b * 1.5 }
+            if (r[2L] < cut) return(edge)
+            res <- r[1L]; stats::uniroot(function(t) { r <- at(g0 + s * t * se); res <<- r[1L]; r[2L] - cut }, c(a, b), f.lower = fa, f.upper = r[2L] - cut, tol = 1e-3)
+            res }
+        c(side(-1), side(1)) }, numeric(2L)))
+    reset_engine(object); out
+}

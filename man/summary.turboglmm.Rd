@@ -20,7 +20,9 @@ used by lme4 and glmmTMB for models that are not Gaussian.}
 \item{...}{Not used.}
 }
 \value{
-A list of class \code{summary.turboglmm}, with coefficient tables in \code{coefficients}.
+A list of class \code{summary.turboglmm}, with coefficient tables in \code{coefficients} and the Pearson residuals in
+\code{residuals}. Its \code{print()} method has the arguments \code{signif.stars} and \code{correlation}; the correlation matrix of the fixed effects is
+shown by default for up to 10 coefficients.
 }
 \description{
 The reference distribution of a test matters most for covariates that vary only between groups, because the
