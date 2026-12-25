@@ -22,3 +22,7 @@ test_that("DHARMa simulates from the model", {
     skip_if_not_installed("DHARMa"); m <- turboglmm(y ~ x + g + (1 | id), d, poisson); r <- suppressMessages(suppressWarnings(DHARMa::simulateResiduals(m, n = 250))); expect_length(r$scaledResiduals, n)
     expect_gt(DHARMa::testDispersion(r, plot = FALSE)$p.value, 0.001)
 })
+test_that("functions of lme4 accept these models", {
+    skip_if_not_installed("lme4"); data(sleepstudy, package = "lme4"); m <- turboglmm(Reaction ~ Days + (Days | Subject), sleepstudy); expect_false(lme4::isSingular(m)); expect_equal(unname(lme4::ngrps(m)), 18L)
+    y <- simulate(m, 1, seed = 1); r <- lme4::refit(m, y); expect_equal(fixef(r), fixef(turboglmm(y ~ Days + (Days | Subject), transform(sleepstudy, y = y[[1]]))), tolerance = 1e-5); expect_equal(lme4::fixef(m), fixef(m))
+})

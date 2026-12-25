@@ -42,6 +42,7 @@ Suggests:
     lme4,
     lmerTest,
     marginaleffects,
+    MASS,
     mgcv,
     numDeriv,
     ordinal,

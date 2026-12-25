@@ -1,0 +1,112 @@
+---
+title: "From lme4 or glmmTMB to turboglmm"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{From lme4 or glmmTMB to turboglmm}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r, include = FALSE}
+have <- requireNamespace("lme4", quietly = TRUE) && requireNamespace("MASS", quietly = TRUE)
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", eval = have)
+library(turboglmm)
+turboglmm_threads(1)
+```
+
+Most models written for lme4 or glmmTMB can be fitted with turboglmm after the name of the function is changed. The estimates and p-values can nevertheless differ, because some defaults are different. This vignette lists the corresponding calls, explains each source of difference with an example, and shows the settings that reproduce the results of the other packages.
+
+## Corresponding calls
+
+| Model | lme4 or glmmTMB | turboglmm |
+|:--|:--|:--|
+| Linear | `lmer(y ~ x + (x \| id), d)` | `turboglmm(y ~ x + (x \| id), d)` |
+| Binary | `glmer(y ~ x + (1 \| id), d, binomial)` | `turboglmm(y ~ x + (1 \| id), d, binomial)` |
+| Binomial counts | `cbind(success, failure) ~ x + (1 \| id)` | the same |
+| Negative binomial | `glmer.nb(y ~ x + (1 \| id), d)` or `glmmTMB(..., family = nbinom2)` | `turboglmm(..., family = nbinom2())` |
+| Zero inflation | `glmmTMB(..., ziformula = ~ x)` | the same argument |
+| Unequal dispersion | `glmmTMB(..., dispformula = ~ x)` | the same argument |
+| Autoregressive correlation | `glmmTMB(y ~ x + ar1(0 + time \| id))` | the same term |
+| Quadrature | `glmer(..., nAGQ = 10)` | the same argument; chosen automatically by default |
+
+The functions that are applied to a fitted model have the same names in most cases: `summary()`, `fixef()`, `ranef()`, `VarCorr()`, `predict()`, `simulate()`, `anova()`, `drop1()`, `confint()`, and `update()`, as well as `isSingular()`, `ngrps()`, and `refit()` from lme4.
+
+Several tasks that require other packages with lme4 are included.
+
+| Task | With lme4 | turboglmm |
+|:--|:--|:--|
+| p-values for linear models | lmerTest | `summary()` |
+| Tests of variances | `lmerTest::ranova()`, RLRsim | `test_random()` |
+| Bootstrap tests | `pbkrtest::PBmodcomp()` | `test_effects(method = "bootstrap")` |
+| Robust standard errors | clubSandwich, merDeriv | `cluster_robust()` |
+| Effects on the scale of the response | marginaleffects | `average_effects()` |
+| Convergence problems | `allFit()` | several sets of starting values are tried when needed; `check_fit()` |
+
+## An example in which the results differ
+
+The `bacteria` data from the MASS package record whether a bacterium was present in 50 children at up to five visits. The children received a placebo, a drug, or the drug with encouragement to take it. We fit the same model with both packages.
+
+```{r}
+data(bacteria, package = "MASS")
+model <- y ~ trt + I(week > 2) + (1 | ID)
+old <- lme4::glmer(model, bacteria, binomial)
+new <- turboglmm(model, bacteria, binomial)
+round(cbind(lme4 = coef(summary(old))[, "Estimate"], turboglmm = coef(summary(new))[, "Estimate"]), 3)
+round(cbind(lme4 = coef(summary(old))[, "Pr(>|z|)"], turboglmm = coef(summary(new))[, "Pr(>|t|)"]), 3)
+```
+
+The estimates differ slightly, and the p-value for the drug is `r sprintf("%.3f", coef(summary(old))["trtdrug", 4])` in one analysis and `r sprintf("%.3f", coef(summary(new))["trtdrug", 5])` in the other. Two defaults account for these differences.
+
+### Approximation of the likelihood
+
+The likelihood of this model has no closed form. lme4 and glmmTMB use the Laplace approximation, which can be inaccurate for binary data with few observations in each group. Here each child has at most five. turboglmm compares the Laplace approximation with adaptive quadrature and uses quadrature when the estimates would change. The number of quadrature points is part of the output of `summary()`, and `nAGQ = 1` requests the Laplace approximation.
+
+```{r}
+laplace <- turboglmm(model, bacteria, binomial, nAGQ = 1)
+round(c(lme4 = unname(attr(lme4::VarCorr(old)$ID, "stddev")), "nAGQ = 1" = exp(laplace$varpar[[1]]),
+        default = exp(new$varpar[[1]])), 3)
+```
+
+The estimated standard deviation of the children with `nAGQ = 1` is that of lme4, and quadrature yields a larger value. The Laplace approximation tends to underestimate this standard deviation for binary data.
+
+### Reference distribution of the tests
+
+lme4 and glmmTMB compare the ratio of an estimate to its standard error with a normal distribution. The treatment, however, varies only between children, so the information about its effect depends on the 50 children and not on the 220 observations. turboglmm uses a t distribution with degrees of freedom that reflect this.
+
+```{r}
+summary(new)$coefficients$cond
+summary(new, ddf = "asymptotic")$coefficients$cond
+```
+
+A p-value near 0.05 can thus be on either side of this threshold, and neither value should be regarded as decisive. With several hundred groups the two distributions are nearly identical.
+
+## Other sources of difference
+
+* *Linear models.* turboglmm and lme4 use restricted maximum likelihood (REML) by default, and glmmTMB uses maximum likelihood. The variances from maximum likelihood are smaller, particularly with few groups. The argument `REML` is available in all three packages.
+* *Predicted random effects.* When quadrature is used, `ranef()` returns the conditional means of the random effects. lme4 and glmmTMB return the modes. The two differ when groups are small.
+* *Infinite estimates.* When a covariate predicts a binary outcome perfectly, lme4 and glmmTMB return a large estimate with a large standard error. turboglmm refits the model with a mild penalty and prints a message. The argument `control = turboglmm_control(separation = "warn")` turns this off.
+* *Dispersion.* With `dispformula`, the parameters for Gaussian responses refer to the logarithm of the variance here and to the logarithm of the standard deviation in glmmTMB, so that ours are twice as large. For Gamma responses the signs are opposite. `sigma()` is the same in both packages.
+* *Incomplete convergence.* If lme4 reports that a model failed to converge, its estimates may be some distance from the maximum. In this case a difference does not indicate a problem with either approximation. A comparison of the log likelihoods at `nAGQ = 1` is informative, because the larger one belongs to the better fit.
+
+## Settings that reproduce the other packages
+
+The following settings yield the results of `glmer()` and `glmmTMB()` up to the accuracy of their optimizers.
+
+```{r}
+same <- turboglmm(model, bacteria, binomial, nAGQ = 1, control = turboglmm_control(separation = "warn"))
+summary(same, ddf = "asymptotic")$coefficients$cond
+coef(summary(old))
+```
+
+For linear models, the defaults correspond to `lmerTest::lmer()`. The results of `glmmTMB()` require `REML = FALSE` and `ddf = "asymptotic"`.
+
+## Differences in the syntax
+
+* The family is a function of this package for distributions that base R does not include, such as `nbinom2()` or `beta_family()`. The corresponding functions of glmmTMB are also accepted.
+* `glmerControl()` and `lmerControl()` have no counterpart. It is rarely necessary to select an optimizer, and `turboglmm_control()` contains the remaining settings.
+* Covariates need not be centered or scaled to achieve convergence, since this is done internally.
+* A term such as `(1 + f || id)` with a factor `f` yields independent coefficients. In version 1.1 of lme4 the coefficients of a factor remain correlated.
+
+## Features that are not available
+
+The following features of other packages have no counterpart at present: nonlinear mixed models (`nlmer()`), Kenward-Roger degrees of freedom, and, from glmmTMB, the generalized Poisson, Conway-Maxwell-Poisson, lognormal, skew-normal, and ordered beta distributions and the reduced-rank, Matérn, and Ornstein-Uhlenbeck covariance structures.

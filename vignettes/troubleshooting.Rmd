@@ -1,0 +1,145 @@
+---
+title: "Problems with a fit: messages, causes, and remedies"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Problems with a fit: messages, causes, and remedies}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>")
+library(turboglmm)
+turboglmm_threads(1)
+```
+
+A mixed model can be difficult to fit because the data contain little information about some part of it. The function `check_fit()` examines a fitted model for the most common conditions and describes each in words. This vignette explains what these conditions mean, whether the results can still be used, and what can be done.
+
+| Message or finding | Can the results be used? | Section |
+|:--|:--|:--|
+| A variance is estimated as zero | Yes | [Variances of zero](#variances-of-zero) |
+| Separation; estimates are infinite | Yes, with care | [Separation](#separation) |
+| Overdispersion | Not the standard errors | [Overdispersion](#overdispersion) |
+| A grouping factor has only a few levels | Yes, but the variance is imprecise | [Few groups](#few-groups) |
+| The fit did not meet the convergence criterion | No | [Convergence](#convergence) |
+| A standard deviation is at its upper limit | Not this part of the model | [Zero inflation](#zero-inflation-that-the-data-do-not-determine) |
+| Columns were dropped | Yes | [Redundant covariates](#redundant-covariates) |
+| The fit takes a long time | | [Long computing times](#long-computing-times) |
+
+## Variances of zero
+
+The following data have no variation between groups beyond what the individual observations explain.
+
+```{r}
+set.seed(5)
+d <- data.frame(id = factor(rep(1:12, each = 6)), x = rnorm(72))
+d$y <- 1 + 0.5 * d$x + rnorm(72)
+none <- turboglmm(y ~ x + (1 | id), d)
+VarCorr(none)
+check_fit(none)
+```
+
+A variance of zero is a legitimate estimate. It indicates that the groups differ no more than would be expected by chance. It does not imply that the true variance is zero, and a confidence interval describes which values are compatible with the data.
+
+```{r}
+confint(none, method = "profile", component = "varpar")
+```
+
+The remaining results are valid. The random effect can be removed without changing the fit, but we recommend retaining it if it is part of the design, for example if treatments were assigned to groups. For a random slope, the same condition appears as a covariance matrix that has less than full rank, or as a correlation of 1 or -1. A simpler structure, such as `(1 + x || id)`, is then often sufficient.
+
+## Separation
+
+A covariate can predict a binary outcome perfectly in part of the data. In the following example each of the patients with a rare condition had the outcome.
+
+```{r}
+d <- data.frame(id = factor(rep(1:30, each = 8)), x = rnorm(240), rare = 0)
+d$y <- rbinom(240, 1, plogis(-0.5 + 0.5 * d$x + rnorm(30, sd = 0.7)[d$id]))
+d$rare[which(d$y == 1)[1:5]] <- 1
+separated <- turboglmm(y ~ x + rare + (1 | id), d, binomial)
+summary(separated)$coefficients$cond
+```
+
+The likelihood increases without limit as the coefficient of `rare` increases, so that a maximum likelihood estimate does not exist. The penalty that turboglmm applies in this case keeps the estimate finite and has little influence on the other coefficients. The Wald test for `rare` is not reliable, because the standard error is large for the same reason that the estimate is. A likelihood ratio test remains valid.
+
+```{r}
+test_effects(separated, "rare", method = "lr")
+```
+
+Separation is a property of the data and not an error. It should be reported, together with the number of patients on which the estimate is based.
+
+## Overdispersion
+
+A Poisson or binomial model implies a specific amount of variation. If the counts vary more, the standard errors are too small.
+
+```{r}
+d <- data.frame(id = factor(rep(1:30, each = 8)), x = rnorm(240))
+d$count <- rnbinom(240, mu = exp(1 + 0.3 * d$x + rnorm(30, sd = 0.5)[d$id]), size = 1.2)
+poisson_fit <- turboglmm(count ~ x + (1 | id), d, poisson)
+check_fit(poisson_fit)
+```
+
+The negative binomial distribution has an additional parameter for this variation.
+
+```{r}
+negative_binomial <- update(poisson_fit, family = nbinom2())
+AIC(poisson_fit, negative_binomial)
+rbind(poisson = summary(poisson_fit)$coefficients$cond["x", 1:2],
+      "negative binomial" = summary(negative_binomial)$coefficients$cond["x", 1:2])
+```
+
+The standard error from the Poisson model is too small by a substantial factor. For binomial counts, `betabinomial()` has the same purpose. Overdispersion can also result from a missing covariate or a missing random effect, which should be considered first.
+
+## Few groups
+
+With a small number of groups, say fewer than 10, the variance between groups is imprecise, and tests of covariates that vary only between groups depend on it. The default tests account for the number of groups through their degrees of freedom. The bootstrap is an alternative that does not rely on approximations for large samples, provided that the model is correct.
+
+```{r}
+d <- data.frame(school = factor(rep(1:8, each = 15)), program = rep(0:1, each = 60))
+d$passed <- rbinom(120, 1, plogis(0.8 * d$program + rnorm(8, sd = 0.6)[d$school]))
+few <- turboglmm(passed ~ program + (1 | school), d, binomial)
+rbind(wald = test_effects(few, "program")$p.value,
+      bootstrap = test_effects(few, "program", method = "bootstrap", nsim = 499)$p.value)
+```
+
+A grouping factor with fewer than 5 levels is often better represented by fixed effects, unless a covariate of interest varies only between its levels. The help page `?test_effects` reports how well the available tests perform with 8 to 40 groups.
+
+## Convergence
+
+turboglmm accepts a fit when the predicted remaining improvement in the log likelihood is negligible, and it tries other starting values before it issues a warning. A warning therefore usually indicates that the model is too complex for the data. The estimates should not be used in this case.
+
+The following steps resolve most cases.
+
+1. Examine the design. Each group needs several observations for a random slope, and a covariate that hardly varies within groups cannot have a random slope.
+2. Simplify the random effects. Remove correlations first, as in `(1 + x || id)`, then random slopes, beginning with the one that has the smallest variance.
+3. Remove random effects from `ziformula` and `dispformula`, which require much more information than those in the main formula.
+4. Use a mild penalty that keeps covariance matrices away from the boundary: `prior = turboglmm_prior(avoid_singular = 1)`.
+
+It is not necessary to rescale covariates or to change the optimizer.
+
+## Zero inflation that the data do not determine
+
+Random effects in `ziformula` describe differences between groups in the probability of an additional zero. When most groups have either no additional zeros or almost only zeros, the likelihood hardly changes as their standard deviation increases, and turboglmm stops at an upper limit of 8 with a warning. The data then do not determine this part of the model. A constant probability, `ziformula = ~ 1`, or a characteristic of the groups as a covariate is preferable.
+
+An estimated probability of zero has the opposite meaning: the counts contain no more zeros than their distribution implies, and `ziformula` can be omitted. Many zeros alone do not require a zero-inflated model. The negative binomial distribution also yields many zeros when the mean is small or the dispersion is large, and a comparison by `AIC()` between the two is a useful first step.
+
+## Redundant covariates
+
+A covariate that is a linear combination of others has no separate effect. It is removed, and a message names it. Common reasons are a total that is included along with its parts, a cluster mean that is constant, and an interaction for which some combinations do not occur in the data. The fitted values do not depend on which of the redundant covariates is removed, but the interpretation of the remaining coefficients does.
+
+## Long computing times
+
+A message with the expected time appears if a fit may take more than two minutes, which occurs mainly when two crossed grouping factors have many levels. The following settings shorten the computation.
+
+* `nAGQ = 1` omits the comparison with quadrature. This is reasonable during model building, and the final model can be fitted with the default.
+* `turboglmm_threads(4)` uses more processor cores, and this is worthwhile with more than about 100,000 rows.
+* `control = turboglmm_control(solver = "iterative")` requests the approximate method for crossed factors with thousands of levels. It is selected automatically for very large designs.
+* `control = turboglmm_control(hessian = FALSE)` omits the standard errors of the variance parameters and the check of convergence. It is intended for simulations.
+
+## Results that seem implausible
+
+If a result is surprising although `check_fit()` reports no problem, the following comparisons can help to find the reason.
+
+* `residuals(fit, type = "quantile")` should resemble a standard normal sample for each family. A histogram or a plot against a covariate can reveal a wrong distribution or a missing nonlinear effect.
+* `simulate(fit, 5)` produces data from the model, which can be compared with the observed data.
+* `check_laplace(fit)` estimates the error of the Laplace approximation for models with crossed random effects.
+* `update(fit, nAGQ = 1)` permits a direct comparison with other packages, as the vignette "From lme4 or glmmTMB to turboglmm" describes.

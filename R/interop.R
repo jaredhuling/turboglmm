@@ -100,3 +100,18 @@ get_variance.turboglmm <- function(x, component = "all", verbose = TRUE, ...) {
 r2.turboglmm <- function(model, ...) performance::r2_nakagawa(model, ...)
 #' @exportS3Method performance::check_overdispersion
 check_overdispersion.turboglmm <- function(x, ...) performance::check_overdispersion(performance::simulate_residuals(x, ...))
+
+# Generic functions of lme4 that users of that package expect.
+#' @exportS3Method lme4::getME
+getME.turboglmm <- function(object, name, ...) { # lme4::isSingular() uses "theta" and "lower"
+    M <- engine_of(object)$model; s <- if (exact_gaussian(object)) sigma.turboglmm(object) else 1
+    one <- function(name) switch(name, X = M$fx$X, y = stats::model.response(object$frame, "any"), n = , n_rtrms = if (name == "n") object$nobs else length(object$Sigma), p = sum(!is.na(object$coefficients)), beta = , fixef = object$coefficients, sigma = sigma.turboglmm(object),
+        is_REML = object$REML, flist = lapply(M$terms, `[[`, "f"),
+        theta = , lower = unlist(lapply(object$Sigma, function(S) { L <- chol_psd(S) / s; k <- lower.tri(L, TRUE); if (name == "theta") L[k] else ifelse(row(L) == col(L), 0, -Inf)[k] }), use.names = FALSE),
+        stop("getME() does not provide '", name, "' for turboglmm models", call. = FALSE))
+    if (length(name) == 1L) one(name) else stats::setNames(lapply(name, one), name)
+}
+#' @exportS3Method lme4::ngrps
+ngrps.turboglmm <- function(object, ...) object$groups
+#' @exportS3Method lme4::refit
+refit.turboglmm <- function(object, newresp = NULL, ...) refit_response(object, if (is.null(newresp)) object$frame[[1L]] else if (is.data.frame(newresp) && ncol(newresp) == 1L) newresp[[1L]] else newresp)

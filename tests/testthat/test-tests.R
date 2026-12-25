@@ -41,7 +41,10 @@ test_that("profile intervals for standard deviations are at the critical value o
     f <- turboglmm(y ~ x + (1 | id), td, REML = FALSE); ci <- confint(f, method = "profile", component = "varpar"); cut <- qchisq(0.95, 1) / 2
     prof <- function(s) { V <- function(l) { S <- diag(l, 160) + s^2 * outer(td$id, td$id, "=="); X <- cbind(1, td$x); Si <- solve(S); b <- solve(t(X) %*% Si %*% X, t(X) %*% Si %*% td$y); r <- td$y - X %*% b; 0.5 * (determinant(S)$modulus + sum(r * (Si %*% r)) + 160 * log(2 * pi)) }; optimize(V, c(0.3, 6), tol = 1e-8)$objective }
     expect_equal(prof(ci[1]) + f$loglik, cut, tolerance = 2e-3, ignore_attr = TRUE); expect_equal(prof(ci[2]) + f$loglik, cut, tolerance = 2e-3, ignore_attr = TRUE)
-    set.seed(3); d <- data.frame(id = factor(rep(1:10, each = 5)), y = rnorm(50)); z <- confint(turboglmm(y ~ 1 + (1 | id), d), method = "profile", component = "varpar"); expect_equal(z[1], 0); expect_gt(z[2], 0)
+    set.seed(3); d <- data.frame(id = factor(rep(1:10, each = 5)), y = rnorm(50)); z <- confint(turboglmm(y ~ 1 + (1 | id), d), method = "profile", component = "varpar"); expect_equal(z[1], 0)
+    # an estimate of zero has a finite upper limit, which is again at the critical value
+    for (s in c(5, 8, 23)) { set.seed(s); d <- data.frame(id = factor(rep(1:12, each = 6)), y = rnorm(72)); f <- turboglmm(y ~ 1 + (1 | id), d, REML = FALSE); u <- confint(f, method = "profile", component = "varpar")[2]
+        p <- function(v) optimize(function(l) { S <- diag(l, 72) + v^2 * outer(d$id, d$id, "=="); Si <- solve(S); b <- sum(Si %*% d$y) / sum(Si); 0.5 * (determinant(S)$modulus + sum((d$y - b) * (Si %*% (d$y - b))) + 72 * log(2 * pi)) }, c(0.2, 4), tol = 1e-9)$objective; expect_equal(p(u) + f$loglik, cut, tolerance = 3e-3, ignore_attr = TRUE) }
 })
 test_that("the summary has the familiar layout", {
     f <- turboglmm(b ~ x + g + (1 | id), td, binomial); o <- capture.output(print(summary(f))); for (k in c("Generalized linear mixed model fit by", " Family: binomial", "Scaled residuals", "Random effects:", "Number of obs: 160, groups:  id, 20", "Fixed effects:", "Pr\\(>\\|t\\|\\)", "Correlation of Fixed Effects")) expect_true(any(grepl(k, o)), info = k)

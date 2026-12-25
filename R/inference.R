@@ -452,7 +452,10 @@ profile_varpar <- function(object, which, level) {
     reset <- function() engine_set_state_cpp(ptr, it$u, it$beta)
     reset(); base <- value(psi0)$value; cut <- stats::qchisq(level, 1) / 2; H <- it$hessian; scale <- if (length(H) && all(diag(H) > 0)) sqrt(diag(H)) else rep(1, length(psi0))
     out <- t(vapply(which, function(i) {
-        g <- function(psi) nat(psi[ti])[i]; g0 <- g(psi0); se <- sqrt(object$vcov_varpar[i, i]) * (if (cor[i]) 1 - g0^2 else g0); if (!is.finite(se) || se <= 0) se <- if (cor[i]) 0.3 else max(0.1 * g0, 0.05 / scale[ti[1L]]); se <- min(se, if (cor[i]) 0.5 else g0 + 1e-8)
+        g <- function(psi) nat(psi[ti])[i]; g0 <- g(psi0); se <- sqrt(object$vcov_varpar[i, i]) * (if (cor[i]) 1 - g0^2 else g0)
+        # the change of g for a step of one unit of information in theta, for estimates at or near the boundary, where se is useless
+        near <- max(vapply(ti, function(k) { p1 <- psi0; p1[k] <- p1[k] + 1 / scale[k]; v <- abs(g(p1) - g0); if (is.finite(v)) v else 0 }, 0))
+        if (!is.finite(se) || se <= 0) se <- near; se <- if (cor[i]) min(max(se, 1e-3), 0.5) else min(max(se, 0.1 * near), max(g0, near))
         k <- 4 / se^2; last <- psi0
         at <- function(t) { # one point of the profile: g and the decrease of the log likelihood
             f <- function(x) { psi <- x / scale; g1 <- g(psi); value(psi)$value - base + k * (g1 - t)^2 / 2 }

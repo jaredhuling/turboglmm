@@ -147,7 +147,7 @@ restricted_point <- function(object, h) {
     p <- length(it$beta); nt <- length(it$theta); na <- length(it$aux)
     # `use` leaves out the variance parameters of the random effects. Their expected cross-information with the
     # fixed effects is zero in linear mixed models and small in others, whereas its observed value is
-    # noisy and distorts the tests when there are few clusters (bench/tests.R).
+    # noisy and distorts the tests when there are few clusters.
     list(ptr = e$ptr, M = e$model, psi = c(solve(it$B, f$restricted), f$internal$theta, f$internal$aux), use = c(seq_len(p), p + nt + seq_len(na)), C = cbind(h$L %*% it$B, matrix(0, nrow(h$L), na)), fit = f)
 }
 score_test <- function(object, h) {

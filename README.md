@@ -122,7 +122,14 @@ check_fit(fit)
 #>   The mean squared Pearson residual is 1.13.
 ```
 
-The vignette, `vignette("turboglmm")`, demonstrates tests with few groups, effects on the probability scale, crossed random effects, and smooth terms.
+Four vignettes provide further guidance.
+
+| Vignette | Content |
+|:--|:--|
+| `vignette("turboglmm")` | Introduction: tests with few groups, effects on the probability scale, crossed random effects, smooth terms |
+| `vignette("coming-from-lme4")` | Corresponding calls in *lme4* and *glmmTMB*, and the reasons that results can differ |
+| `vignette("treatment-effects")` | Treatment effects, with balancing weights for treatments that were not randomized |
+| `vignette("troubleshooting")` | Messages about a fit, their causes, and remedies |
 
 ## Models and inference
 
