@@ -1,0 +1,416 @@
+# Satterthwaite degrees of freedom for the rows of L (Gaussian models). With
+# V(psi) the covariance of the fixed effects at variance parameters psi and A the
+# covariance matrix of the estimated psi, df = 2 (l'Vl)^2 / Var(l'Vl), where
+# Var(l'Vl) = g'Ag and g is the gradient of l'V(psi)l.
+satterthwaite_parts <- function(object) {
+    c0 <- object$cache$satterthwaite
+    if (!is.null(c0)) return(c0)
+    ptr <- small_engine(object); it <- object$internal
+    p <- length(it$beta); psi <- c(it$theta, it$aux); m <- length(psi)
+    # one boundary parameter with an undefined variance contributes nothing
+    A <- it$V[p + seq_len(m), p + seq_len(m), drop = FALSE]; A[is.na(A)] <- 0
+    covb <- function(x) { engine_set_state_cpp(ptr, it$u, it$beta); engine_state_cpp(ptr, x, TRUE)$cov_beta }
+    V0 <- covb(psi)
+    dV <- lapply(seq_len(m), function(j) { h <- 1e-4 * max(1e-2, abs(psi[j])); a <- b <- psi; a[j] <- a[j] + h; b[j] <- b[j] - h; (covb(a) - covb(b)) / (2 * h) })
+    object$cache$satterthwaite <- list(V = V0, dV = dV, A = A)
+}
+satterthwaite_df <- function(object, L) {
+    s <- satterthwaite_parts(object); B <- object$internal$B
+    apply(L, 1L, function(l) {
+        l <- as.numeric(crossprod(B, l)); g <- vapply(s$dV, function(D) sum(l * (D %*% l)), 0)
+        v <- sum(l * (s$V %*% l)); d <- 2 * v^2 / sum(g * (s$A %*% g))
+        if (is.finite(d)) max(d, 1) else Inf
+    })
+}
+
+#' Confidence intervals
+#'
+#' @param object A fitted model.
+#' @param parm Names or numbers of the parameters; the default is all.
+#' @param level Confidence level.
+#' @param method `"wald"` uses standard errors, with standard deviations on the log
+#'   scale and correlations on the inverse hyperbolic tangent scale. `"profile"` inverts the
+#'   likelihood ratio test for fixed effects. `"boot"` uses percentiles of a parametric bootstrap.
+#' @param component `"cond"` for fixed effects, `"varpar"` for standard deviations and
+#'   correlations of the random effects, `"all"` for both.
+#' @param nsim Number of bootstrap samples.
+#' @param ddf Degrees of freedom for Wald intervals of fixed effects, as in [summary.turboglmm()].
+#' @param ... Not used.
+#' @return A matrix with lower and upper limits.
+#' @export
+confint.turboglmm <- function(object, parm, level = 0.95, method = c("wald", "profile", "boot"), component = c("cond", "varpar", "all"), nsim = 500L, ddf = "auto", ...) {
+    method <- match.arg(method); component <- match.arg(component); if (missing(parm)) parm <- NULL
+    a <- c((1 - level) / 2, 1 - (1 - level) / 2)
+    lab <- paste(format(100 * a, trim = TRUE, digits = 3), "%")
+    beta <- object$coefficients[!is.na(object$coefficients)]; vp <- object$varpar
+    is_cor <- startsWith(names(vp), "cor(")
+    back <- function(x) if (is.matrix(x)) { x[is_cor, ] <- tanh(x[is_cor, ]); x[!is_cor, ] <- exp(x[!is_cor, ]); x } else ifelse(is_cor, tanh(x), exp(x))
+    pick <- function(m) { colnames(m) <- lab; if (is.null(parm)) m else m[parm, , drop = FALSE] }
+    if (method == "boot") {
+        stat <- function(f) c(f$coefficients[names(beta)], back(f$varpar))
+        b <- bootstrap(object, stat, nsim)
+        m <- t(apply(b, 1L, stats::quantile, probs = a, na.rm = TRUE)); rownames(m) <- c(names(beta), names(vp))
+        return(pick(switch(component, cond = m[seq_along(beta), , drop = FALSE], varpar = m[-seq_along(beta), , drop = FALSE], m)))
+    }
+    if (method == "profile") {
+        if (component != "cond") stop("profile intervals are available for fixed effects; use method = \"boot\" for variance parameters", call. = FALSE)
+        if (isTRUE(object$corrected)) stop("profile intervals are not available after correct_laplace()", call. = FALSE)
+        object <- refit_ml(object)
+        nm <- names(beta); if (!is.null(parm)) nm <- if (is.numeric(parm)) nm[parm] else parm
+        m <- t(vapply(nm, function(v) profile_interval(object, v, level), numeric(2L))); rownames(m) <- nm; colnames(m) <- lab
+        return(m)
+    }
+    q <- stats::qnorm(a[2L])
+    m1 <- if (length(beta)) {
+        se <- sqrt(diag(vcov.turboglmm(object, "cond")))
+        q1 <- stats::qt(a[2L], coef_df(object, diag(length(beta)), ddf))
+        cbind(beta - q1 * se, beta + q1 * se)
+    }
+    m2 <- if (length(vp)) { se <- sqrt(diag(object$vcov_varpar)); se[se == 0] <- NA; m <- back(cbind(vp - q * se, vp + q * se)); rownames(m) <- names(vp); m }
+    pick(switch(component, cond = m1, varpar = m2, rbind(m1, m2)))
+}
+
+# Refits with one coefficient held fixed through the offset.
+profile_interval <- function(object, v, level) {
+    M <- engine_of(object)$model
+    x <- M$fx$X[, v]; b <- object$coefficients[[v]]; se <- sqrt(object$vcov[which(object$part == "cond" & rownames(object$vcov) == v), which(object$part == "cond" & rownames(object$vcov) == v)])
+    if (!is.finite(se)) return(c(-Inf, Inf))
+    keep <- setdiff(names(object$coefficients)[!is.na(object$coefficients)], v)
+    cut <- stats::qchisq(level, 1) / 2
+    ctl <- object$control; ctl$hessian <- FALSE; ctl$tol <- 1e-9
+    last <- NULL
+    drop_ll <- function(val) {
+        E <- engine_data(M$resp, M$offset + x * val, M$fx$X[, keep, drop = FALSE], M$dp$X, if (is.null(M$zi)) NULL else M$zi$X, M$terms, object$family, object$spec$prior)
+        E <- c(E, list(resp = M$resp, offset = M$offset + x * val, fx = list(X = M$fx$X[, keep, drop = FALSE]), zi = M$zi, dp = M$dp, terms = M$terms))
+        f <- suppressMessages(suppressWarnings(fit_model(E, object$spec, object$frame, object$call, object$formula, FALSE, object$nAGQ, last, ctl)))
+        last <<- f
+        object$loglik - f$loglik - cut
+    }
+    side <- function(s) {
+        last <<- object; lo <- 0; hi <- stats::qnorm((1 + level) / 2); f_lo <- -cut; f_hi <- drop_ll(b + s * hi * se); k <- 0L
+        while (f_hi < 0 && k < 12L) { lo <- hi; f_lo <- f_hi; hi <- hi * 1.4; f_hi <- drop_ll(b + s * hi * se); k <- k + 1L }
+        if (f_hi < 0) return(s * Inf)
+        b + s * se * stats::uniroot(function(z) drop_ll(b + s * z * se), c(lo, hi), f.lower = f_lo, f.upper = f_hi, tol = 1e-4)$root
+    }
+    c(side(-1), side(1))
+}
+
+#' Parametric bootstrap
+#'
+#' Simulates responses from the fitted model, refits it, and collects a statistic.
+#' @param object A fitted model.
+#' @param statistic Function of a fitted model that returns a numeric vector.
+#' @param nsim Number of samples.
+#' @param cores Number of processes (forking; not on Windows). Each process uses one thread.
+#' @param seed Optional random seed.
+#' @return A matrix with one column per sample. Failed refits give `NA` columns, with a warning.
+#' @export
+bootstrap <- function(object, statistic = function(f) fixef(f), nsim = 500L, cores = 1L, seed = NULL) {
+    if (!is.null(seed)) set.seed(seed)
+    s0 <- statistic(object)
+    sims <- simulate.turboglmm(object, nsim)
+    one <- function(i) tryCatch({ v <- as.numeric(suppressMessages(suppressWarnings(statistic(refit_response(object, sims[[i]], hessian = FALSE))))); if (length(v) == length(s0)) v else rep(NA_real_, length(s0)) }, error = function(e) rep(NA_real_, length(s0)))
+    r <- if (cores > 1L && .Platform$OS.type != "windows") parallel::mclapply(seq_len(nsim), one, mc.cores = cores) else lapply(seq_len(nsim), one)
+    out <- matrix(unlist(r), length(s0), nsim, dimnames = list(names(s0), NULL))
+    bad <- sum(colSums(is.na(out)) == nrow(out))
+    if (bad) warning(sprintf("%d of %d bootstrap refits failed", bad, nsim), call. = FALSE)
+    out
+}
+
+#' Likelihood ratio tests and term deletion
+#'
+#' `anova()` with several models compares them in order of their number of
+#' parameters. With one model it gives Wald tests of each fixed-effects term,
+#' adjusted for all others, with main effects averaged over the levels of
+#' interacting factors (type III tests). These do not depend on the contrasts used in the fit. `drop1()` refits the model without each term that
+#' can be removed.
+#'
+#' When the smaller model sets a variance to zero, the null value is on the
+#' boundary of the parameter space and the chi-squared p-value is conservative.
+#' For one variance in otherwise independent random effects, half the p-value is
+#' appropriate; a note is printed.
+#' @param object,... Fitted models.
+#' @param scope Terms to consider, as in [stats::drop1()].
+#' @param test Test to report.
+#' @return An `anova` table.
+#' @name turboglmm-tests
+NULL
+
+#' @rdname turboglmm-tests
+#' @importFrom stats anova
+#' @export
+anova.turboglmm <- function(object, ...) {
+    dots <- list(...); mods <- c(list(object), dots[vapply(dots, inherits, TRUE, "turboglmm")])
+    if (length(mods) == 1L) return(wald_terms(object))
+    nms <- vapply(as.list(substitute(list(object, ...)))[-1L][c(TRUE, vapply(dots, inherits, TRUE, "turboglmm"))], deparse1, "")
+    if (length(unique(vapply(mods, `[[`, 1, "nobs"))) > 1L) stop("the models were fitted to different numbers of observations", call. = FALSE)
+    if (any(vapply(mods, function(m) isTRUE(m$corrected), TRUE))) {
+        mods <- lapply(mods, function(m) suppressMessages(correct_laplace(refit_points(m, 1L))))
+        if (!all(vapply(mods, function(m) isTRUE(m$corrected) || !length(m$Sigma), TRUE))) stop("one of the models could not be corrected, so the likelihoods are not comparable; compare the uncorrected fits", call. = FALSE)
+    }
+    if (any(soft <- vapply(mods, function(m) isTRUE(m$spec$prior$soft), TRUE))) {
+        message("models refitted by maximum likelihood without the penalty for separation"); mods[soft] <- lapply(mods[soft], refit_ml, quiet = TRUE)
+    }
+    reml <- vapply(mods, `[[`, TRUE, "REML"); fixed <- lapply(mods, function(m) sort(names(m$coefficients)))
+    if (any(reml) && (!all(reml) || length(unique(fixed)) > 1L)) {
+        message("models refitted by maximum likelihood (REML = FALSE) so that their likelihoods are comparable")
+        mods <- lapply(mods, refit_ml, quiet = TRUE)
+    }
+    points <- as.integer(unlist(lapply(mods, function(m) if (length(engine_of(m)$model$factors)) m$nAGQ))) # exact without random effects
+    if (length(unique(points)) > 1L) {
+        # compare all models under the same approximation
+        can <- vapply(mods, function(m) { f <- engine_of(m)$model$factors; !length(f) || (length(f) == 1L && f[[1L]]$K <= 3L) }, TRUE)
+        k <- if (all(can)) max(points) else 1L
+        message("models refitted with ", if (k == 1L) "the Laplace approximation" else sprintf("%d quadrature points", k), " so that their likelihoods are comparable")
+        mods <- lapply(mods, refit_points, k = k)
+    }
+    fe <- lapply(mods, function(m) names(m$coefficients))
+    o <- order(vapply(mods, `[[`, 1, "npar")); mods <- mods[o]
+    np <- vapply(mods, `[[`, 1, "npar"); ll <- vapply(mods, `[[`, 1, "loglik")
+    chi <- c(NA, pmax(0, 2 * diff(ll))); df <- c(NA, diff(np))
+    nt <- vapply(mods, function(m) length(m$varpar), 1L)
+    tab <- data.frame(npar = np, AIC = vapply(mods, stats::AIC, 0), BIC = vapply(mods, stats::BIC, 0), logLik = ll, Chisq = chi, Df = df,
+                      "Pr(>Chisq)" = ifelse(df > 0, stats::pchisq(chi, df, lower.tail = FALSE), NA), check.names = FALSE, row.names = make.unique(nms[o]))
+    head <- c("Likelihood ratio tests\n", paste0(rownames(tab), ": ", vapply(mods, function(m) deparse1(m$formula), ""), collapse = "\n"),
+              if (any(diff(nt) != 0)) "\nNote: a test that sets a variance to zero is conservative (see ?anova.turboglmm)")
+    structure(tab, heading = head, class = c("anova", "data.frame"))
+}
+
+# Contrast matrix of each term. Terms are tested in the parameterization with
+# sum-to-zero contrasts, X = X_sum M, so that main effects are averaged over the
+# levels of factors they interact with, whatever contrasts the fit used.
+term_contrasts <- function(object) {
+    M <- engine_of(object)$model; tt <- M$fx$terms; X <- M$fx$X; ok <- !is.na(object$coefficients)
+    keep <- if (object$family$family == "cumulative") colnames(X) != "(Intercept)" else rep(TRUE, ncol(X))
+    lab <- attr(tt, "term.labels"); asg <- attr(X, "assign")
+    fac <- names(M$fx$contrasts)
+    if (length(fac) && all(ok)) {
+        Xs <- stats::model.matrix(tt, stats::model.frame(tt, object$frame, na.action = stats::na.pass, xlev = M$fx$xlev), contrasts.arg = stats::setNames(rep(list("contr.sum"), length(fac)), fac))
+        if (ncol(X) > length(attr(Xs, "assign"))) { a <- attr(Xs, "assign"); extra <- which(asg == -1L); Xs <- cbind(Xs, X[, extra, drop = FALSE]); attr(Xs, "assign") <- c(a, rep(-1L, length(extra))) } # smooth terms
+        q <- qr(Xs)
+        if (q$rank == ncol(X)) {
+            C <- qr.coef(q, X); C[abs(C) < 1e-10] <- 0; as <- attr(Xs, "assign")
+            return(lapply(stats::setNames(seq_along(lab), lab), function(k) C[as == k, keep, drop = FALSE]))
+        }
+    }
+    asg <- asg[keep]; I <- diag(sum(ok))
+    lapply(stats::setNames(seq_along(lab), lab), function(k) I[asg[ok] == k, , drop = FALSE])
+}
+
+wald_terms <- function(object) {
+    b <- object$coefficients; b <- b[!is.na(b)]; V <- vcov.turboglmm(object); Ls <- term_contrasts(object); lab <- names(Ls)
+    gauss <- length(b) > 0L && default_ddf(object) != "asymptotic" # F tests
+    rows <- lapply(Ls, function(L) {
+        q <- nrow(L); if (!q) return(c(NA, 0, NA, NA))
+        Vi <- L %*% V %*% t(L); bi <- as.numeric(L %*% b); W <- sum(bi * solve(Vi, bi))
+        if (!gauss) return(c(W, q, NA, stats::pchisq(W, q, lower.tail = FALSE)))
+        if (!is.null(object$robust)) return(c(W / q, q, nu <- object$robust$m - 1, stats::pf(W / q, q, nu, lower.tail = FALSE)))
+        # denominator degrees of freedom from the Satterthwaite values of the
+        # independent contrasts, by matching the mean of the F distribution
+        nu <- coef_df(object, t(eigen(Vi, symmetric = TRUE)$vectors) %*% L)
+        d <- if (diff(range(nu)) < 1e-8 || all(is.infinite(nu))) nu[1L] else if (any(nu <= 2)) 2 else { E <- sum(ifelse(is.finite(nu), nu / (nu - 2), 1)); 2 * E / (E - q) }
+        c(W / q, q, d, stats::pf(W / q, q, d, lower.tail = FALSE))
+    })
+    m <- do.call(rbind, rows); if (is.null(m)) stop("the model has no fixed-effects terms to test", call. = FALSE)
+    tab <- if (gauss) data.frame("F value" = m[, 1L], Df = m[, 2L], "Den Df" = m[, 3L], "Pr(>F)" = m[, 4L], check.names = FALSE, row.names = lab)
+           else data.frame(Chisq = m[, 1L], Df = m[, 2L], "Pr(>Chisq)" = m[, 4L], check.names = FALSE, row.names = lab)
+    structure(tab, heading = "Wald tests of fixed-effects terms, each adjusted for the others\n", class = c("anova", "data.frame"))
+}
+
+#' @rdname turboglmm-tests
+#' @importFrom stats drop1
+#' @export
+drop1.turboglmm <- function(object, scope, test = c("Chisq", "none"), ...) {
+    test <- match.arg(test)
+    if (isTRUE(object$corrected)) stop("drop1() is not available after correct_laplace(); use anova() with two corrected fits", call. = FALSE)
+    object <- refit_ml(object)
+    if (missing(scope)) scope <- stats::drop.scope(object$spec$fixed) else if (!is.character(scope)) scope <- attr(stats::terms(stats::update.formula(object$spec$fixed, scope)), "term.labels")
+    fits <- lapply(scope, function(s) {
+        sp <- object$spec; sp$fixed <- stats::update.formula(sp$fixed, stats::as.formula(paste("~ . -", s))); environment(sp$fixed) <- environment(object$spec$fixed)
+        fit_model(build_model(sp, object$frame), sp, object$frame, object$call, sp$fixed, FALSE, object$nAGQ, object, object$control)
+    })
+    all <- c(list(object), fits); ll <- vapply(all, `[[`, 0, "loglik"); np <- vapply(all, `[[`, 1, "npar")
+    tab <- data.frame(Df = c(NA, np[1L] - np[-1L]), AIC = vapply(all, stats::AIC, 0), row.names = c("<none>", scope))
+    if (test == "Chisq") { tab$LRT <- c(NA, pmax(0, 2 * (ll[1L] - ll[-1L]))); tab[["Pr(>Chi)"]] <- stats::pchisq(tab$LRT, tab$Df, lower.tail = FALSE) }
+    structure(tab, heading = c("Single term deletions\n", paste("Model:", deparse1(object$formula))), class = c("anova", "data.frame"))
+}
+
+#' Accuracy of the Laplace approximation
+#'
+#' Estimates how much the Laplace approximation has moved the estimates of a fit,
+#' without refitting. The approximation can be inaccurate for binary data or small
+#' counts with few observations per level and large random-effects variances.
+#'
+#' For a model with one grouping factor and at most 3 coefficients per level, the
+#' gradient of the log likelihood computed by quadrature is used. Otherwise,
+#' including models with crossed random effects, the next term in the
+#' expansion of which the Laplace approximation is the first term is used. In both
+#' cases the table gives the change from one Newton step, so a large value says that
+#' the approximation is inaccurate, but not exactly by how much.
+#' @param object A fitted model.
+#' @param draws Number of random draws for one part of the second-order term with several grouping factors.
+#' @param points Number of quadrature points for a model with one grouping factor.
+#' @return A data frame of class `turboglmm_laplace`: for each parameter the estimate, the approximate
+#'   corrected estimate, and the change in standard errors. Standard deviations are on
+#'   the log scale and correlations on the inverse hyperbolic tangent scale. The attribute `loglik` holds
+#'   the change of the log likelihood at the current estimates.
+#' @examples
+#' set.seed(4)
+#' d <- data.frame(id = factor(rep(1:200, each = 2)), x = rnorm(400))
+#' d$y <- rbinom(400, 1, plogis(d$x + 3 * rnorm(200)[d$id]))
+#' fit <- turboglmm(y ~ x + (1 | id), d, binomial)
+#' check_laplace(fit)
+#' @export
+check_laplace <- function(object, draws = 200L, points = 15L) {
+    if (!object$control$hessian) stop("check_laplace() needs a fit with hessian = TRUE", call. = FALSE)
+    if (isTRUE(object$corrected)) stop("this fit has already been corrected; use check_laplace() on the original fit", call. = FALSE)
+    object <- refit_ml(object, quiet = TRUE)
+    object <- refit_points(object, 1L) # a fit that used quadrature is compared with its Laplace fit
+    e <- engine_of(object); M <- e$model; it <- object$internal; psi <- it$psi
+    single <- length(M$factors) == 1L && M$factors[[1L]]$K <= 3L
+    if (!single && several_predictors(object)) stop("with random effects outside the main formula, check_laplace() needs one grouping factor with at most 3 coefficients per level", call. = FALSE)
+    engine_set_state_cpp(e$ptr, it$u, it$beta)
+    if (!length(M$factors) || exact_gaussian(object)) { delta <- 0; sh <- list(step = 0 * psi, saddle = FALSE) }
+    else if (single) {
+        gh <- gauss_hermite(points)
+        delta <- -engine_agq_value_cpp(e$ptr, psi, gh$node, log(gh$weight)) + engine_eval_cpp(e$ptr, psi, FALSE, FALSE, 1e-16)$value
+        sh <- agq_shift(e$ptr, psi, it$hessian, points); engine_set_state_cpp(e$ptr, it$u, it$beta)
+    } else {
+        q <- sum(vapply(M$factors, function(f) f$m * f$K, 1))
+        eps <- with_seed(1L, matrix(stats::rnorm(q * draws), q, draws))
+        cr <- function(x) engine_correction_cpp(e$ptr, matrix(x), eps)
+        delta <- cr(psi); sh <- approx_shift(function(x) -cr(x), psi, it$hessian)
+    }
+    p <- length(it$beta); nt <- length(it$theta); new <- psi + sh$step
+    ok <- !is.na(object$coefficients)
+    est <- c(object$coefficients[ok], object$varpar)
+    cor <- c(object$coefficients[ok] + as.numeric(it$B %*% sh$step[seq_len(p)]), if (nt) object$varpar + as.numeric(num_jacobian(function(t) natural_theta(M, t), it$theta) %*% sh$step[p + seq_len(nt)]))
+    se <- c(sqrt(diag(vcov.turboglmm(object))), sqrt(diag(object$vcov_varpar)))
+    tab <- data.frame(estimate = est, corrected = cor, change.in.se = (cor - est) / se, row.names = make.unique(names(est)))
+    structure(tab, loglik = delta, saddle = sh$saddle, method = if (single) sprintf("quadrature with %d points", points) else "second-order expansion", class = c("turboglmm_laplace", "data.frame"))
+}
+with_seed <- function(seed, expr) {
+    old <- get0(".Random.seed", envir = globalenv(), inherits = FALSE)
+    on.exit(if (is.null(old)) rm(".Random.seed", envir = globalenv()) else assign(".Random.seed", old, envir = globalenv()))
+    set.seed(seed); expr
+}
+#' @export
+print.turboglmm_laplace <- function(x, digits = 3L, ...) {
+    cat(sprintf("Accuracy of the Laplace approximation (%s)\n", attr(x, "method")))
+    cat(sprintf("Change in the log likelihood at the estimates: %.3f\n\n", attr(x, "loglik")))
+    y <- x; class(y) <- "data.frame"; print(format(y, digits = digits), ...)
+    m <- max(abs(x$change.in.se), na.rm = TRUE)
+    cat("\n", if (m < 0.1) "The approximation is accurate for these data." else if (m < 0.5) "The approximation has a small effect on the estimates."
+        else "The approximation has a material effect on the estimates.", if (m >= 0.1 && startsWith(attr(x, "method"), "quad")) " Quadrature, which nAGQ = \"auto\" selects when needed, is more accurate.", "\n", sep = "")
+    if (isTRUE(attr(x, "saddle"))) cat("A covariance matrix estimated with less than full rank has full rank under the more accurate likelihood.\n")
+    invisible(x)
+}
+
+#' Explain the state of a fit in plain language
+#'
+#' Checks convergence, zero variances and perfect correlations, separation,
+#' parameters at the limit of their range, overdispersion, and groups with few
+#' levels, and says what can be done about each.
+#' @param object A fitted model.
+#' @return A data frame of class `turboglmm_diagnosis` with columns `check`, `status`
+#'   (`"ok"`, `"note"`, or `"problem"`), and `detail`.
+#' @export
+diagnose <- function(object) {
+    out <- list(); add <- function(check, status, detail) out[[length(out) + 1L]] <<- data.frame(check = check, status = status, detail = detail)
+    f <- object$fit; name <- object$family$family
+    if (f$converged) add("convergence", "ok", sprintf("The predicted remaining improvement in the log likelihood is %.1e.", max(f$remaining, 0)))
+    if (length(f$at_limit)) add("variance limit", "problem", sprintf("The standard deviation of the random effects %s reached 8 on the logit or log scale, where the likelihood is nearly flat: groups seem to have extra zeros (or a larger dispersion) entirely or not at all. The data do not determine this part of the model; consider leaving it out or replacing it by group-level covariates.", paste(f$at_limit, collapse = " and ")))
+    if (!f$converged) add("convergence", "problem", sprintf("The predicted remaining improvement in the log likelihood is %.1e after %d sets of starting values. %s", f$remaining, f$starts,
+        if (several_predictors(object) && object$nAGQ == 1L) "With random effects in several parts of the model, the Laplace approximation breaks down where the data say little about them. Remove some random effects outside the main formula, or, with one grouping factor, use nAGQ = 10 or more." else "Simplify the random effects, or use turboglmm_prior()."))
+    if (any(object$singular)) for (i in which(object$singular)) {
+        k <- nrow(object$Sigma[[i]])
+        if (object$smooth[i]) { add("smooth terms", "note", sprintf("%s has a variance of zero: the estimated curve is the simplest one that the basis allows, usually a straight line.", names(object$Sigma)[i])); next }
+        add("variance components", "note", if (k == 1L) sprintf("The variance of (%s) is estimated as zero. The estimates are valid, and the term can be removed without changing the fit.", names(object$Sigma)[i])
+            else sprintf("The covariance matrix for '%s' has less than full rank: some combination of its %d coefficients has zero variance. The estimates of the fixed effects are valid. A simpler structure such as (x || %s) or cs() may describe the data as well.", names(object$Sigma)[i], k, names(object$Sigma)[i]))
+    } else if (length(object$Sigma)) add("variance components", "ok", "All covariance matrices have full rank.")
+    few <- object$groups[object$groups < 5L & object$types[!object$smooth] != "fixed"]
+    if (length(few)) add("number of levels", "note", sprintf("%s has only %d levels, so its variance is estimated imprecisely; a fixed effect may be preferable.", names(few), few))
+    if (is_binomial(name) || name == "cumulative" || is_count(name)) {
+        if (separation(object)) add("separation", "problem", "Some coefficients are very large with very large standard errors, and the maximum likelihood estimate is infinite: a covariate (nearly) perfectly predicts a categorical response, or every count is zero for some values of the covariates. Use prior = turboglmm_prior(soft = TRUE) for binary and binomial responses, or turboglmm_prior(beta_sd = 2.5), for finite estimates, or profile likelihood intervals.")
+        else if (isTRUE(object$spec$prior$soft)) add("separation", "note", "The fit uses the penalty for separation, which keeps the estimates finite; see turboglmm_prior().")
+        else add("separation", "ok", "No sign of separation.")
+    }
+    separated <- any(vapply(out, function(o) o$check == "separation" && o$status == "problem", TRUE))
+    if (!separated && length(object$Sigma) && object$nAGQ == 1L && !object$REML && object$control$hessian && !any(object$singular) &&
+        !exact_gaussian(object) && !several_predictors(object)) {
+        lc <- tryCatch(check_laplace(object), error = function(e) NULL)
+        if (!is.null(lc)) { m <- max(abs(lc$change.in.se), na.rm = TRUE)
+            add("Laplace approximation", if (m < 0.1) "ok" else if (m < 0.5) "note" else "problem",
+                sprintf("The approximation changes the estimates by up to about %.2f standard errors.%s", m, if (m < 0.1) "" else if (startsWith(attr(lc, "method"), "quad")) " Quadrature (nAGQ > 1) is more accurate." else " See check_laplace() for the affected parameters.")) }
+    }
+    if (object$nAGQ > 1L) { ch <- object$fit$agq_change
+        if (is.null(ch) || !is.finite(ch)) add("quadrature", "ok", sprintf("The fit used %d quadrature points, as requested.", object$nAGQ))
+        else if (ch < 0.05) add("quadrature", "ok", sprintf("%d quadrature points were chosen; more would change no estimate by more than 0.05 standard errors.", object$nAGQ))
+        else add("quadrature", "note", sprintf("The limit of the automatic choice was reached with %d points; the estimates may still change by about %.2f standard errors with more. Set nAGQ to a larger number to check.", object$nAGQ, ch)) }
+    if (length(object$aux$disp) == 1L) {
+        a <- object$aux$disp[[1L]]
+        lim <- switch(name, nbinom2 = , truncated_nbinom2 = a > 8, nbinom1 = , truncated_nbinom1 = a < -7, betabinomial = a > 9, FALSE)
+        if (isTRUE(lim)) add("dispersion", "note", sprintf("The dispersion parameter is at the limit where the %s family equals the simpler %s family; the simpler one is sufficient.", name, if (name == "betabinomial") "binomial" else sub("nbinom[12]", "poisson", name)))
+    }
+    if (!is.null(object$aux$zi) && length(object$aux$zi) == 1L && object$aux$zi[[1L]] < -7) add("zero inflation", "note", "The zero-inflation probability is estimated as zero; ziformula can be removed.")
+    if (name == "poisson" || (name == "binomial" && any(engine_of(object)$model$resp$size > 1))) {
+        r <- residuals.turboglmm(object, "pearson"); q <- sum(r^2, na.rm = TRUE) / object$nobs
+        if (q > 1.3) add("overdispersion", "problem", sprintf("The mean squared Pearson residual is %.2f, where about 1 (or less) is expected. Standard errors are probably too small; consider %s.", q, if (name == "poisson") "nbinom2()" else "betabinomial()"))
+        else add("overdispersion", "ok", sprintf("The mean squared Pearson residual is %.2f.", q))
+    }
+    structure(do.call(rbind, out), class = c("turboglmm_diagnosis", "data.frame"))
+}
+#' @export
+print.turboglmm_diagnosis <- function(x, ...) {
+    for (i in seq_len(nrow(x))) cat(sprintf("[%s] %s\n", x$status[i], x$check[i]), paste(strwrap(x$detail[i], width = 78, indent = 2, exdent = 2), collapse = "\n"), "\n", sep = "")
+    invisible(x)
+}
+
+# ---- other packages -----------------------------------------------------------
+
+#' @exportS3Method emmeans::recover_data
+recover_data.turboglmm <- function(object, ...) {
+    fcall <- object$call; fcall$formula <- object$spec$fixed
+    emmeans::recover_data(fcall, object$xterms, object$na.action, frame = object$frame, ...)
+}
+#' @exportS3Method emmeans::emm_basis
+emm_basis.turboglmm <- function(object, trms, xlev, grid, ...) {
+    if (any(object$smooth)) stop("emmeans is not available for models with smooth terms; use predict() with re.form = NA", call. = FALSE)
+    m <- stats::model.frame(trms, grid, na.action = stats::na.pass, xlev = xlev)
+    X <- stats::model.matrix(trms, m, contrasts.arg = object$contrasts)
+    if (object$family$family == "cumulative") {
+        X <- X[, colnames(X) != "(Intercept)", drop = FALSE]
+    }
+    b <- object$coefficients; ok <- !is.na(b)
+    nbasis <- if (all(ok)) estimability::all.estble else { X0 <- engine_of(object)$model$fx$X; estimability::nonest.basis(qr(X0)) }
+    dffun <- function(k, dfargs) dfargs$f(dfargs$object, matrix(k[dfargs$ok], 1L))
+    misc <- list()
+    if (object$family$link != "identity") misc <- emmeans::.std.link.labels(object$family, misc)
+    list(X = X, bhat = as.numeric(b), nbasis = nbasis, V = vcov.turboglmm(object), dffun = dffun, dfargs = list(object = object, ok = ok, f = coef_df), misc = misc)
+}
+
+#' @exportS3Method generics::tidy
+tidy.turboglmm <- function(x, effects = c("fixed", "ran_pars"), conf.int = FALSE, conf.level = 0.95, ...) {
+    out <- list()
+    if ("fixed" %in% effects) {
+        tb <- summary.turboglmm(x)$coefficients
+        for (k in names(tb)) { m <- tb[[k]]; nc <- ncol(m)
+            d <- data.frame(effect = "fixed", component = k, group = NA_character_, term = rownames(m), estimate = m[, 1L], std.error = m[, 2L], statistic = m[, nc - 1L], p.value = m[, nc])
+            if (conf.int) { q <- stats::qnorm((1 + conf.level) / 2); d$conf.low <- d$estimate - q * d$std.error; d$conf.high <- d$estimate + q * d$std.error
+                if (k == "cond") { ci <- confint.turboglmm(x, level = conf.level); d[match(rownames(ci), d$term), c("conf.low", "conf.high")] <- ci } }
+            out[[length(out) + 1L]] <- d }
+    }
+    if ("ran_pars" %in% effects && length(x$Sigma)) {
+        v <- as.data.frame(VarCorr.turboglmm(x, 1)); s <- is.na(v$var2)
+        d <- data.frame(effect = "ran_pars", component = "cond", group = v$grp, term = ifelse(s, paste0("sd__", ifelse(is.na(v$var1), "Observation", v$var1)), paste0("cor__", v$var1, ".", v$var2)), estimate = v$sdcor, std.error = NA_real_, statistic = NA_real_, p.value = NA_real_)
+        if (conf.int) d$conf.low <- d$conf.high <- NA_real_
+        out[[length(out) + 1L]] <- d
+    }
+    d <- do.call(rbind, out); rownames(d) <- NULL
+    if (requireNamespace("tibble", quietly = TRUE)) tibble::as_tibble(d) else d
+}
+#' @exportS3Method generics::glance
+glance.turboglmm <- function(x, ...) {
+    d <- data.frame(nobs = x$nobs, sigma = sigma.turboglmm(x), logLik = x$loglik, AIC = stats::AIC(x), BIC = stats::BIC(x), deviance = -2 * x$loglik, df.residual = x$nobs - x$npar)
+    if (requireNamespace("tibble", quietly = TRUE)) tibble::as_tibble(d) else d
+}

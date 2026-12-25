@@ -1,0 +1,562 @@
+#' @importFrom nlme fixef ranef VarCorr
+#' @export
+nlme::fixef
+#' @export
+nlme::ranef
+#' @export
+nlme::VarCorr
+
+#' Extract results from a fitted model
+#'
+#' Methods for objects from [turboglmm()].
+#'
+#' `component` selects a part of the model: `"cond"` for the conditional mean,
+#' `"disp"` for the dispersion model (log scale), `"zi"` for zero inflation
+#' (logit scale), `"threshold"` for the thresholds of an ordinal model, and
+#' `"all"` for everything.
+#'
+#' Random effects of the zero-inflation and dispersion models are labeled with the part and the
+#' grouping factor, for example `zi~site` and `disp~site`.
+#' @param object,x A fitted model.
+#' @param component Part of the model.
+#' @param condVar Attach the conditional covariance matrices of the random effects?
+#' @param sigma,... Further arguments for the generic functions.
+#' @return The extracted quantity.
+#' @name turboglmm-methods
+NULL
+
+#' @rdname turboglmm-methods
+#' @export
+fixef.turboglmm <- function(object, component = c("cond", "disp", "zi", "shape", "threshold", "all"), ...) {
+    component <- match.arg(component)
+    all <- list(cond = object$coefficients, disp = object$aux$disp, zi = object$aux$zi, shape = object$aux$shape, threshold = object$aux$cuts)
+    if (component == "all") all[!vapply(all, is.null, TRUE)] else all[[component]]
+}
+#' @rdname turboglmm-methods
+#' @export
+coef.turboglmm <- function(object, ...) {
+    out <- list()
+    for (i in which(!object$smooth & object$component == "cond")) {
+        b <- object$ranef[[i]]; g <- names(object$ranef)[i]
+        if (is.null(out[[g]])) {
+            m <- matrix(object$coefficients, nrow(b), length(object$coefficients), byrow = TRUE, dimnames = list(rownames(b), names(object$coefficients)))
+            out[[g]] <- as.data.frame(m, optional = TRUE)
+        }
+        for (v in colnames(b)) out[[g]][[v]] <- (if (is.null(out[[g]][[v]])) 0 else out[[g]][[v]]) + b[, v]
+    }
+    out
+}
+#' @rdname turboglmm-methods
+#' @export
+ranef.turboglmm <- function(object, condVar = TRUE, ...) {
+    out <- lapply(seq_along(object$ranef), function(i) {
+        d <- as.data.frame(object$ranef[[i]], optional = TRUE)
+        if (condVar) attr(d, "postVar") <- unname(object$condvar[[i]])
+        d
+    })
+    names(out) <- names(object$ranef)
+    structure(out[!object$smooth], class = "ranef.turboglmm")
+}
+#' @export
+print.ranef.turboglmm <- function(x, ...) { for (g in seq_along(x)) { cat("$", names(x)[g], "\n", sep = ""); d <- x[[g]]; attr(d, "postVar") <- NULL; print(d, ...) }; invisible(x) }
+#' @export
+as.data.frame.ranef.turboglmm <- function(x, ...) do.call(rbind, lapply(seq_along(x), function(i) {
+    d <- as.matrix(x[[i]]); pv <- attr(x[[i]], "postVar")
+    data.frame(grpvar = names(x)[i], term = rep(colnames(d), each = nrow(d)), grp = rep(rownames(d), ncol(d)), condval = as.numeric(d),
+               condsd = if (is.null(pv)) NA_real_ else as.numeric(sapply(seq_len(ncol(d)), function(j) sqrt(pv[j, j, ]))))
+}))
+#' @rdname turboglmm-methods
+#' @export
+VarCorr.turboglmm <- function(x, sigma = 1, ...) {
+    Sigma <- x$Sigma; for (i in which(x$smooth)) Sigma[[i]] <- matrix(Sigma[[i]][1L], 1L, 1L, dimnames = list("(smooth)", "(smooth)"))
+    out <- lapply(Sigma, function(S) { s <- sqrt(diag(S)); structure(S * sigma^2, stddev = s * sigma, correlation = S / tcrossprod(ifelse(s > 0, s, 1))) })
+    structure(out, sc = if (x$family$family == "gaussian") sigma(x) else NA, types = x$types, class = "VarCorr.turboglmm")
+}
+#' @export
+as.data.frame.VarCorr.turboglmm <- function(x, row.names = NULL, optional = FALSE, ...) {
+    r <- lapply(seq_along(x), function(i) {
+        S <- x[[i]]; k <- nrow(S); s <- attr(S, "stddev"); nm <- rownames(S); R <- attr(S, "correlation")
+        a <- data.frame(grp = names(x)[i], var1 = nm, var2 = NA_character_, vcov = diag(S), sdcor = s)
+        if (k > 1L) { ij <- which(lower.tri(R), arr.ind = TRUE); a <- rbind(a, data.frame(grp = names(x)[i], var1 = nm[ij[, 2L]], var2 = nm[ij[, 1L]], vcov = S[ij], sdcor = R[ij])) }
+        a
+    })
+    sc <- attr(x, "sc")
+    if (length(sc) == 1L && !is.na(sc)) r <- c(r, list(data.frame(grp = "Residual", var1 = NA_character_, var2 = NA_character_, vcov = sc^2, sdcor = sc)))
+    out <- do.call(rbind, r); rownames(out) <- NULL; out
+}
+#' @export
+print.VarCorr.turboglmm <- function(x, digits = max(3L, getOption("digits") - 3L), ...) {
+    rows <- lapply(seq_along(x), function(i) {
+        s <- attr(x[[i]], "stddev"); R <- attr(x[[i]], "correlation"); k <- length(s); show <- min(k, 8L)
+        cr <- matrix("", show, max(1L, show - 1L))
+        if (k > 1L && !attr(x, "types")[i] %in% c("diag", "homdiag")) for (r in seq_len(show)[-1L]) for (cc in seq_len(r - 1L)) cr[r, cc] <- formatC(R[r, cc], digits = 2L, format = "f")
+        d <- data.frame(Groups = c(names(x)[i], rep("", show - 1L)), Name = names(s)[seq_len(show)], Variance = format(s[seq_len(show)]^2, digits = digits), Std.Dev. = format(s[seq_len(show)], digits = digits), stringsAsFactors = FALSE)
+        d$Corr <- apply(cr, 1L, function(z) paste(formatC(z, width = 5L), collapse = " "))
+        if (show < k) d <- rbind(d, data.frame(Groups = "", Name = sprintf("(%d more)", k - show), Variance = "", Std.Dev. = "", Corr = ""))
+        d
+    })
+    out <- do.call(rbind, rows)
+    sc <- attr(x, "sc")
+    if (length(sc) == 1L && !is.na(sc)) out <- rbind(out, data.frame(Groups = "Residual", Name = "", Variance = format(sc^2, digits = digits), Std.Dev. = format(sc, digits = digits), Corr = ""))
+    if (!any(nzchar(trimws(out$Corr)))) out$Corr <- NULL
+    print(out, row.names = FALSE, right = FALSE)
+    invisible(x)
+}
+#' @rdname turboglmm-methods
+#' @export
+vcov.turboglmm <- function(object, component = c("cond", "disp", "zi", "threshold", "all"), ...) {
+    component <- match.arg(component)
+    if (component == "all") {
+        V <- object$vcov
+        pre <- ifelse(object$part == "cond", "", paste0(object$part, "~"))
+        dimnames(V) <- rep(list(paste0(pre, rownames(V))), 2L); return(V)
+    }
+    i <- object$part == component; object$vcov[i, i, drop = FALSE]
+}
+#' @rdname turboglmm-methods
+#' @export
+logLik.turboglmm <- function(object, ...) structure(object$loglik, df = object$npar, nobs = object$nobs, class = "logLik")
+#' @export
+nobs.turboglmm <- function(object, ...) object$nobs
+#' @export
+deviance.turboglmm <- function(object, ...) -2 * object$loglik
+#' @export
+df.residual.turboglmm <- function(object, ...) object$nobs - object$npar
+#' @export
+family.turboglmm <- function(object, ...) object$family
+#' @export
+formula.turboglmm <- function(x, fixed.only = FALSE, ...) if (fixed.only) x$spec$fixed else x$formula
+#' @export
+terms.turboglmm <- function(x, ...) stats::terms(x$spec$fixed)
+#' @export
+model.frame.turboglmm <- function(formula, ...) formula$frame
+#' @export
+model.matrix.turboglmm <- function(object, ...) engine_of(object)$model$fx$X
+#' @export
+weights.turboglmm <- function(object, ...) { w <- stats::model.weights(object$frame); if (is.null(w)) rep(1, object$nobs) else w }
+#' @rdname turboglmm-methods
+#' @export
+sigma.turboglmm <- function(object, ...) {
+    if (is.null(object$aux$disp)) return(1)
+    if (length(object$aux$disp) > 1L || any(object$component == "disp")) return(NA_real_)
+    phi <- exp(object$aux$disp[[1L]])
+    if (object$family$family %in% c("gaussian", "t", "Gamma", "inverse.gaussian")) sqrt(phi) else phi
+}
+
+# Row-level quantities at the fitted values.
+row_info <- function(object) {
+    M <- engine_of(object)$model; n <- object$nobs; r <- M$resp
+    ld <- if (is.null(object$aux$disp)) rep(0, n) else as.numeric(M$dp$X[, names(object$aux$disp), drop = FALSE] %*% object$aux$disp)
+    lz <- if (is.null(object$aux$zi)) NULL else as.numeric(M$zi$X[, names(object$aux$zi), drop = FALSE] %*% object$aux$zi)
+    e <- object$random_parts; phi <- exp(if (is.null(e$disp)) ld else ld + e$disp)
+    list(y = r$y, size = r$size, wt = r$wt, phi = phi, pzi = if (!is.null(lz)) stats::plogis(if (is.null(e$zi)) lz else lz + e$zi), shape = shape_value(object), fixed_disp = ld, fixed_zi = lz)
+}
+shape_value <- function(object) switch(object$family$family, t = exp(object$aux$shape), tweedie = 1 + stats::plogis(object$aux$shape), NA_real_)
+
+category_probs <- function(object, eta) {
+    cuts <- object$aux$cuts; F <- object$family$linkinv
+    P <- cbind(sapply(cuts, function(k) F(k - eta)), 1); P <- matrix(P, length(eta))
+    out <- P - cbind(0, P[, -ncol(P), drop = FALSE])
+    colnames(out) <- engine_of(object)$model$resp$levels; out
+}
+
+#' @rdname turboglmm-methods
+#' @export
+fitted.turboglmm <- function(object, ...) {
+    out <- if (object$family$family == "cumulative") category_probs(object, object$linear.predictors)
+    else {
+        i <- row_info(object)
+        mu <- response_mean(object$family$family, object$family$linkinv(object$linear.predictors), i$phi)
+        if (is.null(i$pzi)) mu else mu * (1 - i$pzi)
+    }
+    stats::napredict(object$na.action, if (is.matrix(out)) out else stats::setNames(out, rownames(object$frame)))
+}
+
+#' Residuals of a mixed model
+#'
+#' Residuals given the predicted random effects. Quantile residuals are the
+#' fitted distribution function at the response, mapped to a standard normal
+#' scale, with randomization for discrete responses; they are approximately
+#' standard normal for every family when the model is correct.
+#' @param object A fitted model.
+#' @param type Type of residual.
+#' @param ... Not used.
+#' @return A numeric vector.
+#' @export
+residuals.turboglmm <- function(object, type = c("pearson", "response", "quantile"), ...) {
+    type <- match.arg(type)
+    name <- object$family$family
+    if (name == "cumulative" && type != "quantile") stop("only type = \"quantile\" is available for ordinal models", call. = FALSE)
+    i <- row_info(object)
+    if (type == "quantile") r <- quantile_residuals(object, i)
+    else {
+        mu0 <- object$family$linkinv(object$linear.predictors)
+        y <- if (is_binomial(name)) i$y / i$size else i$y
+        m <- response_mean(name, mu0, i$phi); mean <- if (is.null(i$pzi)) m else m * (1 - i$pzi)
+        r <- y - mean
+        if (type == "pearson") {
+            v <- response_var(name, mu0, i$phi, i$shape, i$wt, i$size)
+            if (!is.null(i$pzi)) v <- (1 - i$pzi) * (v + i$pzi * m^2)
+            r <- r / sqrt(v)
+        }
+    }
+    stats::naresid(object$na.action, stats::setNames(r, rownames(object$frame)))
+}
+
+quantile_residuals <- function(object, i) {
+    name <- object$family$family; y <- i$y; n <- length(y); phi <- i$phi
+    if (name == "cumulative") {
+        P <- category_probs(object, object$linear.predictors); C <- t(apply(P, 1L, cumsum))
+        hi <- C[cbind(seq_len(n), y)]; lo <- hi - P[cbind(seq_len(n), y)]
+    } else {
+        mu <- object$family$linkinv(object$linear.predictors)
+        cdf <- function(q) switch(name,
+            gaussian = stats::pnorm(q, mu, sqrt(phi / i$wt)), t = stats::pt((q - mu) / sqrt(phi / i$wt), i$shape),
+            binomial = stats::pbinom(q, i$size, mu), Gamma = stats::pgamma(q, shape = i$wt / phi, scale = mu * phi / i$wt),
+            beta = stats::pbeta(q, mu * phi, (1 - mu) * phi),
+            poisson = , truncated_poisson = stats::ppois(q, mu), nbinom2 = , truncated_nbinom2 = stats::pnbinom(q, mu = mu, size = phi),
+            nbinom1 = , truncated_nbinom1 = stats::pnbinom(q, mu = mu, size = mu / phi),
+            inverse.gaussian = { l <- i$wt / phi; s <- sqrt(l / q); ifelse(q <= 0, 0, stats::pnorm(s * (q / mu - 1)) + exp(2 * l / mu + stats::pnorm(-s * (q / mu + 1), log.p = TRUE))) },
+            betabinomial = vapply(seq_len(n), function(j) if (q[j] < 0) 0 else sum(exp(lchoose(i$size[j], 0:q[j]) + lbeta(0:q[j] + mu[j] * phi[j], i$size[j] - 0:q[j] + (1 - mu[j]) * phi[j]) - lbeta(mu[j] * phi[j], (1 - mu[j]) * phi[j]))), 0),
+            tweedie = { ph <- phi / i$wt; p <- i$shape; lam <- mu^(2 - p) / (ph * (2 - p)); a <- (2 - p) / (p - 1); sc <- ph * (p - 1) * mu^(p - 1)
+                vapply(seq_len(n), function(j) { if (q[j] < 0) return(0); k <- seq_len(stats::qpois(1 - 1e-13, lam[j]) + 1L); stats::dpois(0, lam[j]) + if (q[j] > 0) sum(stats::dpois(k, lam[j]) * stats::pgamma(q[j], k * a, scale = sc[j])) else 0 }, 0) })
+        discrete <- is_count(name) || is_binomial(name)
+        hi <- cdf(y); lo <- if (discrete) cdf(y - 1) else if (name == "tweedie") ifelse(y == 0, 0, hi) else hi
+        if (is_truncated(name)) { p0 <- zero_prob(name, mu, phi); hi <- pmax(0, (hi - p0) / (1 - p0)); lo <- pmax(0, (lo - p0) / (1 - p0)) }
+        if (!is.null(i$pzi)) { lo <- ifelse(y == 0, 0, i$pzi + (1 - i$pzi) * lo); hi <- ifelse(y == 0, i$pzi + (1 - i$pzi) * hi, i$pzi + (1 - i$pzi) * hi) }
+    }
+    stats::qnorm(pmin(pmax(lo + stats::runif(n) * (hi - lo), 1e-15), 1 - 1e-15))
+}
+
+#' Predictions from a mixed model
+#'
+#' @param object A fitted model.
+#' @param newdata Data frame; the default is the data used in the fit.
+#' @param type `"response"` for the mean of the response (including zero inflation) or, for
+#'   ordinal models, category probabilities; `"link"` for the linear predictor;
+#'   `"conditional"` for the mean without zero inflation; `"zprob"` for the
+#'   zero-inflation probability; `"disp"` for the dispersion parameter.
+#' @param re.form `NULL` to include all random effects, `NA` or `~ 0` for none.
+#' @param se.fit Also return standard errors? These account for the uncertainty of
+#'   the fixed effects and, when included, of the random effects and the variance
+#'   parameters (for REML fits, given the variance parameters). Available for `"link"`, `"response"`, and `"conditional"`,
+#'   by the delta method.
+#' @param allow.new.levels Set random effects to zero for levels that were not in the data?
+#'   Their variance is then included in the standard errors. If `FALSE`, new levels are an error.
+#' @param marginal Average the mean of the response over the distribution of the random
+#'   effects? This is the expected response for a new, randomly drawn group with the given covariates. It differs from
+#'   `re.form = NA`, which is the mean when all random effects are zero, unless the link is the identity.
+#'   Standard errors include the uncertainty of the variance parameters.
+#' @param ... Not used.
+#' @return A vector or matrix, or a list with components `fit` and `se.fit`.
+#' @export
+predict.turboglmm <- function(object, newdata = NULL, type = c("response", "link", "conditional", "zprob", "disp"),
+                             re.form = NULL, se.fit = FALSE, allow.new.levels = FALSE, marginal = FALSE, ...) {
+    type <- match.arg(type); name <- object$family$family
+    if (isTRUE(marginal)) {
+        if (!is.null(re.form) && !identical(re.form, NA)) stop("with marginal = TRUE the random effects are averaged over; leave out 're.form'", call. = FALSE)
+        if (!type %in% c("response", "conditional")) stop("marginal predictions are available for type \"response\" and \"conditional\"", call. = FALSE)
+        re.form <- NA
+    }
+    use_re <- is.null(re.form)
+    if (!use_re && !(length(re.form) == 1L && is.na(re.form)) && !identical(deparse1(re.form), "~0"))
+        stop("'re.form' must be NULL (all random effects) or NA (none)", call. = FALSE)
+    e <- engine_of(object); M <- e$model
+    if (is.null(newdata)) {
+        X <- M$fx$X; off <- M$offset; Xd <- M$dp$X; Xz <- if (!is.null(M$zi)) M$zi$X
+        Z <- lapply(M$terms, function(t) if (t$known) matrix(1, object$nobs, 1L) else t$Z)
+        lev <- lapply(M$terms, function(t) if (!use_re && !is_smooth(t)) rep(0L, object$nobs) else if (t$known) t$index else as.integer(t$f))
+    } else {
+        newdata <- as.data.frame(newdata)
+        mf <- stats::model.frame(object$xterms, newdata, xlev = object$xlevels, na.action = stats::na.pass)
+        X <- stats::model.matrix(object$xterms, mf, contrasts.arg = object$contrasts)
+        sm <- lapply(M$smooths, smooth_design, newdata)
+        for (i in seq_along(sm)) if (length(k <- M$smooths[[i]]$fixed)) { colnames(sm[[i]]$Xf) <- k; X <- cbind(X, sm[[i]]$Xf) }
+        off <- rep(0, nrow(X)); o <- stats::model.offset(mf); if (!is.null(o)) off <- off + o
+        if (!is.null(object$call$offset)) off <- off + eval(object$call$offset, newdata, environment(object$formula))
+        d2 <- function(m) { f <- stats::model.frame(m$terms, newdata, xlev = m$xlev, na.action = stats::na.pass); if (length(all.vars(m$terms))) stats::model.matrix(m$terms, f, contrasts.arg = m$contrasts) else matrix(1, nrow(newdata), ncol(m$X), dimnames = list(NULL, colnames(m$X))) }
+        Xd <- if (!is.null(object$aux$disp)) d2(M$dp); Xz <- if (!is.null(M$zi)) d2(M$zi)
+        Z <- lapply(M$terms, function(t) if (is_smooth(t)) sm[[t$smooth[1L]]]$rand[[t$smooth[2L]]] else if (!use_re && !marginal) matrix(0, nrow(newdata), t$k)
+                    else if (t$known) matrix(1, nrow(newdata), 1L) else term_matrix(t, newdata, t$tt, t$xlev)$Z)
+        {
+            lev <- lapply(M$terms, function(t) {
+                if (is_smooth(t)) return(rep(1L, nrow(newdata)))
+                if (!use_re) return(rep(0L, nrow(newdata))) # 0: leave the term out
+                vars <- all.vars(t$group); if (!all(vars %in% names(newdata))) stop("grouping variable not in 'newdata': ", t$name, "; use re.form = NA for predictions without random effects", call. = FALSE)
+                g <- if (length(vars) == 1L) as.character(newdata[[vars]]) else do.call(paste, c(lapply(newdata[vars], as.character), sep = ":"))
+                i <- match(g, t$levels)
+                if (anyNA(i) && !allow.new.levels) stop(sprintf("'newdata' has levels of '%s' that were not in the data; use allow.new.levels = TRUE", t$name), call. = FALSE)
+                i
+            })
+        }
+    }
+    nr <- nrow(X)
+    if (marginal) { # smooth terms are part of the mean and are not averaged over
+        for (i in which(object$smooth)) off <- off + as.numeric(Z[[i]] %*% object$ranef[[i]][1L, ])
+        if (se.fit && any(object$smooth)) stop("standard errors of marginal predictions are not available with smooth terms", call. = FALSE)
+        return(marginal_mean(object, X, off, Z, Xd, Xz, type, se.fit, if (is.null(newdata)) rownames(object$frame) else rownames(newdata), is.null(newdata)))
+    }
+    re <- list(cond = numeric(nr), disp = numeric(nr), zi = numeric(nr)) # random part of each predictor
+    for (i in seq_along(M$terms)) if (use_re || is_smooth(M$terms[[i]])) {
+        b <- object$ranef[[i]][lev[[i]], , drop = FALSE]; b[is.na(b)] <- 0
+        k <- term_part(M$terms[[i]]); re[[k]] <- re[[k]] + rowSums(Z[[i]] * b)
+    }
+    phi <- if (is.null(object$aux$disp)) rep(1, nr) else exp(re$disp + as.numeric(Xd[, names(object$aux$disp), drop = FALSE] %*% object$aux$disp))
+    if (type == "disp") return(phi)
+    pz <- if (is.null(object$aux$zi)) rep(0, nr) else stats::plogis(re$zi + as.numeric(Xz[, names(object$aux$zi), drop = FALSE] %*% object$aux$zi))
+    if (type == "zprob") return(pz)
+    bn <- names(object$coefficients)[!is.na(object$coefficients)]
+    eta <- off + as.numeric(X[, bn, drop = FALSE] %*% object$coefficients[bn]) + re$cond
+    linkinv <- object$family$linkinv
+    to_mean <- function(eta) switch(type, link = eta, { m <- response_mean(name, linkinv(eta), phi); if (type == "response") m * (1 - pz) else m })
+    fit <- if (name == "cumulative" && type != "link") category_probs(object, eta) else to_mean(eta)
+    if (is.null(newdata)) { rn <- rownames(object$frame) } else rn <- rownames(newdata)
+    if (is.matrix(fit)) rownames(fit) <- rn else names(fit) <- rn
+    if (!se.fit) return(if (is.null(newdata)) stats::napredict(object$na.action, fit) else fit)
+    if (name == "cumulative" && type != "link") stop("standard errors are not available for category probabilities", call. = FALSE)
+    V <- object$vcov[object$part == "cond", object$part == "cond", drop = FALSE]
+    Xb <- X[, bn, drop = FALSE]
+    if (length(M$terms) && (use_re || any(object$smooth))) {
+        for (i in which(object$component != "cond")) lev[[i]] <- rep(0L, nr)
+        nv <- newrow_variance(object, Xb, Z, lev)
+        v <- nv
+    } else v <- rowSums((Xb %*% V) * Xb)
+    se <- sqrt(pmax(v, 0))
+    if (type != "link") { h <- 1e-5 * pmax(se, 1e-6); se <- se * abs(to_mean(eta + h) - to_mean(eta - h)) / (2 * h) }
+    names(se) <- rn
+    list(fit = fit, se.fit = se)
+}
+
+# Mean of the response averaged over the random effects. The random part of the
+# linear predictor of row i is normal with variance z_i' Sigma z_i summed over the terms, so
+# this is a one-dimensional integral for each row.
+marginal_mean <- function(object, X, off, Z, Xd, Xz, type, se.fit, rn, in_sample) {
+    M <- engine_of(object)$model; name <- object$family$family; it <- object$internal; n <- nrow(X); inv <- object$family$linkinv; ordinal <- name == "cumulative"
+    ok <- names(object$coefficients)[!is.na(object$coefficients)]; Xb <- X[, ok, drop = FALSE]
+    if (any(object$component == "disp") && is_truncated(name)) stop("marginal predictions are not available for this family when the dispersion model has random effects", call. = FALSE)
+    gh <- gauss_hermite(61L); use <- gh$weight > 1e-25; x <- gh$node[use]; w <- gh$weight[use]
+    p <- length(it$beta); nt <- length(it$theta); na <- length(it$aux)
+    est <- c(object$coefficients[ok], object$aux$disp, object$aux$shape, object$aux$zi, object$aux$cuts); part <- object$part
+    f <- function(est, theta) {
+        eta <- off + as.numeric(Xb %*% est[part == "cond"])
+        S <- term_cov(M, theta); v <- vz <- numeric(n)
+        for (i in which(!object$smooth)) { a <- rowSums((Z[[i]] %*% S[[i]]) * Z[[i]]); if (object$component[i] == "cond") v <- v + a else if (object$component[i] == "zi") vz <- vz + a }
+        s <- sqrt(pmax(v, 0)); sz <- sqrt(pmax(vz, 0))
+        phi <- if (any(part == "disp")) exp(as.numeric(Xd[, names(object$aux$disp), drop = FALSE] %*% est[part == "disp"])) else rep(1, n)
+        if (ordinal) {
+            cuts <- est[part == "threshold"]; F <- vapply(cuts, function(k) { a <- 0; for (g in seq_along(x)) a <- a + w[g] * inv(k - eta - s * x[g]); a }, numeric(n))
+            P <- cbind(matrix(F, n), 1); P <- P - cbind(0, P[, -ncol(P), drop = FALSE]); return(P)
+        }
+        m <- 0; for (g in seq_along(x)) m <- m + w[g] * response_mean(name, inv(eta + s * x[g]), phi)
+        if (type == "response" && any(part == "zi")) { # the random effects of the two predictors are independent
+            lz <- as.numeric(Xz[, names(object$aux$zi), drop = FALSE] %*% est[part == "zi"]); a <- 0; for (g in seq_along(x)) a <- a + w[g] * stats::plogis(-lz - sz * x[g]); m <- m * a }
+        m
+    }
+    fit <- f(est, it$theta)
+    if (object$family$link %in% c("inverse", "1/mu^2", "sqrt") && any(!is.finite(fit))) stop("the mean of the response over the random effects does not exist for this link", call. = FALSE)
+    if (ordinal) dimnames(fit) <- list(rn, M$resp$levels) else names(fit) <- rn
+    if (!se.fit) return(if (in_sample) stats::napredict(object$na.action, fit) else fit)
+    if (ordinal) stop("standard errors are not available for category probabilities", call. = FALSE)
+    # covariance matrix of the reported parameters and theta together
+    k <- p + seq_len(nt); T <- rbind(it$map, diag(p + nt + na)[k, , drop = FALSE]); V <- it$V; V[is.na(V)] <- 0
+    V <- T %*% V %*% t(T); a <- seq_along(est)
+    if (!is.null(object$robust)) { V[a, a] <- object$vcov; if (!is.null(object$robust$theta)) { V[-a, -a] <- object$robust$theta; V[a, -a] <- object$robust$cross; V[-a, a] <- t(object$robust$cross) } }
+    par <- c(est, it$theta); J <- num_jacobian(function(v) f(v[a], v[-a]), par)
+    list(fit = fit, se.fit = stats::setNames(sqrt(pmax(rowSums((J %*% V) * J), 0)), rn))
+}
+
+# Variance of x'(beta_hat - beta) + z'(b_hat - b). With t the row of Z Lambda and
+# H the information matrix of the random effects, this is t'H^{-1}t + d'V d, where
+# V is the covariance matrix of all estimated parameters (beta, theta, auxiliary)
+# and d the derivative of the predictor with respect to them, including the change
+# of the predicted random effects: x - K't for beta, numerical derivatives for the
+# others. The prior variance is added for new levels.
+# A level of 0 leaves the term out. With theta = FALSE the variance parameters are taken as known.
+newrow_variance <- function(object, Xb, Z, lev, theta = TRUE) {
+    e <- engine_of(object); M <- e$model; it <- object$internal; n <- nrow(Xb); p <- length(it$beta)
+    engine_set_state_cpp(e$ptr, it$u, it$beta)
+    engine_joint_cpp(e$ptr, c(it$beta, it$theta, it$aux))
+    Zs <- lapply(seq_along(M$factors), function(f) matrix(0, n, M$factors[[f]]$K)); ls <- rep(list(rep(-1L, n)), length(M$factors)); extra <- numeric(n)
+    for (i in seq_along(M$terms)) {
+        if (term_part(M$terms[[i]]) != "cond") next # these do not enter the predictor of the mean
+        t <- M$terms[[i]]; f <- M$tpos[[i]][1L]; cols <- M$tpos[[i]][2L] + seq_len(t$k); new <- is.na(lev[[i]])
+        if (t$known) { ok <- which(!new & lev[[i]] > 0L); Zs[[f]][cbind(ok, M$tpos[[i]][2L] + lev[[i]][ok])] <- 1; ls[[f]] <- rep(0L, n); extra[new] <- extra[new] + object$Sigma[[i]][1L] }
+        else {
+            Zs[[f]][, cols] <- Z[[i]] %*% t$A
+            # terms with the same grouping variable share levels
+            ls[[f]] <- ifelse(new, -1L, lev[[i]] - 1L)
+            if (any(out0 <- !new & lev[[i]] == 0L)) Zs[[f]][out0, cols] <- 0
+            if (any(new)) extra[new] <- extra[new] + rowSums((Z[[i]][new, , drop = FALSE] %*% object$Sigma[[i]]) * Z[[i]][new, , drop = FALSE])
+        }
+    }
+    r <- engine_newrow_cpp(e$ptr, Zs, ls)
+    v <- as.numeric(r$var) + extra
+    if (p) {
+        Xi <- (if (is.null(M$center)) Xb else sweep(Xb, 2L, M$center[M$ox$keep])) %*% M$ox$B # internal scale
+        D <- Xi - r$D
+    } else D <- matrix(0, n, 0L)
+    V <- it$V; rest <- seq_len(ncol(V) - p) + p
+    if (theta && length(rest) && !anyNA(V) && !object$REML) {
+        dT <- matrix(0, n, length(rest))
+        predictor <- function(psi) {
+            engine_set_state_cpp(e$ptr, it$u, it$beta)
+            re <- raw_ranef(M, engine_state_cpp(e$ptr, psi, FALSE))$b; out <- numeric(n)
+            for (i in seq_along(M$terms)) { l <- lev[[i]]; l[l == 0L] <- NA; b <- re[[i]][l, , drop = FALSE]; b[is.na(b)] <- 0; out <- out + rowSums(Z[[i]] * b) }
+            out
+        }
+        psi <- c(it$beta, it$theta, it$aux)
+        for (j in seq_along(rest)) { h <- 1e-4 * max(1, abs(psi[rest[j]])); a <- b <- psi; a[rest[j]] <- a[rest[j]] + h; b[rest[j]] <- b[rest[j]] - h; dT[, j] <- (predictor(a) - predictor(b)) / (2 * h) }
+        D <- cbind(D, dT)
+    } else V <- V[seq_len(p), seq_len(p), drop = FALSE]
+    v + rowSums((D %*% V) * D)
+}
+
+#' @rdname turboglmm-methods
+#' @param nsim Number of simulated responses.
+#' @param seed Optional random seed.
+#' @param re.form `NA` (the default) draws new random effects; `NULL` keeps the predicted ones.
+#' @importFrom stats simulate
+#' @export
+simulate.turboglmm <- function(object, nsim = 1L, seed = NULL, re.form = NA, ...) {
+    if (!is.null(seed)) set.seed(seed)
+    M <- engine_of(object)$model; i <- row_info(object); n <- object$nobs; name <- object$family$family
+    eta0 <- if (is.null(re.form)) object$linear.predictors else {
+        bn <- names(object$coefficients)[!is.na(object$coefficients)]
+        M$offset + as.numeric(M$fx$X[, bn, drop = FALSE] %*% object$coefficients[bn]) }
+    y0 <- stats::model.response(object$frame, "any")
+    out <- lapply(seq_len(nsim), function(s) {
+        eta <- eta0; phi <- i$phi; pzi <- i$pzi; new <- list(cond = 0, disp = 0, zi = 0)
+        if (!is.null(re.form)) for (j in seq_along(M$terms)) {
+            t <- M$terms[[j]]
+            if (is_smooth(t)) eta <- eta + as.numeric(t$Z %*% object$ranef[[j]][1L, ]) # part of the mean
+            else if (t$known) new[[object$component[j]]] <- new[[object$component[j]]] + sqrt(object$Sigma[[j]][1L]) * as.numeric(t$extra %*% stats::rnorm(t$k))[t$index]
+            else {
+                e <- eigen(object$Sigma[[j]], symmetric = TRUE)
+                b <- matrix(stats::rnorm(nlevels(t$f) * t$k), ncol = t$k) %*% (sqrt(pmax(e$values, 0)) * t(e$vectors))
+                new[[object$component[j]]] <- new[[object$component[j]]] + rowSums(t$Z * b[as.integer(t$f), , drop = FALSE])
+            }
+        }
+        if (!is.null(re.form)) { eta <- eta + new$cond; phi <- exp(i$fixed_disp + new$disp); if (!is.null(pzi)) pzi <- stats::plogis(i$fixed_zi + new$zi) }
+        if (name == "cumulative") {
+            P <- category_probs(object, eta); k <- 1L + rowSums(stats::runif(n) > t(apply(P, 1L, cumsum))[, -ncol(P), drop = FALSE])
+            return(factor(M$resp$levels[k], levels = M$resp$levels, ordered = TRUE))
+        }
+        y <- simulate_family(name, object$family$linkinv(eta), phi, i$shape, i$wt, i$size, pzi)
+        if (is_binomial(name)) {
+            if (is.matrix(y0)) return(structure(cbind(y, i$size - y), dimnames = list(NULL, colnames(y0))))
+            if (is.factor(y0)) return(factor(levels(y0)[1L + y], levels = levels(y0)))
+            y <- y / i$size
+        }
+        y
+    })
+    names(out) <- paste0("sim_", seq_len(nsim))
+    if (is.matrix(y0)) return(structure(out, class = "list"))
+    as.data.frame(out)
+}
+
+#' Refit a model to a new response
+#' @param object A fitted model.
+#' @param newresp New response, in the form used in the original fit.
+#' @param hessian Compute the exact Hessian?
+#' @return A fitted model.
+#' @export
+refit_response <- function(object, newresp, hessian = object$control$hessian) {
+    frame <- object$frame
+    frame[[1L]] <- newresp
+    M <- engine_of(object)$model
+    M$resp <- make_response(newresp, stats::model.weights(frame), object$family)
+    if (M$resp$ncat != M$data$family$ncat) stop("the new response has a different number of categories", call. = FALSE)
+    M$data$y <- M$resp$y[M$perm]; M$data$size <- M$resp$size[M$perm]; M$data$wt <- M$resp$wt[M$perm]
+    ctl <- object$control; ctl$hessian <- hessian
+    if (isTRUE(object$corrected)) ctl$hessian <- TRUE
+    out <- fit_model(M, object$spec, frame, object$call, object$formula, object$REML, object$nAGQ, object, ctl)
+    if (isTRUE(object$corrected)) correct_laplace(out) else out
+}
+
+#' @export
+print.turboglmm <- function(x, digits = max(3L, getOption("digits") - 3L), ...) {
+    print_header(x)
+    if (length(x$Sigma)) { cat("\nRandom effects:\n"); print(VarCorr(x), digits = digits) }
+    if (length(x$coefficients)) { cat("\nFixed effects:\n"); print(x$coefficients, digits = digits) }
+    if (length(x$aux$zi)) { cat("\nZero-inflation model (logit scale):\n"); print(x$aux$zi, digits = digits) }
+    if (length(x$aux$disp) > 1L) { cat("\nDispersion model (log scale):\n"); print(x$aux$disp, digits = digits) }
+    print_aux(x, digits)
+    print_notes(x)
+    invisible(x)
+}
+print_header <- function(x) {
+    meth <- if (!length(x$Sigma)) "maximum likelihood" else if (x$REML) "restricted maximum likelihood" else "maximum likelihood"
+    if (length(x$Sigma) && !exact_gaussian(x))
+        meth <- paste0(meth, if (x$nAGQ > 1L) sprintf(", adaptive Gauss-Hermite quadrature with %d points", x$nAGQ) else if (isTRUE(x$corrected)) ", second-order Laplace approximation" else ", Laplace approximation")
+    cat("Generalized linear mixed model fit by ", meth, "\n", sep = "")
+    cat("Family: ", x$family$family, " (", x$family$link, " link)\n", sep = "")
+    cat("Formula: ", deparse1(x$formula), "\n", sep = "")
+    if (!is.null(x$spec$ziformula)) cat("Zero inflation: ", deparse1(x$spec$ziformula), "\n", sep = "")
+    if (length(all.vars(x$spec$dispformula)) || any(x$component == "disp")) cat("Dispersion: ", deparse1(x$spec$dispformula), "\n", sep = "")
+    cat(sprintf("logLik %.4f, AIC %.2f, %d observations%s\n", x$loglik, stats::AIC(x), x$nobs,
+                if (length(x$groups)) paste0("; groups: ", paste(names(x$groups), x$groups, collapse = ", ")) else ""))
+}
+print_aux <- function(x, digits) {
+    d <- x$aux$disp; nm <- x$family$family
+    if (any(x$component == "disp")) { if (length(d) == 1L) cat("\nIntercept of the dispersion model (log scale): ", format(d[[1L]], digits = digits), "\n", sep = "") }
+    else if (length(d) == 1L && nm != "gaussian") cat("\nDispersion parameter: ", format(exp(d[[1L]]), digits = digits), "\n", sep = "")
+    if (nm == "t") cat("Degrees of freedom: ", format(shape_value(x), digits = digits), "\n", sep = "")
+    if (nm == "tweedie") cat("Power: ", format(shape_value(x), digits = digits), "\n", sep = "")
+    if (!length(x$Sigma) && nm == "gaussian" && length(d) == 1L) cat("\nResidual standard deviation: ", format(exp(d[[1L]] / 2), digits = digits), "\n", sep = "")
+}
+print_notes <- function(x) {
+    if (!is.null(x$robust)) cat(sprintf("\nStandard errors are robust, from %d clusters (%s).\n", x$robust$m, x$robust$cluster))
+    if (isTRUE(x$spec$prior$soft)) cat("\nNote: fitted with the penalty for separation; see turboglmm_prior().\n")
+    if (any(x$singular)) cat("\nNote: a variance is estimated as zero, or a correlation as one, for: ", paste(unique(names(x$Sigma)[x$singular]), collapse = ", "), ". See diagnose().\n", sep = "")
+    if (!x$fit$converged) cat("\nWarning: the fit did not meet the convergence criterion. See diagnose().\n")
+}
+
+#' Summarize a mixed model
+#'
+#' @param object A fitted model.
+#' @param ddf Degrees of freedom for tests of the fixed effects. `"satterthwaite"` is
+#'   available for Gaussian models and is the default for them. `"between-within"` is
+#'   available for all models with random effects and is the default for those that are not Gaussian: a coefficient whose covariate does not vary within the levels of a
+#'   grouping factor, or that has a random slope for it, gets the number of levels minus the number of such
+#'   coefficients. In simulations of binary and Poisson models with a treatment assigned to whole groups, normal tests at the 5% level
+#'   rejected a true hypothesis in 7 to 15% of samples with 8 groups, and between-within tests in 2 to 9%; with 60 groups there was little difference.
+#'   `"asymptotic"` gives normal tests, as in lme4 and glmmTMB for models that are not Gaussian. After
+#'   [cluster_robust()] the default is the number of clusters minus one. Coefficients of the zero-inflation and dispersion
+#'   models always have normal tests.
+#' @param ... Not used.
+#' @return A list of class `summary.turboglmm`, with coefficient tables in `coefficients`.
+#' @export
+summary.turboglmm <- function(object, ddf = c("auto", "satterthwaite", "between-within", "asymptotic"), ...) {
+    ddf <- match.arg(ddf)
+    can <- exact_gaussian(object) && length(object$Sigma) > 0L && object$control$hessian
+    if (ddf == "satterthwaite" && !can) stop("Satterthwaite degrees of freedom are available only for Gaussian mixed models with the identity link", call. = FALSE)
+    if (ddf == "between-within" && !length(object$Sigma)) stop("between-within degrees of freedom need random effects", call. = FALSE)
+    if (ddf == "auto") ddf <- default_ddf(object)
+    tab <- function(est, comp, df = NULL) {
+        if (!length(est)) return(NULL)
+        se <- rep(NA_real_, length(est)); ok <- !is.na(est); se[ok] <- sqrt(diag(vcov.turboglmm(object, comp)))
+        z <- est / se
+        if (is.null(df)) cbind(Estimate = est, "Std. Error" = se, "z value" = z, "Pr(>|z|)" = 2 * stats::pnorm(-abs(z)))
+        else cbind(Estimate = est, "Std. Error" = se, df = df, "t value" = z, "Pr(>|t|)" = 2 * stats::pt(-abs(z), df))
+    }
+    df <- if (ddf != "asymptotic" && length(object$coefficients)) {
+        ok <- !is.na(object$coefficients); d <- rep(NA_real_, length(ok)); d[ok] <- coef_df(object, diag(sum(ok)), ddf); d }
+    out <- list(cond = tab(object$coefficients, "cond", df), zi = tab(object$aux$zi, "zi"),
+                disp = if (length(object$aux$disp) > 1L) tab(object$aux$disp, "disp"), threshold = tab(object$aux$cuts, "threshold"))
+    structure(list(object = object, coefficients = out[!vapply(out, is.null, TRUE)], ddf = ddf), class = "summary.turboglmm")
+}
+#' @export
+coef.summary.turboglmm <- function(object, ...) if (length(object$coefficients) == 1L) object$coefficients[[1L]] else object$coefficients
+#' @export
+print.summary.turboglmm <- function(x, digits = max(3L, getOption("digits") - 3L), signif.stars = getOption("show.signif.stars"), ...) {
+    print_header(x$object)
+    if (length(x$object$Sigma)) { cat("\nRandom effects:\n"); print(VarCorr(x$object), digits = digits) }
+    ttl <- c(cond = "Fixed effects", zi = "Zero-inflation model (logit scale)", disp = "Dispersion model (log scale)", threshold = "Thresholds")
+    for (k in names(x$coefficients)) {
+        cat("\n", ttl[[k]], if (k == "cond") switch(x$ddf, satterthwaite = " (Satterthwaite degrees of freedom)", "between-within" = " (between-within degrees of freedom)", clusters = " (cluster-robust)"), ":\n", sep = "")
+        if (k == "threshold") print(x$coefficients[[k]][, 1:2, drop = FALSE], digits = digits)
+        else stats::printCoefmat(x$coefficients[[k]], digits = digits, signif.stars = signif.stars, has.Pvalue = TRUE, P.values = TRUE, cs.ind = 1:2, tst.ind = ncol(x$coefficients[[k]]) - 1L)
+    }
+    print_aux(x$object, digits); print_notes(x$object)
+    invisible(x)
+}

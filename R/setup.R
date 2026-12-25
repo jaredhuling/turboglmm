@@ -1,0 +1,433 @@
+cov_codes <- c(us = 0L, diag = 1L, homdiag = 2L, cs = 3L, homcs = 4L, ar1 = 5L, hetar1 = 6L,
+               toep = 7L, homtoep = 8L, exp = 9L, gau = 10L, fixed = 11L)
+re_specials <- c("us", "diag", "homdiag", "cs", "homcs", "ar1", "hetar1", "toep", "homtoep", "exp", "gau")
+
+# ---- formula handling -------------------------------------------------------
+
+# Splits the formula into its fixed part and a list of random-effects terms.
+parse_formula <- function(formula) {
+    if (!inherits(formula, "formula")) stop("'formula' must be a formula", call. = FALSE)
+    if (length(formula) != 3L) stop("'formula' needs a response on the left-hand side", call. = FALSE)
+    sp <- reformulas::splitForm(formula, specials = re_specials)
+    fixed <- sp$fixedFormula
+    if (length(fixed) == 2L) fixed <- stats::as.formula(call("~", formula[[2L]], fixed[[2L]]))
+    environment(fixed) <- environment(formula)
+    bars <- lapply(seq_along(sp$reTrmFormulas), function(i) {
+        b <- sp$reTrmFormulas[[i]]
+        type <- sp$reTrmClasses[i]
+        args <- as.list(sp$reTrmAddArgs[[i]])[-1L]
+        if (isTRUE(eval(args$hom)) && type %in% c("cs", "ar1", "toep", "diag")) type <- paste0("hom", type)
+        if (identical(eval(args$hom), FALSE) && type == "ar1") type <- "hetar1"
+        type <- sub("^homar1$", "ar1", type)
+        list(lhs = b[[2L]], group = b[[3L]], type = type, name = deparse1(b[[3L]]), label = deparse1(b[[2L]]), env = environment(formula))
+    })
+    list(fixed = fixed, bars = bars)
+}
+
+# Splits a formula for zero inflation or dispersion. The random-effects terms carry
+# the name of their part, "zi" or "disp".
+parse_part <- function(f, part) {
+    if (is.null(f)) return(NULL)
+    p <- parse_formula(stats::as.formula(call("~", quote(.response), f[[length(f)]]), env = environment(f)))
+    list(fixed = stats::as.formula(call("~", p$fixed[[3L]]), env = environment(f)), bars = lapply(p$bars, function(b) { b$part <- part; b }))
+}
+term_part <- function(t) if (is.null(t$part)) "cond" else t$part
+# Do random effects enter a predictor other than that of the mean?
+several_predictors <- function(object) any(object$component != "cond")
+# Is the Laplace approximation exact?
+exact_gaussian <- function(object) object$family$family == "gaussian" && object$family$link == "identity" && !several_predictors(object)
+
+# One model frame holding the response and the raw variables of every part of the
+# model, so that terms such as log(x) or poly(x, 2) can be evaluated in each part.
+frame_formula <- function(fixed, bars, others, data) {
+    env <- environment(fixed)
+    vars <- unique(c(all.vars(fixed[[3L]]), unlist(lapply(bars, function(b) c(all.vars(b$lhs), all.vars(b$group)))), unlist(lapply(others, all.vars))))
+    n <- NROW(eval(fixed[[2L]], data, env))
+    for (g in unique(unlist(lapply(bars, function(b) all.vars(b$group)))))
+        if (is.null(find_var(g, data, env))) stop("grouping variable not found: ", g, call. = FALSE)
+    # constants and functions used inside terms stay in the formula environment
+    ok <- vapply(vars, function(v) { x <- find_var(v, data, env); !is.null(x) && (is.atomic(x) || is.factor(x)) && NROW(x) == n }, TRUE)
+    rhs <- 1
+    for (v in vars[ok]) rhs <- call("+", rhs, as.name(v))
+    stats::as.formula(call("~", fixed[[2L]], rhs), env = env)
+}
+find_var <- function(v, data, env) tryCatch(eval(as.name(v), if (is.environment(data)) NULL else data, if (is.environment(data)) data else env), error = function(e) NULL)
+
+# Replaces "." on the right-hand side by the other columns of the data.
+expand_dot <- function(pf, data) {
+    if (!"." %in% all.vars(pf$fixed[[3L]])) return(pf)
+    used <- unlist(lapply(pf$bars, function(b) all.vars(b$group)))
+    d <- data[setdiff(names(data), used)]
+    env <- environment(pf$fixed)
+    pf$fixed <- stats::formula(stats::terms(pf$fixed, data = d)); environment(pf$fixed) <- env
+    pf
+}
+
+group_factor <- function(group, data, sep = ":") {
+    vars <- all.vars(group)
+    f <- lapply(vars, function(v) data[[v]])
+    miss <- vapply(f, is.null, TRUE)
+    if (any(miss)) stop("grouping variable not found: ", paste(vars[miss], collapse = ", "), call. = FALSE)
+    if (length(f) == 1L) return(droplevels(as.factor(f[[1L]])))
+    interaction(lapply(f, as.factor), sep = sep, drop = TRUE, lex.order = TRUE)
+}
+
+# ---- designs ---------------------------------------------------------------
+
+# Rescales and rotates the columns of a design so that they are orthonormal up
+# to a factor sqrt(n), and drops linearly dependent columns. X[, keep] %*% B is
+# the design used internally, so beta = B beta_internal. Scaling problems and
+# collinearity in the covariates therefore cannot reach the optimizer.
+orthogonalize <- function(X, w = NULL) {
+    p <- ncol(X); n <- nrow(X)
+    if (p == 0L) return(list(X = X, B = matrix(0, 0L, 0L), keep = integer()))
+    sc <- sqrt(colMeans(X^2)); sc[!(sc > 0)] <- 1
+    qx <- qr(sweep(X, 2L, sc, "/"), tol = 1e-9)
+    r <- qx$rank
+    piv <- qx$pivot[seq_len(r)]
+    o <- order(piv)
+    if (r < p || is.unsorted(piv)) { # refactor so that the kept columns stay in order
+        piv <- piv[o]
+        qx <- qr(sweep(X[, piv, drop = FALSE], 2L, sc[piv], "/"), tol = 0)
+    }
+    R <- qr.R(qx)
+    B <- backsolve(R, diag(sqrt(n), r))
+    B <- sweep(B, 2L, ifelse(diag(R) < 0, -1, 1), "*")
+    B <- B / sc[piv]
+    list(X = X[, piv, drop = FALSE] %*% B, B = B, keep = piv)
+}
+
+term_matrix <- function(bar, data, tt = NULL, xlev = NULL) {
+    if (is.null(tt)) { tt <- stats::terms(stats::as.formula(call("~", bar$lhs))); environment(tt) <- bar$env }
+    if (length(attr(tt, "term.labels"))) {
+        mf <- stats::model.frame(tt, data, na.action = stats::na.pass, xlev = xlev)
+        tt <- attr(mf, "terms"); Z <- stats::model.matrix(tt, mf); xlev <- stats::.getXlevels(tt, mf)
+    } else Z <- matrix(1, nrow(data), 1L, dimnames = list(NULL, "(Intercept)"))
+    list(Z = unname_rows(Z), xlev = xlev, tt = tt)
+}
+unname_rows <- function(Z) { rownames(Z) <- NULL; attr(Z, "assign") <- attr(Z, "contrasts") <- NULL; Z }
+
+# Builds the random-effects terms: raw designs, the transformation A between the
+# raw and the internal scale (b = A b_internal), and grouping factors.
+make_terms <- function(bars, data, cov = NULL) {
+    out <- vector("list", length(bars))
+    for (i in seq_along(bars)) {
+        b <- bars[[i]]
+        g <- group_factor(b$group, data)
+        m <- term_matrix(b, data)
+        Z <- m$Z; k <- ncol(Z); type <- b$type
+        if (k == 0L) stop(sprintf("the random-effects term (%s | %s) has no coefficients", b$label, b$name), call. = FALSE)
+        extra <- matrix(0, 0L, 0L)
+        names_k <- colnames(Z)
+        if (k == 1L) type <- "us"
+        if (type %in% c("exp", "gau")) {
+            pos <- suppressWarnings(as.numeric(sub("^.*?(-?[0-9.]+([eE][-+]?[0-9]+)?)$", "\\1", names_k)))
+            if (anyNA(pos)) stop(sprintf("%s() needs a factor whose levels are numeric positions, for example %s(0 + factor(time) | id)", type, type), call. = FALSE)
+            extra <- as.matrix(stats::dist(pos)); extra <- extra / mean(extra[lower.tri(extra)])
+        }
+        known <- cov[[b$name]]
+        levels_g <- levels(g)
+        if (!is.null(known)) {
+            # Known covariance between levels: one level whose coefficients are the
+            # levels of the grouping factor.
+            if (k != 1L || names_k != "(Intercept)")
+                stop(sprintf("a known covariance matrix for '%s' requires the term (1 | %s)", b$name, b$name), call. = FALSE)
+            known <- as.matrix(known)
+            if (is.null(rownames(known)) || !all(levels_g %in% rownames(known)))
+                stop(sprintf("the covariance matrix for '%s' needs row and column names that include every level", b$name), call. = FALSE)
+            known <- known[levels_g, levels_g, drop = FALSE]
+            L <- tryCatch(t(chol(known)), error = function(e) stop(sprintf("the covariance matrix for '%s' is not positive definite", b$name), call. = FALSE))
+            out[[i]] <- c(b, list(k = length(levels_g), names = levels_g, xlev = NULL, known = TRUE, extra = L,
+                                  A = diag(length(levels_g)), f = factor(rep("all", length(g))), index = as.integer(g), levels = levels_g))
+            out[[i]]$type <- "fixed"; out[[i]]$fname <- paste0(b$name, " (known covariance)")
+            next
+        }
+        rms <- sqrt(colMeans(Z^2)); rms[!(rms > 0)] <- 1
+        A <- if (type %in% c("us", "diag") && (k == 1L || type == "diag")) diag(1 / rms, k)
+             else if (type == "us") {
+                 q <- qr(sweep(Z, 2L, rms, "/"), tol = 1e-7)
+                 if (q$rank < k)
+                     stop(sprintf("the columns of the random-effects term (%s | %s) are linearly dependent, so their covariance cannot be estimated; remove one of: %s",
+                                  b$label, b$name, paste(names_k, collapse = ", ")), call. = FALSE)
+                 backsolve(qr.R(q), diag(sqrt(nrow(Z)), k)) / rms
+             } else diag(1 / sqrt(mean(rms^2)), k)
+        out[[i]] <- c(b, list(k = k, names = names_k, xlev = m$xlev, tt = m$tt, known = FALSE, extra = extra, A = A, Z = Z, f = g, levels = levels_g))
+        out[[i]]$type <- type; out[[i]]$fname <- b$name
+    }
+    for (i in seq_along(out)) if (term_part(out[[i]]) != "cond") out[[i]]$name <- paste0(out[[i]]$part, "~", out[[i]]$name)
+    out
+}
+
+raw_design <- function(t) {
+    if (!t$known) return(t$Z)
+    Z <- matrix(0, length(t$index), t$k); Z[cbind(seq_along(t$index), t$index)] <- 1; Z
+}
+
+# Response, checked against the family, with errors that say what to do.
+make_response <- function(y, w, family) {
+    name <- family$family; n <- NROW(y)
+    w <- if (is.null(w)) rep(1, n) else as.numeric(w)
+    if (any(w < 0)) stop("negative weights are not allowed", call. = FALSE)
+    size <- rep(1, n); ncat <- 0L; lev <- NULL
+    if (name == "cumulative") {
+        if (!is.factor(y)) y <- factor(y, ordered = TRUE)
+        y <- droplevels(y); lev <- levels(y); ncat <- length(lev)
+        if (ncat < 3L) stop("an ordinal response needs at least 3 categories; use family = binomial for 2", call. = FALSE)
+        y <- as.numeric(y)
+    } else if (is_binomial(name)) {
+        if (is.matrix(y)) {
+            if (ncol(y) != 2L) stop("a matrix response must have two columns: successes and failures", call. = FALSE)
+            size <- y[, 1L] + y[, 2L]; y <- y[, 1L]
+        } else {
+            if (is.factor(y)) { lev <- levels(y); y <- as.numeric(y != lev[1L]) }
+            y <- as.numeric(y)
+            if (any(y < 0 | y > 1)) stop("a binomial response must be 0/1, a two-level factor, a proportion with 'weights' giving the number of trials, or cbind(successes, failures)", call. = FALSE)
+            size <- w; w <- rep(1, n); y <- y * size
+        }
+        if (any(abs(y - round(y)) > 1e-6 * pmax(1, size)))
+            stop("the number of successes is not a whole number; for a proportion, pass the number of trials as 'weights'", call. = FALSE)
+        y <- round(y)
+    } else {
+        if (is.factor(y) || is.character(y)) stop(sprintf("the %s family needs a numeric response", name), call. = FALSE)
+        if (is.matrix(y) && ncol(y) > 1L) stop("matrix responses are supported only for binomial models", call. = FALSE)
+        y <- as.numeric(y)
+        if (is_count(name)) {
+            if (any(y < 0)) stop(sprintf("the %s family needs a nonnegative response", name), call. = FALSE)
+            if (any(abs(y - round(y)) > 1e-6)) stop(sprintf("the %s family needs whole-number counts; for a rate, model the count and add offset(log(exposure))", name), call. = FALSE)
+            y <- round(y)
+        }
+        if (name == "tweedie" && any(y < 0)) stop("the tweedie family needs a nonnegative response", call. = FALSE)
+    }
+    if (any(!is.finite(y))) stop("the response has non-finite values", call. = FALSE)
+    list(y = as.numeric(y), size = as.numeric(size), wt = w, ncat = ncat, levels = lev)
+}
+check_support <- function(resp, name, zi) {
+    y <- resp$y
+    if ((is_count(name) || name == "tweedie") && all(y == 0)) warning("every response is zero, so the estimates are at the limit of their range and have no meaning", call. = FALSE)
+    if (name %in% c("Gamma", "inverse.gaussian") && any(if (zi) y < 0 else y <= 0))
+        stop(sprintf("the %s family needs a positive response%s", name, if (any(y < 0)) "" else "; for exact zeros add ziformula = ~ 1 or use family = tweedie()"), call. = FALSE)
+    if (name == "beta" && any(y >= 1 | (if (zi) y < 0 else y <= 0)))
+        stop("the beta family needs values strictly between 0 and 1", if (all(y < 1 & y >= 0)) "; for exact zeros add ziformula = ~ 1" else "", call. = FALSE)
+    if (is_truncated(name) && !zi && any(y == 0))
+        stop("truncated count families need positive counts; add ziformula = ~ 1 for a hurdle model", call. = FALSE)
+}
+
+# ---- everything the compiled engine needs -----------------------------------
+
+engine_data <- function(resp, offset, X, Xdisp, Xzi, terms, family, prior) {
+    name <- family$family; tab <- family_table[[name]]
+    ordinal <- name == "cumulative"
+    n <- length(resp$y)
+    center <- NULL
+    if (ordinal) {
+        X <- X[, colnames(X) != "(Intercept)", drop = FALSE]
+        center <- colMeans(X); X <- sweep(X, 2L, center)
+    }
+    ox <- orthogonalize(X)
+    od <- orthogonalize(Xdisp); oz <- if (is.null(Xzi)) NULL else orthogonalize(Xzi)
+    # predictors other than that of the mean that contain random effects
+    parts <- intersect(c("disp", "zi"), vapply(terms, term_part, ""))
+    # terms that share a grouping factor form one block
+    keys <- vapply(terms, function(t) t$fname, "")
+    ukeys <- unique(keys)
+    factors <- lapply(ukeys, function(k) {
+        idx <- which(keys == k)
+        list(terms = idx, lev = as.integer(terms[[idx[1L]]]$f), m = nlevels(terms[[idx[1L]]]$f), K = sum(vapply(terms[idx], `[[`, 1L, "k")))
+    })
+    ord <- integer()
+    if (length(factors)) {
+        # eliminate first the factor that leaves the cheapest remaining problem
+        m <- vapply(factors, `[[`, 1L, "m"); K <- vapply(factors, `[[`, 1L, "K")
+        cost <- m * K^3 + (sum(m * K) - m * K)^3 + 5 * n * (sum(K) - K)^2
+        ord <- c(which.min(cost), setdiff(order(-m * K), which.min(cost)))
+        factors <- factors[ord]
+        perm <- order(factors[[1L]]$lev)
+    } else perm <- seq_len(n)
+    tpos <- vector("list", length(terms))
+    fac <- lapply(seq_along(factors), function(f) {
+        col <- 0L; Zs <- list(); part <- integer()
+        for (i in factors[[f]]$terms) {
+            t <- terms[[i]]
+            Zs[[length(Zs) + 1L]] <- (if (t$known) raw_design(t) else t$Z %*% t$A)[perm, , drop = FALSE]
+            tpos[[i]] <<- c(f, col); col <- col + t$k; part <- c(part, rep(match(term_part(t), parts, 0L), t$k))
+        }
+        list(m = factors[[f]]$m, Z = unname(do.call(cbind, Zs)), lev = factors[[f]]$lev[perm] - 1L, part = part)
+    })
+    zi <- !is.null(oz)
+    disp <- isTRUE(tab$disp)
+    pen <- as.numeric(prior$beta_prec) > 0
+    data <- list(y = resp$y[perm], size = resp$size[perm], wt = resp$wt[perm], offset = offset[perm],
+                 X = unname(ox$X[perm, , drop = FALSE]),
+                 logdet_x = if (ncol(ox$B)) sum(log(abs(diag(ox$B)))) else 0,
+                 family = list(code = tab$code, link_code = link_codes[[family$link]], disp = disp, shape = isTRUE(tab$shape), zi = zi, ncat = resp$ncat),
+                 Xdisp = if (disp) unname(od$X[perm, , drop = FALSE]) else matrix(0, 0L, 0L),
+                 Xzi = if (zi) unname(oz$X[perm, , drop = FALSE]) else matrix(0, 0L, 0L),
+                 beta_prec = prior$beta_prec, beta_pen = rep(if (pen) 1 else 0, ncol(ox$B)), cov_shape = prior$cov_shape,
+                 factors = fac, parts = c(disp = 0L, zi = 2L)[parts],
+                 terms = lapply(seq_along(terms), function(i) list(type = cov_codes[[terms[[i]]$type]], k = terms[[i]]$k,
+                                factor = tpos[[i]][1L] - 1L, col = as.integer(tpos[[i]][2L]), extra = unname(terms[[i]]$extra))))
+    # the intercept direction is not penalized
+    if (pen && "(Intercept)" %in% colnames(X)[ox$keep]) data$beta_pen[match("(Intercept)", colnames(X)[ox$keep])] <- 0
+    npar <- vapply(data$terms, function(t) cov_npar_cpp(t$type, t$k), 1L)
+    list(data = data, perm = perm, ox = ox, od = od, oz = oz, center = center, tpos = tpos, npar = npar,
+         tstart = cumsum(c(0L, npar))[seq_along(npar)], factors = factors, xnames = colnames(X))
+}
+
+# ---- starting values ---------------------------------------------------------
+
+# Changes the internal coordinates of the unstructured terms. With b = A b_int and
+# Var(b_int) = S = Q D Q', the coordinates Q'b_int have covariance D, so A becomes
+# A Q and the columns of the design are multiplied by Q. `rotation` holds one Q (or
+# NULL) per term. The model is unchanged: A S A' = (A Q) D (A Q)'.
+#
+# This matters when S is singular. If the first diagonal element of the Cholesky
+# factor is near zero, the likelihood depends on the second row (l21, l22) almost
+# only through l21^2 + l22^2, a circular valley that Newton steps follow slowly.
+# In the rotated coordinates the first element is the largest standard deviation.
+rotate_terms <- function(M, rotation) {
+    if (is.null(M$rotation)) M$rotation <- vector("list", length(M$terms))
+    for (i in seq_along(rotation)) if (!is.null(rotation[[i]])) {
+        Q <- rotation[[i]]; f <- M$tpos[[i]][1L]; cols <- M$tpos[[i]][2L] + seq_len(ncol(Q))
+        M$terms[[i]]$A <- M$terms[[i]]$A %*% Q
+        M$data$factors[[f]]$Z[, cols] <- M$data$factors[[f]]$Z[, cols, drop = FALSE] %*% Q
+        # the stored rotation is the total one, relative to a newly built model
+        M$rotation[[i]] <- if (is.null(M$rotation[[i]])) Q else M$rotation[[i]] %*% Q
+    }
+    M
+}
+
+# Lower Cholesky factor of a positive semidefinite matrix; a pivot that is zero
+# to rounding error gives a zero column.
+chol_psd <- function(S) {
+    k <- ncol(S); L <- matrix(0, k, k); eps <- 1e-14 * max(diag(S), 0)
+    for (j in seq_len(k)) {
+        v <- S[j:k, j]
+        for (l in seq_len(j - 1L)) v <- v - L[j:k, l] * L[j, l]
+        if (v[1L] > eps) L[j:k, j] <- v / sqrt(v[1L])
+    }
+    L
+}
+
+# Rotations to the eigenvectors of the current covariance matrices, largest
+# variance first, and the parameters at the same point in the new coordinates.
+eigen_rotation <- function(M, theta) {
+    rotation <- vector("list", length(M$terms))
+    for (i in seq_along(M$terms)) {
+        t <- M$data$terms[[i]]
+        if (t$type != cov_codes[["us"]] || t$k < 2L || M$terms[[i]]$known) next
+        it <- M$tstart[i] + seq_len(M$npar[i])
+        L <- matrix(0, t$k, t$k); L[lower.tri(L, TRUE)] <- theta[it]
+        e <- eigen(tcrossprod(L), symmetric = TRUE)
+        D <- diag(sqrt(pmax(e$values, 0)), t$k)
+        rotation[[i]] <- e$vectors; theta[it] <- D[lower.tri(D, TRUE)]
+    }
+    list(rotation = rotation, theta = theta)
+}
+
+start_values <- function(resp, offset, E, family) {
+    n <- length(resp$y); limit <- 50000L
+    if (n > 2L * limit && family$family != "cumulative") {
+        # Large data: use every row of a subset of the levels of the first factor.
+        # Starting values affect the number of iterations, not the solution.
+        f <- if (length(E$factors)) E$factors[[1L]] else NULL
+        use <- if (!is.null(f) && f$m > 200L) f$lev %% ceiling(f$m / max(100, as.numeric(f$m) * limit / n)) == 0L else rep_len(c(TRUE, rep(FALSE, ceiling(n / limit) - 1L)), n)
+        Xs <- E$ox$X[use, , drop = FALSE]
+        if (qr(Xs)$rank == ncol(Xs) && sum(use) > 10L * ncol(Xs)) {
+            r <- resp; for (v in c("y", "size", "wt")) r[[v]] <- resp[[v]][use]
+            G <- E; G$ox$X <- Xs; G$od$X <- E$od$X[use, , drop = FALSE]; if (!is.null(E$oz)) G$oz$X <- E$oz$X[use, , drop = FALSE]
+            G$factors <- lapply(E$factors, function(g) { g$lev <- g$lev[use]; g })
+            s <- start_values(r, offset[use], G, family)
+            na <- length(s$aux); if (na) { i <- length(s$prec) - na + seq_len(na); s$prec[i] <- s$prec[i] * sum(use) / n } # curvature grows with the rows
+            return(s)
+        }
+    }
+    name <- family$family; y <- resp$y; n <- length(y); d <- E$data
+    X <- E$ox$X
+    p <- ncol(X)
+    lin <- family$linkfun
+    base <- switch(name, poisson = , nbinom2 = , nbinom1 = , truncated_poisson = , truncated_nbinom2 = , truncated_nbinom1 = , tweedie = "count",
+                   binomial = , betabinomial = , beta = "prob", Gamma = , inverse.gaussian = "positive", cumulative = "ordinal", "real")
+    pos <- if (d$family$zi && base != "real") y > 0 else rep(TRUE, n)
+    if (sum(pos) < p + 1L) pos <- rep(TRUE, n)
+    fam0 <- switch(base,
+        count = stats::poisson(if (family$link %in% c("log", "sqrt", "identity")) family$link else "log"),
+        prob = stats::quasibinomial(if (family$link == "log") "logit" else family$link),
+        positive = stats::Gamma(if (family$link == "1/mu^2") "log" else family$link),
+        real = stats::gaussian(family$link), NULL)
+    beta <- numeric(p); eta <- offset; cuts <- NULL
+    if (base == "ordinal") {
+        cp <- cumsum(tabulate(y, resp$ncat))[-resp$ncat] / n
+        cuts <- lin(cp)
+        cuts <- c(cuts[1L], log(pmax(diff(cuts), 1e-3)))
+    } else if (p > 0L) {
+        yy <- if (base == "prob") pmin(pmax(y / pmax(resp$size, 1e-300), 0), 1) else y
+        ww <- if (base == "prob") resp$size else resp$wt
+        keep <- pos & ww > 0
+        # a plain GLM from fastglm; its failure is not a failure of the mixed model
+        fit <- tryCatch(suppressWarnings(fastglm::fastglmPure(X[keep, , drop = FALSE], yy[keep], family = fam0,
+                                          weights = ww[keep], offset = offset[keep], method = 2L, maxit = 30L)), error = function(e) NULL)
+        b <- if (is.null(fit)) NA else as.numeric(fit$coefficients)
+        if (length(b) != p || any(!is.finite(b)) || max(abs(b)) > 50) {
+            z <- tryCatch(lin(switch(base, count = y + 0.5, prob = (y + 0.5) / (resp$size + 1), positive = y, real = if (family$link == "identity") y else pmax(y, 0.1 * mean(abs(y))))), error = function(e) y)
+            z[!is.finite(z)] <- stats::median(z[is.finite(z)])
+            b <- as.numeric(crossprod(X, z - offset)) / n
+        }
+        if (family$link == "1/mu^2") b <- as.numeric(crossprod(X, 1 / pmax(y, 1e-8)^2)) / n
+        if (name == "binomial" && family$link == "log") { b[] <- 0; b <- as.numeric(crossprod(X, rep(log(max(1e-4, min(0.5, sum(y) / sum(resp$size)))), n))) / n }
+        beta <- b; eta <- offset + as.numeric(X %*% b)
+    }
+    mu <- if (base == "ordinal") NULL else family$linkinv(eta)
+    # dispersion by moments, on the log scale
+    aux <- numeric(); pscale <- 1
+    r2 <- if (is.null(mu)) NULL else (y / (if (base == "prob") pmax(resp$size, 1e-300) else 1) - mu)[pos]^2; m <- mu[pos]
+    if (d$family$disp) {
+        v <- switch(name, gaussian = mean(r2 * resp$wt[pos]), t = 0.5 * mean(r2), Gamma = mean(r2 / m^2), inverse.gaussian = mean(r2 / m^3),
+                    beta = max(1, mean(m * (1 - m)) / mean(r2) - 1), betabinomial = 5, tweedie = mean(r2 / m^1.5),
+                    nbinom1 = , truncated_nbinom1 = max(0.2, mean(r2 / m) - 1), max(0.5, min(50, sum(m^2) / max(sum(r2 - m), 1e-3 * sum(m^2)))))
+        v <- min(max(v, 1e-10), 1e10)
+        if (name %in% c("gaussian", "t", "Gamma", "inverse.gaussian", "tweedie")) v <- 0.6 * v
+        pscale <- v
+        a <- numeric(ncol(E$od$X)); a <- as.numeric(crossprod(E$od$X, rep(log(v), n))) / n
+        aux <- c(aux, a)
+    }
+    if (d$family$shape) aux <- c(aux, if (name == "t") log(6) else 0)
+    if (d$family$zi) {
+        p0 <- mean(y == 0)
+        if (!is_truncated(name) && is_count(name)) p0 <- max(0.05, p0 - mean(exp(-mu)))
+        p0 <- min(max(p0, 0.02), 0.98)
+        aux <- c(aux, as.numeric(crossprod(E$oz$X, rep(stats::qlogis(p0), n))) / n)
+    }
+    if (!is.null(cuts)) aux <- cuts
+    # standard deviations of the random effects from the spread of level scores:
+    # with score U and information I per level, E(U^2) = I + I^2 sigma^2
+    sds <- rep(0.5, length(E$factors))
+    if (base != "ordinal") {
+        ev <- family_eval_cpp(E$data$family, resp$y, resp$size, resp$wt, eta,
+                              if (d$family$disp) rep(log(pscale), n) else rep(0, n), rep(if (d$family$shape) aux[ncol(E$od$X) + 1L] else 0, n),
+                              rep(if (d$family$zi) stats::qlogis(p0) else 0, n), TRUE)
+        s <- ev$deriv[, 1L]; w <- pmax(ev$deriv[, 2L], 0); ok <- is.finite(s) & is.finite(w); s[!ok] <- 0; w[!ok] <- 0
+        unit <- 1 / sqrt(max(stats::median(w[w > 0]), 1e-12))
+        for (f in seq_along(E$factors)) {
+            U <- as.numeric(rowsum(s, E$factors[[f]]$lev)); I <- as.numeric(rowsum(w, E$factors[[f]]$lev))
+            v <- sum(U^2 - I) / sum(I^2)
+            sds[f] <- if (is.finite(v) && v > 0) min(max(sqrt(v), 0.1 * unit), 3 * unit, 1e6) else 0.2 * unit
+        }
+        if (base != "real") sds <- pmin(pmax(sds, 0.1), 2)
+    } else sds[] <- 0.7
+    tsd <- vapply(seq_along(d$terms), function(i) if (term_part(E$terms[[i]]) == "cond") sds[E$tpos[[i]][1L]] else 0.5, 0) # logit and log scales
+    theta <- unlist(lapply(seq_along(d$terms), function(i) {
+        t <- d$terms[[i]]; sd0 <- tsd[i]; k <- t$k; np <- E$npar[i]
+        if (t$type == 0L) { L <- diag(sd0, k); L[lower.tri(L, TRUE)] }
+        else if (t$type %in% c(1L)) rep(sd0, k)
+        else if (t$type %in% c(3L, 6L, 7L)) c(rep(log(sd0), k), rep(if (t$type == 3L) 0.3 else 0.2, np - k))
+        else c(sd0, rep(0.2, np - 1L))
+    }))
+    # rough inverse curvature for the first quasi-Newton step
+    prec <- unlist(lapply(seq_along(d$terms), function(i) {
+        t <- d$terms[[i]]; sd0 <- tsd[i]; m <- d$factors[[E$tpos[[i]][1L]]]$m; np <- E$npar[i]
+        eff <- max(m, 2) * if (t$k > 1 && t$type >= 2L) t$k else 1
+        base <- 1 / eff
+        if (t$type <= 1L) rep(sd0^2 * base, np) else if (t$type %in% c(3L, 6L, 7L)) rep(base, np) else c(sd0^2 * base, rep(base, np - 1L))
+    }))
+    list(beta = beta, theta = as.numeric(theta), aux = aux, prec = c(as.numeric(prec), rep(if (length(aux)) 4 / n else 1, length(aux))))
+}

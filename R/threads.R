@@ -1,0 +1,40 @@
+#' Number of threads used by turboglmm
+#'
+#' Reports or sets the number of OpenMP threads used for fitting in this session.
+#' Results are identical for every number of threads. The default is half the
+#' physical cores, at most 8, and it respects `OMP_THREAD_LIMIT` and
+#' `OMP_NUM_THREADS`. At most 2 threads are used during `R CMD check`. A process
+#' made by forking (for example by [parallel::mclapply()]) uses 1 thread unless
+#' this function is called in it.
+#'
+#' @param n `NULL` to report the current setting, or a positive whole number.
+#' @return A list with the number of `threads` and whether `openmp` is available,
+#'   invisibly when `n` is given.
+#' @examples
+#' turboglmm_threads()
+#' @export
+turboglmm_threads <- function(n = NULL) {
+    info <- openmp_info_cpp()
+    if (is.null(n)) return(list(threads = info[4L], openmp = info[1L] == 1L))
+    if (!is.numeric(n) || length(n) != 1L || is.na(n) || n < 1 || n != floor(n))
+        stop("'n' must be a positive whole number", call. = FALSE)
+    set_threads_cpp(cap_threads(n))
+    invisible(list(threads = openmp_info_cpp()[4L], openmp = info[1L] == 1L))
+}
+
+env_count <- function(var) {
+    x <- suppressWarnings(as.integer(strsplit(Sys.getenv(var, ""), ",", fixed = TRUE)[[1L]][1L]))
+    if (length(x) == 1L && !is.na(x) && x >= 1L) x else NA_integer_
+}
+cap_threads <- function(n) {
+    info <- openmp_info_cpp()
+    n <- min(n, info[2L], info[3L])
+    limit <- tolower(Sys.getenv("_R_CHECK_LIMIT_CORES_", ""))
+    if (nzchar(Sys.getenv("_R_CHECK_PACKAGE_NAME_", "")) || (nzchar(limit) && limit != "false")) n <- min(n, 2L)
+    max(1L, as.integer(n))
+}
+default_threads <- function() {
+    cores <- suppressWarnings(parallel::detectCores(logical = FALSE))
+    n <- if (is.na(cores)) 1L else max(1L, min(8L, cores %/% 2L))
+    cap_threads(min(n, env_count("OMP_THREAD_LIMIT"), env_count("OMP_NUM_THREADS"), na.rm = TRUE))
+}

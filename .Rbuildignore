@@ -1,0 +1,8 @@
+^src/Makevars$
+^.*\.Rproj$
+^\.Rproj\.user$
+^.*\.Rcheck$
+^.*\.tar\.gz$
+^tests/testthat/_problems$
+^tests/testthat/_snaps$
+^bench$

@@ -1,0 +1,128 @@
+---
+title: "Getting started with turboglmm"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Getting started with turboglmm}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.width = 6, fig.height = 3.5)
+library(turboglmm)
+turboglmm_threads(1)
+```
+
+## A first model
+
+Random effects are written as in lme4. The data below are binary outcomes from 60 clinics, half of which received a treatment.
+
+```{r}
+set.seed(1)
+d <- data.frame(clinic = factor(rep(1:60, each = 12)), age = runif(720, 20, 80))
+d$treated <- as.integer(as.integer(d$clinic) <= 30)
+d$y <- rbinom(720, 1, plogis(-1 + 0.5 * d$treated + 0.02 * (d$age - 50) + rnorm(60, sd = 0.9)[d$clinic]))
+fit <- turboglmm(y ~ treated + age + (1 | clinic), d, binomial)
+summary(fit)
+```
+
+`diagnose()` states in words whether anything about the fit needs attention.
+
+```{r}
+diagnose(fit)
+```
+
+By default, `nAGQ = "auto"` replaces the Laplace approximation by adaptive quadrature when that would change the estimates, for models with one grouping factor. Gaussian models use REML by default, and functions that need a maximum likelihood fit refit the model and say so.
+
+## Tests with few groups
+
+A covariate that does not vary within groups carries information from the number of groups, not the number of rows. Normal tests then reject too often when there are few groups. turboglmm therefore uses t tests, with between-within degrees of freedom for models that are not Gaussian and Satterthwaite degrees of freedom for those that are. Normal tests, as in lme4 and glmmTMB for binary data, are still available.
+
+```{r}
+summary(fit)$coefficients$cond
+summary(fit, ddf = "asymptotic")$coefficients$cond
+```
+
+Cluster-robust standard errors do not rely on the assumed variances and correlations. All later calculations with the returned object use them.
+
+```{r}
+robust <- cluster_robust(fit)
+confint(robust)
+```
+
+## Predictions for a new group
+
+With a nonlinear link, the mean for a group whose random effect is zero differs from the mean over all groups. The second is usually the quantity of interest for a population.
+
+```{r}
+new <- data.frame(treated = 0:1, age = 50)
+predict(fit, new, re.form = NA)
+predict(fit, new, marginal = TRUE, se.fit = TRUE)
+```
+
+## Separation
+
+If a covariate predicts a binary response perfectly, the maximum likelihood estimate is infinite. turboglmm detects this and refits with a mild penalty (see `?turboglmm_prior`).
+
+```{r}
+d$rare <- 0; d$rare[which(d$y == 1)[1:6]] <- 1
+sep <- turboglmm(y ~ treated + rare + (1 | clinic), d, binomial)
+fixef(sep)
+```
+
+## Crossed random effects
+
+Quadrature is not available with several grouping factors. `check_laplace()` estimates how much the Laplace approximation matters, and `correct_laplace()` applies the next term of the expansion. The correction reduces the bias of the standard deviations but does not usually make them more precise.
+
+```{r}
+set.seed(2)
+k <- data.frame(subject = factor(sample(40, 600, TRUE)), item = factor(sample(30, 600, TRUE)), x = rnorm(600))
+k$y <- rbinom(600, 1, plogis(k$x + rnorm(40)[k$subject] + rnorm(30)[k$item]))
+crossed <- turboglmm(y ~ x + (1 | subject) + (1 | item), k, binomial)
+check_laplace(crossed)
+correct_laplace(crossed)
+```
+
+## Smooth terms
+
+```{r, eval = requireNamespace("mgcv", quietly = TRUE)}
+set.seed(3)
+g <- data.frame(x = runif(400), id = factor(rep(1:40, 10)))
+g$y <- sin(2 * pi * g$x) + rnorm(40, sd = 0.4)[g$id] + rnorm(400, sd = 0.4)
+curve_fit <- turboglmm(y ~ s(x) + (1 | id), g)
+smooth_terms(curve_fit)
+e <- smooth_estimates(curve_fit)
+plot(e$value, e$estimate, type = "l", xlab = "x", ylab = "s(x)", ylim = range(e$lower, e$upper))
+lines(e$value, e$lower, lty = 2); lines(e$value, e$upper, lty = 2)
+```
+
+## Random effects for zero inflation and dispersion
+
+`ziformula` and `dispformula` accept random effects too. Here clinics differ both in their mean count and in their share of extra zeros.
+
+```{r}
+set.seed(5)
+v <- data.frame(clinic = factor(rep(1:40, each = 15)), x = rnorm(600))
+extra <- rbinom(600, 1, plogis(-1 + rnorm(40)[v$clinic]))
+v$visits <- (1 - extra) * rpois(600, exp(1 + 0.3 * v$x + rnorm(40, sd = 0.5)[v$clinic]))
+zero <- turboglmm(visits ~ x + (1 | clinic), v, poisson, ziformula = ~ (1 | clinic))
+zero
+```
+
+The term `zi~clinic` belongs to the zero-inflation model, on the logit scale. Such models need many zeros and many groups; `diagnose()` reports when the data do not determine them.
+
+## Many responses
+
+```{r}
+set.seed(4)
+s <- data.frame(id = factor(rep(1:30, each = 4)), group = rep(0:1, each = 60))
+counts <- sapply(1:40, function(j) rnbinom(120, mu = exp(1.5 + (j <= 5) * s$group + 0.4 * rnorm(30)[s$id]), size = 4))
+colnames(counts) <- paste0("gene", 1:40)
+turboglmm_many(~ group + (1 | id), s, counts, nbinom2())
+```
+
+The argument `cores` spreads the responses over several processes.
+
+## Other packages
+
+`emmeans`, `marginaleffects`, `DHARMa`, `broom`-style `tidy()` and `glance()`, and `icc()`, `r2()`, and `check_overdispersion()` from `performance` accept these models. In `marginaleffects`, `vcov = ~ clinic` gives cluster-robust standard errors, and `marginal = TRUE` averages over the random effects.

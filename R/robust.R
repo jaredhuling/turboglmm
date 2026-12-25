@@ -1,0 +1,107 @@
+#' Cluster-robust standard errors
+#'
+#' Replaces the covariance matrix of the estimates by the sandwich estimator
+#' \eqn{V (\sum_j s_j s_j') V}{V (sum_j s_j s_j') V}, where V is the model-based covariance matrix and \eqn{s_j} the
+#' derivative of the log likelihood of cluster j. It remains valid in large samples when the
+#' variances, the correlations, or the distribution of the random effects are wrong, as long as the clusters
+#' are independent and the estimates themselves are still meaningful. For nonlinear
+#' links, a wrong random-effects distribution also changes the coefficients that are estimated.
+#'
+#' The result is multiplied by m / (m - 1) for m clusters, and tests and confidence
+#' intervals use the t distribution with m - 1 degrees of freedom. With few clusters (fewer than about 30)
+#' these standard errors can be too small. In simulations of Poisson models with 8 and 16 groups, tests at the 5% level of a covariate that varied within
+#' groups rejected a true hypothesis in 9 to 10% and 6 to 8% of samples.
+#'
+#' For Gaussian models fitted by REML only the covariance matrix of the
+#' fixed effects is replaced.
+#' @param object A fitted model.
+#' @param cluster The clusters: a one-sided formula such as `~ school`, or a vector with one element per
+#'   observation used in the fit. Every level of every grouping factor in the model must belong to one cluster. The default is the
+#'   grouping factor with the fewest levels.
+#' @return The fitted model with new standard errors, which [summary()], [confint()], [vcov()], [anova()] with one model, and
+#'   other packages then use.
+#' @examples
+#' set.seed(2)
+#' d <- data.frame(id = factor(rep(1:80, each = 5)), x = rnorm(400))
+#' d$y <- rpois(400, exp(0.3 * d$x + rnorm(80)[d$id] * 0.5))
+#' fit <- turboglmm(y ~ x + (1 | id), d, poisson)
+#' summary(cluster_robust(fit))
+#' @export
+cluster_robust <- function(object, cluster = NULL) {
+    stopifnot(inherits(object, "turboglmm"))
+    if (anyNA(object$internal$V)) stop("cluster_robust() needs a fit with hessian = TRUE", call. = FALSE)
+    if (isTRUE(object$corrected)) stop("cluster_robust() is not available after correct_laplace()", call. = FALSE)
+    if (any(object$smooth)) stop("cluster_robust() is not available with smooth terms, which all clusters share", call. = FALSE)
+    e <- engine_of(object); M <- e$model; it <- object$internal; n <- object$nobs
+    if (is.null(cluster)) {
+        if (!length(M$terms)) stop("'cluster' is needed for a model without random effects", call. = FALSE)
+        if (any(vapply(M$terms, `[[`, TRUE, "known"))) stop("with a known covariance matrix between levels, levels are not independent; give 'cluster'", call. = FALSE)
+        i <- which.min(vapply(M$terms, function(t) nlevels(t$f), 1L)); f <- M$terms[[i]]$f; label <- M$terms[[i]]$name
+    } else if (inherits(cluster, "formula")) {
+        label <- deparse1(cluster[[length(cluster)]]); env <- environment(object$formula); data <- eval(object$call$data, env)
+        v <- all.vars(cluster); fr <- object$frame
+        f <- if (all(v %in% names(fr))) group_factor(cluster[[length(cluster)]], fr)
+             else { g <- group_factor(cluster[[length(cluster)]], as.data.frame(data)); if (!is.null(object$na.action)) g <- g[-object$na.action]; if (length(g) != n) stop("the variable in 'cluster' does not match the data of the fit; pass it as a vector", call. = FALSE); droplevels(g) }
+    } else { f <- droplevels(as.factor(cluster)); label <- "cluster" }
+    if (length(f) != n) stop(sprintf("'cluster' has %d elements but the fit used %d observations", length(f), n), call. = FALSE)
+    if (anyNA(f)) stop("'cluster' has missing values", call. = FALSE)
+    m <- nlevels(f); if (m < 2L) stop("at least 2 clusters are needed", call. = FALSE)
+    for (t in M$terms) {
+        id <- if (t$known) factor(rep(1L, n)) else t$f
+        first <- match(levels(id), id)
+        if (any(f != f[first][as.integer(id)])) stop(sprintf("levels of '%s' are in more than one cluster of '%s', so the clusters are not independent", t$name, label), call. = FALSE)
+    }
+    psi <- c(it$beta, it$theta, it$aux); gh <- gauss_hermite(object$nAGQ)
+    engine_set_state_cpp(e$ptr, it$u, it$beta)
+    s <- engine_scores_cpp(e$ptr, psi, gh$node, log(gh$weight), as.integer(f)[M$perm] - 1L, m)
+    engine_set_state_cpp(e$ptr, it$u, it$beta); if (length(M$terms)) engine_state_cpp(e$ptr, it$psi, object$REML)
+    p <- length(it$beta); nt <- length(it$theta); V <- it$V
+    if (object$REML) { V[-seq_len(p), ] <- 0; V[, -seq_len(p)] <- 0 }
+    R <- m / (m - 1) * crossprod(s %*% V)
+    if (object$REML) R[-seq_len(p), -seq_len(p)] <- it$V[-seq_len(p), -seq_len(p)]
+    nm <- dimnames(object$vcov); object$vcov <- it$map %*% R %*% t(it$map); dimnames(object$vcov) <- nm
+    if (nt && !object$REML) {
+        J <- num_jacobian(function(t) natural_theta(M, t), it$theta); J[!is.finite(J)] <- 0; k <- p + seq_len(nt)
+        nm <- dimnames(object$vcov_varpar); object$vcov_varpar <- J %*% R[k, k, drop = FALSE] %*% t(J); dimnames(object$vcov_varpar) <- nm
+    }
+    object$robust <- list(cluster = label, m = m)
+    if (nt && !object$REML) { object$robust$theta <- R[k, k, drop = FALSE]; object$robust$cross <- it$map %*% R[, k, drop = FALSE] } # for predict()
+    object
+}
+
+# Denominator degrees of freedom for the rows of L (contrasts of the estimable
+# fixed effects). Inf gives normal tests.
+default_ddf <- function(object) {
+    if (!is.null(object$robust)) return("clusters")
+    if (!object$control$hessian || !length(object$Sigma)) return("asymptotic")
+    if (exact_gaussian(object)) return("satterthwaite")
+    plain <- vapply(engine_of(object)$model$terms, function(t) !t$known && !is_smooth(t) && term_part(t) == "cond", TRUE)
+    if (any(plain)) "between-within" else "asymptotic"
+}
+coef_df <- function(object, L, ddf = "auto") {
+    if (ddf == "auto") ddf <- default_ddf(object)
+    switch(ddf, clusters = rep(object$robust$m - 1, nrow(L)), satterthwaite = satterthwaite_df(object, L),
+           "between-within" = between_within_df(object, L), asymptotic = rep(Inf, nrow(L)))
+}
+
+# A coefficient is estimated between the levels of a grouping factor when its
+# column is constant within every level, or when the factor has a random slope for it. Its
+# degrees of freedom are the number of levels minus the number of such
+# coefficients, the smallest value over the grouping factors; otherwise they are the
+# number of observations minus the numbers of levels and of the remaining coefficients.
+between_within_df <- function(object, L) {
+    M <- engine_of(object)$model; ok <- !is.na(object$coefficients); X <- M$fx$X[, names(object$coefficients)[ok], drop = FALSE]
+    n <- nrow(X); p <- ncol(X); scale <- pmax(apply(abs(X), 2L, max), 1e-300)
+    terms <- Filter(function(t) !t$known && !is_smooth(t) && term_part(t) == "cond", M$terms); if (!length(terms)) return(rep(Inf, nrow(L))); keys <- vapply(terms, `[[`, "", "name")
+    between <- vapply(unique(keys), function(k) {
+        id <- as.integer(terms[[match(k, keys)]]$f); first <- match(seq_len(max(id)), id)
+        slopes <- do.call(cbind, lapply(terms[keys == k], `[[`, "Z"))
+        apply(abs(X - X[first, , drop = FALSE][id, , drop = FALSE]), 2L, max) < 1e-10 * scale |
+            colSums(abs(X - slopes %*% qr.coef(qr(slopes), X))^2, na.rm = TRUE) < 1e-16 * n * scale^2
+    }, logical(p))
+    between <- matrix(between, p); m <- vapply(unique(keys), function(k) nlevels(terms[[match(k, keys)]]$f), 1L)
+    inner <- rowSums(between) == 0
+    d <- rep(max(1, n - sum(m) - sum(inner)), p)
+    for (f in seq_along(m)) d <- ifelse(between[, f], pmin(d, max(1, m[f] - sum(between[, f]))), d)
+    apply(abs(L) > 1e-12, 1L, function(use) if (any(use)) min(d[use]) else Inf)
+}
