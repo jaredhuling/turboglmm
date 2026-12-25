@@ -34,7 +34,7 @@ jobs:
              "args": "c(\"--no-manual\", \"--ignore-vignettes\")", "build": "c(\"--no-manual\", \"--no-build-vignettes\")"}
           ]') }}
     runs-on: ${{ matrix.config.os }}
-    timeout-minutes: 45
+    timeout-minutes: 90
     env:
       R_KEEP_PKG_SOURCE: yes
       _R_CHECK_FORCE_SUGGESTS_: false

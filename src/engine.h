@@ -33,11 +33,29 @@ typedef Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor> R
 typedef Eigen::SparseMatrix<double> SpMat;
 const double kInf = std::numeric_limits<double>::infinity();
 
-// Gives the number of entries of the factor after analyzePattern(), before they are stored.
-struct SparseLLT : public Eigen::SimplicialLLT<SpMat, Eigen::Lower, Eigen::AMDOrdering<int>> {
-    double entries() const { double x = double(this->m_nonZerosPerCol.size()); for (Index c = 0; c < this->m_nonZerosPerCol.size(); ++c) x += this->m_nonZerosPerCol[c]; return x; }
-    double work() const { double x = 0; for (Index c = 0; c < this->m_nonZerosPerCol.size(); ++c) { const double k = 1.0 + this->m_nonZerosPerCol[c]; x += k * k; } return x; }
-};
+typedef Eigen::SimplicialLLT<SpMat, Eigen::Lower, Eigen::AMDOrdering<int>> SparseLLT;
+
+// Entries of each column of the Cholesky factor of a symmetric matrix, given the pattern of its
+// lower triangle, with the ordering that SparseLLT uses. Found from the elimination tree in time proportional
+// to the number of entries, without storing them.
+inline std::vector<double> factor_columns(const SpMat& lower) {
+    const int n = static_cast<int>(lower.cols());
+    Eigen::PermutationMatrix<Eigen::Dynamic, Eigen::Dynamic, int> inverse;
+    Eigen::AMDOrdering<int>()(lower.selfadjointView<Eigen::Lower>(), inverse);
+    const auto& old = inverse.indices(); std::vector<int> place(n); // position of each row in the new order
+    for (int k = 0; k < n; ++k) place[old.size() ? old[k] : k] = k;
+    std::vector<int> start(n + 1, 0), left; // for each new row, the new columns to its left
+    for (int c = 0; c < n; ++c) for (SpMat::InnerIterator it(lower, c); it; ++it) if (it.row() != c) ++start[std::max(place[c], place[it.row()]) + 1];
+    for (int k = 0; k < n; ++k) start[k + 1] += start[k];
+    left.resize(start[n]); std::vector<int> at(start.begin(), start.end() - 1);
+    for (int c = 0; c < n; ++c) for (SpMat::InnerIterator it(lower, c); it; ++it) if (it.row() != c) { const int a = place[c], b = place[it.row()]; left[at[std::max(a, b)]++] = std::min(a, b); }
+    std::vector<int> parent(n, -1), seen(n, -1); std::vector<double> count(n, 1);
+    for (int k = 0; k < n; ++k) { // row k has an entry in each column on the paths from its columns up to k
+        seen[k] = k;
+        for (int p = start[k]; p < start[k + 1]; ++p) for (int c = left[p]; seen[c] != k; c = parent[c]) { if (parent[c] < 0) parent[c] = k; ++count[c]; seen[c] = k; }
+    }
+    return count;
+}
 const int kBig = 12; // block size above which matrix products replace scalar loops
 
 struct Factor {
@@ -355,15 +373,15 @@ public:
         }
         std::vector<double> vals(inner.size(), 1.0);
         Spat = Eigen::Map<const SpMat>(q2, q2, inner.size(), outer.data(), inner.data(), vals.data());
-        sllt.analyzePattern(Spat);
+        const std::vector<double> columns = factor_columns(Spat); double entries = 0, flops = 0;
+        for (double k : columns) { entries += k; flops += k * k; }
         const bool possible = 8.0 * 3 * double(q2) * q2 / 1e9 <= P.max_gb;
-        if (possible && sllt.entries() > 0.5 * full) { Spat.resize(0, 0); return; } // nearly dense
-        check_sparse(double(inner.size()), sllt.entries());
-        const double flops = sllt.work(); // from the column counts of the factor
+        if (possible && entries > 0.5 * full) { Spat.resize(0, 0); return; } // nearly dense
+        check_sparse(double(inner.size()), entries);
         const double dense_flops = double(q2) * q2 * q2 / 3;
         const bool fits = 8.0 * 3 * double(q2) * q2 < 4e9;
         sparse = !fits || !possible || 15.0 * flops < dense_flops;
-        if (!sparse) { Spat.resize(0, 0); check_dense(); } else work = flops;
+        if (sparse) { work = flops; sllt.analyzePattern(Spat); } else { Spat.resize(0, 0); check_dense(); }
     }
     void check_dense() const {
         const double gb = 8.0 * 3 * double(q2) * q2 / 1e9;
