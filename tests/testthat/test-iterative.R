@@ -32,7 +32,7 @@ test_that("tests report the Monte Carlo error, and unavailable calculations say 
     d <- crossed(); d$y <- rpois(2500, exp(d$eta)); fit <- function(f, k) turboglmm(f, d, poisson, control = k)
     full <- y ~ x + z + (1 | a) + (1 | b); small <- y ~ x + (1 | a) + (1 | b); a <- fit(full, iterative); t1 <- anova(fit(small, iterative), a); t0 <- anova(fit(small, direct), fit(full, direct))
     expect_match(paste(attr(t1, "heading"), collapse = " "), "Monte Carlo standard error of Chisq"); expect_equal(t1$Chisq[2], t0$Chisq[2], tolerance = 0.05)
-    expect_output(print(a), "iterative solver"); expect_true("Monte Carlo error" %in% diagnose(a)$check)
+    expect_output(print(a), "iterative solver"); expect_true("Monte Carlo error" %in% check_fit(a)$check)
     for (g in list(check_laplace, correct_laplace, cluster_robust)) expect_error(g(a), "iterative solver")
 })
 test_that("the reported Monte Carlo error is of the right size", {

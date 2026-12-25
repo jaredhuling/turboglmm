@@ -102,11 +102,11 @@ average_effects(fit, "period", compare = "ratio")
 
 The estimated probability of disease decreases from 22% in the first period to 6% in the fourth. The ratio of these probabilities is 0.27, with a 95% confidence interval from 0.12 to 0.58. The bars in the figure are 95% confidence intervals.
 
-The function `diagnose()` reports in words whether the fit converged and whether features of the data affect its interpretation.
+The function `check_fit()` reports in words whether the fit converged and whether features of the data affect its interpretation.
 
 
 ``` r
-diagnose(fit)
+check_fit(fit)
 #> [ok] convergence
 #>   The predicted remaining improvement in the log likelihood is 1.9e-16.
 #> [ok] variance components

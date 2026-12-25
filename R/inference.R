@@ -329,7 +329,7 @@ print.turboglmm_laplace <- function(x, digits = 3L, ...) {
 #' @return A data frame of class `turboglmm_diagnosis` with columns `check`, `status`
 #'   (`"ok"`, `"note"`, or `"problem"`), and `detail`.
 #' @export
-diagnose <- function(object) {
+check_fit <- function(object) {
     out <- list(); add <- function(check, status, detail) out[[length(out) + 1L]] <<- data.frame(check = check, status = status, detail = detail)
     f <- object$fit; name <- object$family$family
     if (f$converged) add("convergence", "ok", sprintf("The predicted remaining improvement in the log likelihood is %.1e.", max(f$remaining, 0)))

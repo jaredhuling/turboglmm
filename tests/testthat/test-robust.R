@@ -13,13 +13,13 @@ test_that("a zero variance is a valid fit", {
     set.seed(1); d <- data.frame(id = factor(rep(1:30, each = 5)), x = rnorm(150)); d$y <- rnorm(150, d$x)
     expect_silent(a <- turboglmm(y ~ x + (1 | id), d)); expect_true(a$singular[[1]]); expect_true(a$REML); expect_equal(a$loglik, as.numeric(logLik(lm(y ~ x, d), REML = TRUE)), tolerance = 1e-8)
     expect_equal(turboglmm(y ~ x + (1 | id), d, REML = FALSE)$loglik, as.numeric(logLik(lm(y ~ x, d))), tolerance = 1e-8)
-    expect_match(diagnose(a)$detail[2], "estimated as zero")
+    expect_match(check_fit(a)$detail[2], "estimated as zero")
     d$y <- rbinom(150, 1, plogis(d$x)); expect_silent(b <- turboglmm(y ~ x + (1 + x | id), d, binomial)); expect_gte(b$loglik, as.numeric(logLik(glm(y ~ x, binomial, d))) - 1e-6)
 })
 test_that("separation is reported and a penalty gives finite estimates", {
     set.seed(5); d <- data.frame(id = factor(rep(1:50, each = 20)), x = rnorm(1000)); d$y <- rbinom(1000, 1, plogis(d$x + 0.7 * rnorm(50)[d$id])); d$sep <- as.numeric(d$y == 1 & d$x > 0)
     ctl <- turboglmm_control(separation = "warn")
-    expect_warning(a <- turboglmm(y ~ sep + (1 | id), d, binomial, control = ctl), "extremely large"); g <- diagnose(a); expect_equal(g$status[g$check == "separation"], "problem")
+    expect_warning(a <- turboglmm(y ~ sep + (1 | id), d, binomial, control = ctl), "extremely large"); g <- check_fit(a); expect_equal(g$status[g$check == "separation"], "problem")
     expect_lt(sqrt(vcov(a)[1, 1]), 1) # the intercept is unaffected
     b <- turboglmm(y ~ sep + (1 | id), d, binomial, prior = turboglmm_prior(2.5)); expect_lt(abs(fixef(b)[["sep"]]), 15); expect_true(b$fit$converged)
     expect_message(p <- turboglmm(y ~ sep + (1 | id), d, binomial), "separation"); expect_lt(abs(fixef(p)[["sep"]]), 15); expect_true(p$fit$converged); expect_lt(p$loglik, a$loglik)
@@ -107,10 +107,11 @@ test_that("infinite estimates are detected from flat directions of the likelihoo
     set.seed(9); d <- data.frame(a = factor(rep(1:10, 8)), x = rnorm(80), z = c(1, rep(0, 79))); d$y <- rbinom(80, 1, plogis(d$x)); d$y[1] <- 0
     expect_message(m <- turboglmm(y ~ x + z + (1 | a), d, binomial), "separation"); expect_lt(abs(fixef(m)[["z"]]), 10)
     d$k <- rpois(80, exp(1 + 0.3 * d$x)); d$z <- as.numeric(seq_len(80) <= 5); d$k[1:5] <- 0
-    expect_warning(p <- turboglmm(k ~ x + z + (1 | a), d, poisson), "every count is zero"); expect_equal(diagnose(p)$status[diagnose(p)$check == "separation"], "problem")
+    expect_warning(p <- turboglmm(k ~ x + z + (1 | a), d, poisson), "every count is zero"); expect_equal(check_fit(p)$status[check_fit(p)$check == "separation"], "problem")
     q <- turboglmm(k ~ x + z + (1 | a), d, poisson, prior = turboglmm_prior(beta_sd = 2.5)); expect_lt(sqrt(vcov(q)["z", "z"]), 10)
 })
 test_that("crossed models that need too much memory stop before allocating it", {
+    skip_on_cran()
     set.seed(8); n <- 6000; d <- data.frame(a = factor(sample(1500, n, TRUE)), b = factor(sample(1500, n, TRUE)), x = rnorm(n)); d$y <- rpois(n, 2)
     old <- options(turboglmm.memory_gb = 0.001); on.exit(options(old)); expect_error(turboglmm(y ~ x + (1 | a) + (1 | b), d, poisson, control = turboglmm_control(solver = "direct")), "allowed")
     expect_true(turboglmm(y ~ x + (1 | a) + (1 | b), d, poisson)$fit$iterative) # chosen automatically

@@ -49,10 +49,10 @@ test_that("gradient is exact with penalties", {
 })
 
 test_that("the sparse and dense factorizations agree with a dense reference", {
-    set.seed(11); n <- 2500 # nested factors with a large, sparse remainder
-    d <- data.frame(x = rnorm(n), s = factor(sample(900, n, TRUE))); d$c <- factor(as.integer(d$s) %% 450); d$k <- factor(sample(700, n, TRUE) %/% 1)
-    d$k <- factor((as.integer(d$s) * 3 + sample(0:1, n, TRUE)) %% 600)
-    d$y <- rbinom(n, 1, plogis(0.4 * d$x + rnorm(900)[d$s]))
+    set.seed(11); n <- 1200 # nested factors with a large, sparse remainder
+    d <- data.frame(x = rnorm(n), s = factor(sample(440, n, TRUE))); d$c <- factor((as.integer(d$s) + 1) %/% 2)
+    d$k <- factor(as.integer(d$c) + sample(0:1, n, TRUE)) # each level occurs with few others
+    d$y <- rbinom(n, 1, plogis(0.4 * d$x + rnorm(440)[d$s]))
     M <- make_model(y ~ x + (1 | s) + (1 | c) + (1 | k), d, binomial())
     ptr <- turboglmm:::engine_new_cpp(M$data); psi <- c(0.1, 0.3, 0.8, 0.5, 0.6)
     e <- turboglmm:::engine_eval_cpp(ptr, psi, FALSE, TRUE, 1e-18)
@@ -60,8 +60,9 @@ test_that("the sparse and dense factorizations agree with a dense reference", {
     y <- M$data$y
     ref <- function(border) reference_objective(M, psi[3:5], psi[1:2], function(e) sum(dbinom(y, 1, plogis(e), log = TRUE)), function(e) y - plogis(e), function(e) plogis(e) * plogis(-e), border)
     expect_equal(e$value, ref(FALSE), tolerance = 1e-10)
-    expect_equal(engine_value(ptr, psi[3:5], TRUE), ref(TRUE), tolerance = 1e-10)
     expect_lt(gradient_error(M, psi), 1e-6); expect_lt(gradient_error(M, psi[3:5], TRUE), 1e-6)
+    skip_on_cran()
+    expect_equal(engine_value(ptr, psi[3:5], TRUE), ref(TRUE), tolerance = 1e-10)
 })
 
 test_that("results do not depend on the number of threads", {

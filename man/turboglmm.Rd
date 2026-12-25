@@ -119,7 +119,7 @@ Convergence is assessed with the Hessian at the solution. A fit is accepted
 when the predicted remaining improvement in the log likelihood is below
 \code{control$tol}. A fit that does not meet this criterion is repeated from other
 starting values, and a warning is given if none of them converges. The
-function \code{\link[=diagnose]{diagnose()}} describes the problem in this case.
+function \code{\link[=check_fit]{check_fit()}} describes the problem in this case.
 
 This criterion establishes a local maximum, and the likelihood can have
 several. When a random-effect standard deviation on the scale of a nonlinear

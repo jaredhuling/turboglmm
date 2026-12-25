@@ -537,8 +537,8 @@ print_notes <- function(x) {
     if (!is.null(x$robust)) cat(sprintf("\nStandard errors are robust, from %d clusters (%s).\n", x$robust$m, x$robust$cluster))
     if (is_iterative(x)) cat(sprintf("\nNote: fitted with the iterative solver and %d random vectors. The Monte Carlo error is at most %.3f standard errors for each estimate and %.2g for the log likelihood.\n", x$fit$probes, x$fit$mc_ratio, x$fit$mc_loglik))
     if (isTRUE(x$spec$prior$soft)) cat("\nNote: fitted with the penalty for separation; see turboglmm_prior().\n")
-    if (any(x$singular)) cat("\nNote: a variance is estimated as zero, or a correlation as one, for: ", paste(unique(names(x$Sigma)[x$singular]), collapse = ", "), ". See diagnose().\n", sep = "")
-    if (!x$fit$converged) cat("\nWarning: the fit did not meet the convergence criterion. See diagnose().\n")
+    if (any(x$singular)) cat("\nNote: a variance is estimated as zero, or a correlation as one, for: ", paste(unique(names(x$Sigma)[x$singular]), collapse = ", "), ". See check_fit().\n", sep = "")
+    if (!x$fit$converged) cat("\nWarning: the fit did not meet the convergence criterion. See check_fit().\n")
 }
 
 #' Summarize a mixed model

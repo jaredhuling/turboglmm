@@ -26,7 +26,8 @@ Imports:
     parallel,
     Rcpp,
     reformulas (>= 0.4.0),
-    stats
+    stats,
+    utils
 LinkingTo:
     Rcpp,
     RcppEigen

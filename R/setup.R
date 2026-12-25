@@ -59,7 +59,8 @@ expand_dot <- function(pf, data) {
     used <- unlist(lapply(pf$bars, function(b) all.vars(b$group)))
     d <- data[setdiff(names(data), used)]
     env <- environment(pf$fixed)
-    pf$fixed <- stats::formula(stats::terms(pf$fixed, data = d)); environment(pf$fixed) <- env
+    pf$fixed <- stats::formula(suppressWarnings(stats::terms(pf$fixed, data = d))); # warns about ". - id", where id is already left out
+    environment(pf$fixed) <- env
     pf
 }
 
@@ -179,7 +180,12 @@ make_response <- function(y, w, family) {
             if (ncol(y) != 2L) stop("a matrix response must have two columns: successes and failures", call. = FALSE)
             size <- y[, 1L] + y[, 2L]; y <- y[, 1L]
         } else {
-            if (is.factor(y)) { lev <- levels(y); y <- as.numeric(y != lev[1L]) }
+            if (is.character(y)) stop("a binomial response cannot be a character vector; use a factor, whose first level is the failure, or a comparison such as I(y == \"", y[1L], "\")", call. = FALSE)
+            if (is.factor(y)) {
+                y <- droplevels(y); lev <- levels(y)
+                if (length(lev) > 2L) message("the response has ", length(lev), " levels; '", lev[1L], "' is modeled as failure and all others as success")
+                y <- as.numeric(y != lev[1L])
+            }
             y <- as.numeric(y)
             if (any(y < 0 | y > 1)) stop("a binomial response must be 0/1, a two-level factor, a proportion with 'weights' giving the number of trials, or cbind(successes, failures)", call. = FALSE)
             size <- w; w <- rep(1, n); y <- y * size

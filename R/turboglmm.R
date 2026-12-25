@@ -33,7 +33,7 @@
 #' when the predicted remaining improvement in the log likelihood is below
 #' `control$tol`. A fit that does not meet this criterion is repeated from other
 #' starting values, and a warning is given if none of them converges. The
-#' function [diagnose()] describes the problem in this case.
+#' function [check_fit()] describes the problem in this case.
 #'
 #' This criterion establishes a local maximum, and the likelihood can have
 #' several. When a random-effect standard deviation on the scale of a nonlinear
@@ -154,6 +154,20 @@ turboglmm <- function(formula, data = NULL, family = stats::gaussian(), ziformul
     fit_model(M, spec, frame, cl, formula, REML, nAGQ, start, control)
 }
 
+#' @importFrom stats update
+#' @export
+update.turboglmm <- function(object, formula., ..., evaluate = TRUE) {
+    call <- object$call; call$formula <- if (missing(formula.)) object$formula else stats::update.formula(object$formula, formula.)
+    new <- match.call(expand.dots = FALSE)$...; for (k in names(new)) call[[k]] <- new[[k]]
+    if (!evaluate) return(call)
+    # Arguments of the original call are looked up first where the formula was created, so that
+    # update() also works for a model that was fitted inside a function.
+    env <- new.env(parent = parent.frame()); from <- environment(object$formula)
+    if (is.environment(from)) for (k in setdiff(names(object$call)[-1L], c("formula", names(new)))) for (v in all.vars(object$call[[k]])) {
+        x <- get0(v, from, inherits = TRUE); if (!is.null(x) && !is.function(x)) assign(v, x, env) }
+    eval(call, env)
+}
+
 sub_design <- function(f, frame, contrasts = NULL) {
     tt <- stats::delete.response(stats::terms(f))
     if (length(all.vars(tt)) == 0L) {
@@ -162,6 +176,8 @@ sub_design <- function(f, frame, contrasts = NULL) {
     }
     mf <- stats::model.frame(tt, frame, na.action = stats::na.pass, drop.unused.levels = TRUE)
     tt <- attr(mf, "terms")
+    one <- vapply(mf, function(v) (is.factor(v) || is.character(v)) && length(unique(v)) < 2L, TRUE)
+    if (any(one)) stop("the covariate '", names(mf)[one][1L], "' has the same value in all rows used", call. = FALSE)
     X <- stats::model.matrix(tt, mf, contrasts.arg = contrasts[names(contrasts) %in% names(mf)])
     if (any(!is.finite(X))) stop("non-finite values in the design matrix, in: ", paste(colnames(X)[colSums(!is.finite(X)) > 0], collapse = ", "), call. = FALSE)
     list(X = X, terms = tt, xlev = stats::.getXlevels(tt, mf), contrasts = attr(X, "contrasts"), offset = stats::model.offset(mf))
@@ -175,6 +191,7 @@ build_model <- function(spec, frame) {
     for (o in list(frame[["(offset)"]], fx$offset)) if (!is.null(o)) off <- off + as.numeric(o)
     resp <- make_response(stats::model.response(frame, "any"), stats::model.weights(frame), spec$family)
     check_support(resp, spec$family$family, !is.null(spec$ziformula))
+    if (spec$family$family %in% c("gaussian", "t") && n > 1L && all(resp$y == resp$y[1L]) && all(off == off[1L])) stop("the response has the same value in all rows used", call. = FALSE)
     zi <- if (is.null(spec$ziformula)) NULL else sub_design(spec$zi_fixed, frame)
     dp <- sub_design(spec$disp_fixed, frame)
     terms <- make_terms(spec$bars, frame, spec$cov); smooths <- NULL
@@ -320,10 +337,10 @@ fit_model <- function(M, spec, frame, call, formula, REML, nAGQ, start, control)
         spec$prior$soft <- TRUE
         return(fit_model(M, spec, frame, call, formula, REML, if (asked_auto) "auto" else nAGQ0, NULL, control))
     }
-    if (length(out$fit$at_limit)) warning("the standard deviation of ", paste(out$fit$at_limit, collapse = " and "), " is at its upper limit: groups seem to have this feature entirely or not at all; see diagnose()", call. = FALSE)
-    else if (!out$fit$converged) warning("the fit did not meet the convergence criterion; see diagnose() for the likely cause", call. = FALSE)
+    if (length(out$fit$at_limit)) warning("the standard deviation of ", paste(out$fit$at_limit, collapse = " and "), " is at its upper limit: groups seem to have this feature entirely or not at all; see check_fit()", call. = FALSE)
+    else if (!out$fit$converged) warning("the fit did not meet the convergence criterion; see check_fit() for the likely cause", call. = FALSE)
     else if (sep) warning("some estimates are extremely large, because ", if (is_count(name)) "every count is zero for some values of the covariates. " else "a covariate or the groups (nearly) perfectly predict the response. ",
-                          "Use prior = turboglmm_prior(", if (is_binomial(name) && !REML && !several) "soft = TRUE" else "beta_sd = 2.5", ") for finite estimates; see diagnose()", call. = FALSE)
+                          "Use prior = turboglmm_prior(", if (is_binomial(name) && !REML && !several) "soft = TRUE" else "beta_sd = 2.5", ") for finite estimates; see check_fit()", call. = FALSE)
     out
 }
 
@@ -414,7 +431,11 @@ separation <- function(object) {
     if (!categorical && !(is_count(name) && object$family$link == "log") || object$spec$prior$beta_prec > 0 || isTRUE(object$spec$prior$soft)) return(FALSE)
     se <- sqrt(abs(diag(object$internal$V)))[seq_along(b)]
     if (any(!is.finite(se)) || any(se > 100)) return(TRUE)
-    categorical && isTRUE(any(abs(b) > 8 & se > 4) || mean(abs(eta - mean(eta)) > 15) > 0.05)
+    if (!categorical) return(FALSE)
+    if (any(abs(b) > 8 & se > 4)) return(TRUE)
+    # Extreme predictions alone can come from a large but well-determined variance (guPrenat in bench/published.R).
+    sv <- if (length(object$varpar)) sqrt(abs(diag(object$vcov_varpar)))[!startsWith(names(object$varpar), "cor(") & exp(object$varpar) > 0.5]
+    isTRUE(mean(abs(eta - mean(eta)) > 15) > 0.05) && (any(se > 2.5) || any(!is.finite(sv)) || any(sv > 0.7))
 }
 
 warm_start <- function(start, s, M) {

@@ -32,10 +32,10 @@ The formula syntax is that of *lme4*, so `(1 | clinic)` specifies a random inter
 
 The likelihood of this model is an integral over the random effects that has no closed form. The Laplace approximation to this integral is fast, but it can be inaccurate for binary data with few observations per group. For models with one grouping factor, the default `nAGQ = "auto"` therefore compares it with adaptive Gauss-Hermite quadrature and uses quadrature when the two would yield different estimates. The first line of the output shows that 4 quadrature points were used here.
 
-The function `diagnose()` reports the state of the fit in words.
+The function `check_fit()` reports the state of the fit in words.
 
 ```{r}
-diagnose(fit)
+check_fit(fit)
 ```
 
 For Gaussian models with the identity link the likelihood has a closed form and no approximation is needed. These models are fitted by REML by default, as in *lme4*. A comparison of models with different fixed effects requires maximum likelihood, in which case the models are refitted and a message reports this.
@@ -157,7 +157,7 @@ zero <- turboglmm(visits ~ x + (1 | clinic), v, poisson, ziformula = ~ (1 | clin
 zero
 ```
 
-The term `zi~clinic` is the random intercept of the zero-inflation model, on the logit scale. The estimated standard deviations, 0.48 and 1.03, are close to the values of 0.5 and 1 used in the simulation. A model of this type requires many zeros and a sufficient number of groups, because each group contributes only limited information about its own probability of an additional zero. The function `diagnose()` reports when the data do not determine this part of the model.
+The term `zi~clinic` is the random intercept of the zero-inflation model, on the logit scale. The estimated standard deviations, 0.48 and 1.03, are close to the values of 0.5 and 1 used in the simulation. A model of this type requires many zeros and a sufficient number of groups, because each group contributes only limited information about its own probability of an additional zero. The function `check_fit()` reports when the data do not determine this part of the model.
 
 ## One model for many responses
 

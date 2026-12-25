@@ -100,8 +100,11 @@ resolve_family <- function(family, env) {
     if (is.character(family)) {
         alias <- c(beta = "beta_family", t = "t_family", ordinal = "cumulative")
         if (family %in% names(alias)) family <- alias[[family]]
-        family <- get0(family, envir = env, mode = "function", ifnotfound = get0(family, envir = topenv(), mode = "function"))
-        if (is.null(family)) stop("unknown family", call. = FALSE)
+        if (is.null(found <- get0(family, envir = env, mode = "function", ifnotfound = get0(family, envir = topenv(), mode = "function")))) {
+            near <- names(family_table)[which.min(utils::adist(family, names(family_table)))]
+            stop(sprintf("unknown family '%s'; did you mean '%s'? See ?turboglmm_families", family, near), call. = FALSE)
+        }
+        family <- found
     }
     if (is.function(family)) family <- family()
     if (!is.list(family) || is.null(family$family) || is.null(family$link))

@@ -51,10 +51,10 @@ segments(x, risk$conf.low, x, risk$conf.high, lwd = 5, col = "#7CC6FE", lend = 1
 
 The estimated probability of disease decreases from `r round(100 * risk$estimate[1])`% in the first period to `r round(100 * risk$estimate[4])`% in the fourth. The ratio of these probabilities is `r e <- average_effects(fit, "period", compare = "ratio"); sprintf("%.2f, with a 95%% confidence interval from %.2f to %.2f", e$estimate[3], e$conf.low[3], e$conf.high[3])`. The bars in the figure are 95% confidence intervals.
 
-The function `diagnose()` reports in words whether the fit converged and whether features of the data affect its interpretation.
+The function `check_fit()` reports in words whether the fit converged and whether features of the data affect its interpretation.
 
 ```{r}
-diagnose(fit)
+check_fit(fit)
 ```
 
 The vignette, `vignette("turboglmm")`, demonstrates tests with few groups, effects on the probability scale, crossed random effects, and smooth terms.
