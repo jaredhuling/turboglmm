@@ -22,9 +22,10 @@
 
 \item{level}{Confidence level.}
 
-\item{method}{\code{"wald"} uses standard errors, with standard deviations on the log
-scale and correlations on the inverse hyperbolic tangent scale. \code{"profile"} inverts the
-likelihood ratio test for fixed effects. \code{"boot"} uses percentiles of a parametric bootstrap.}
+\item{method}{\code{"wald"} computes intervals from the standard errors, on the log scale for standard
+deviations and on the inverse hyperbolic tangent scale for correlations. \code{"profile"} inverts the
+likelihood ratio test and is available for fixed effects. \code{"boot"} uses percentiles of a parametric
+bootstrap, which requires much more time but does not assume that the estimates are normally distributed.}
 
 \item{component}{\code{"cond"} for fixed effects, \code{"varpar"} for standard deviations and
 correlations of the random effects, \code{"all"} for both.}

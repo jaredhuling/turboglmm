@@ -13,15 +13,9 @@
 \arguments{
 \item{object}{A fitted model.}
 
-\item{ddf}{Degrees of freedom for tests of the fixed effects. \code{"satterthwaite"} is
-available for Gaussian models and is the default for them. \code{"between-within"} is
-available for all models with random effects and is the default for those that are not Gaussian: a coefficient whose covariate does not vary within the levels of a
-grouping factor, or that has a random slope for it, gets the number of levels minus the number of such
-coefficients. In simulations of binary and Poisson models with a treatment assigned to whole groups, normal tests at the 5\% level
-rejected a true hypothesis in 7 to 15\% of samples with 8 groups, and between-within tests in 2 to 9\%; with 60 groups there was little difference.
-\code{"asymptotic"} gives normal tests, as in lme4 and glmmTMB for models that are not Gaussian. After
-\code{\link[=cluster_robust]{cluster_robust()}} the default is the number of clusters minus one. Coefficients of the zero-inflation and dispersion
-models always have normal tests.}
+\item{ddf}{Degrees of freedom for tests of the fixed effects: \code{"auto"} for the default described under Details,
+\code{"satterthwaite"} (Gaussian models only), \code{"between-within"}, or \code{"asymptotic"} for the normal tests
+used by lme4 and glmmTMB for models that are not Gaussian.}
 
 \item{...}{Not used.}
 }
@@ -29,5 +23,19 @@ models always have normal tests.}
 A list of class \code{summary.turboglmm}, with coefficient tables in \code{coefficients}.
 }
 \description{
-Summarize a mixed model
+The reference distribution of a test matters most for covariates that vary only between groups, because the
+information about their effects depends on the number of groups. The argument \code{ddf} specifies this distribution.
+}
+\details{
+The default is \code{"satterthwaite"} for Gaussian models with the identity link, \code{"between-within"} for other models with
+random effects, and the number of clusters minus one after \code{\link[=cluster_robust]{cluster_robust()}}.
+
+With \code{"between-within"}, a coefficient whose covariate is constant within the levels of a grouping factor,
+or that has a random slope for that factor, receives the number of levels minus the number of such
+coefficients. In simulations of binary and Poisson models with a treatment assigned to whole groups,
+normal tests at the 5\% level rejected a true null hypothesis in 7 to 15\% of samples with 8 groups, and
+between-within tests in 2 to 9\%. With 60 groups the two were similar. In crossed designs with 8 or 12 levels, the
+corresponding percentages were 10 to 13\% and 5 to 7\%.
+
+Coefficients of the zero-inflation and dispersion models have normal tests in all cases.
 }

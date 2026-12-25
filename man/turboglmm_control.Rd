@@ -15,24 +15,27 @@ turboglmm_control(
 )
 }
 \arguments{
-\item{tol}{Convergence tolerance: the predicted remaining improvement in the
-log likelihood at which the fit is accepted.}
+\item{tol}{Convergence tolerance. A fit is accepted when the predicted remaining
+improvement in the log likelihood is below this value.}
 
 \item{maxit}{Maximum number of quasi-Newton iterations per stage.}
 
-\item{restarts}{Number of other starting values tried when a fit does not converge.}
+\item{restarts}{Number of additional sets of starting values used when a fit does not converge.}
 
-\item{hessian}{Compute the exact Hessian? It gives the standard errors of all
-parameters and the convergence check. With \code{FALSE}, for example inside a
-bootstrap, standard errors of fixed effects are conditional on the variance parameters.}
+\item{hessian}{If \code{TRUE}, the exact Hessian is computed. The standard errors of all
+parameters and the assessment of convergence require it. With \code{FALSE}, which can be
+useful within a bootstrap, the standard errors of the fixed effects are conditional on
+the variance parameters.}
 
-\item{separation}{What to do when estimates of a binary or binomial model are infinite or nearly
-so because a covariate or the groups predict the response (almost) perfectly: refit
-with the penalty \code{turboglmm_prior(soft = TRUE)} and say so, or only warn.}
+\item{separation}{Treatment of binary and binomial models whose estimates are infinite or
+nearly so because a covariate or the groups predict the response perfectly or almost
+perfectly. The first option refits the model with the penalty \code{turboglmm_prior(soft = TRUE)}
+and reports this in a message. The second gives a warning only.}
 
-\item{threads}{Number of threads for this fit; \code{NULL} uses \code{\link[=turboglmm_threads]{turboglmm_threads()}}.}
+\item{threads}{Number of threads for this fit. With \code{NULL}, the setting of
+\code{\link[=turboglmm_threads]{turboglmm_threads()}} is used.}
 
-\item{verbose}{Print progress?}
+\item{verbose}{If \code{TRUE}, the progress of the optimization is printed.}
 }
 \value{
 A list of settings.

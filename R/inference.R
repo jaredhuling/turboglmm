@@ -28,9 +28,10 @@ satterthwaite_df <- function(object, L) {
 #' @param object A fitted model.
 #' @param parm Names or numbers of the parameters; the default is all.
 #' @param level Confidence level.
-#' @param method `"wald"` uses standard errors, with standard deviations on the log
-#'   scale and correlations on the inverse hyperbolic tangent scale. `"profile"` inverts the
-#'   likelihood ratio test for fixed effects. `"boot"` uses percentiles of a parametric bootstrap.
+#' @param method `"wald"` computes intervals from the standard errors, on the log scale for standard
+#'   deviations and on the inverse hyperbolic tangent scale for correlations. `"profile"` inverts the
+#'   likelihood ratio test and is available for fixed effects. `"boot"` uses percentiles of a parametric
+#'   bootstrap, which requires much more time but does not assume that the estimates are normally distributed.
 #' @param component `"cond"` for fixed effects, `"varpar"` for standard deviations and
 #'   correlations of the random effects, `"all"` for both.
 #' @param nsim Number of bootstrap samples.
@@ -97,13 +98,15 @@ profile_interval <- function(object, v, level) {
 
 #' Parametric bootstrap
 #'
-#' Simulates responses from the fitted model, refits it, and collects a statistic.
+#' Approximates the sampling distribution of a statistic by simulating responses from the fitted
+#' model, refitting the model to each, and computing the statistic. This is useful for functions of the parameters, such as
+#' an intraclass correlation, that have no standard error in the output of [summary()].
 #' @param object A fitted model.
 #' @param statistic Function of a fitted model that returns a numeric vector.
 #' @param nsim Number of samples.
 #' @param cores Number of processes (forking; not on Windows). Each process uses one thread.
 #' @param seed Optional random seed.
-#' @return A matrix with one column per sample. Failed refits give `NA` columns, with a warning.
+#' @return A matrix with one column per sample. Columns for refits that failed contain `NA`, and a warning reports their number.
 #' @export
 bootstrap <- function(object, statistic = function(f) fixef(f), nsim = 500L, cores = 1L, seed = NULL) {
     if (!is.null(seed)) set.seed(seed)
@@ -119,16 +122,16 @@ bootstrap <- function(object, statistic = function(f) fixef(f), nsim = 500L, cor
 
 #' Likelihood ratio tests and term deletion
 #'
-#' `anova()` with several models compares them in order of their number of
-#' parameters. With one model it gives Wald tests of each fixed-effects term,
-#' adjusted for all others, with main effects averaged over the levels of
-#' interacting factors (type III tests). These do not depend on the contrasts used in the fit. `drop1()` refits the model without each term that
-#' can be removed.
+#' With several models, `anova()` computes likelihood ratio tests between successive models, ordered by
+#' their number of parameters. With one model, it computes a Wald test of each fixed-effects term adjusted
+#' for all others, in which main effects are averaged over the levels of interacting factors (type III
+#' tests). These tests do not depend on the contrasts used in the fit. The function `drop1()` computes a likelihood ratio test
+#' for each term that can be removed from the model.
 #'
-#' When the smaller model sets a variance to zero, the null value is on the
-#' boundary of the parameter space and the chi-squared p-value is conservative.
-#' For one variance in otherwise independent random effects, half the p-value is
-#' appropriate; a note is printed.
+#' A test of whether a variance is zero requires care, because zero is on the boundary of the parameter
+#' space and the p-value from the chi-squared distribution is then too large. For a single variance
+#' in otherwise independent random effects, half of the p-value is appropriate. A note is
+#' printed when this situation occurs.
 #' @param object,... Fitted models.
 #' @param scope Terms to consider, as in [stats::drop1()].
 #' @param test Test to report.
@@ -237,16 +240,17 @@ drop1.turboglmm <- function(object, scope, test = c("Chisq", "none"), ...) {
 
 #' Accuracy of the Laplace approximation
 #'
-#' Estimates how much the Laplace approximation has moved the estimates of a fit,
-#' without refitting. The approximation can be inaccurate for binary data or small
-#' counts with few observations per level and large random-effects variances.
+#' The Laplace approximation can be inaccurate for binary data or small counts when there are few
+#' observations per level and the variances of the random effects are large. This function estimates, without
+#' refitting the model, how much each parameter estimate is affected.
 #'
-#' For a model with one grouping factor and at most 3 coefficients per level, the
-#' gradient of the log likelihood computed by quadrature is used. Otherwise,
-#' including models with crossed random effects, the next term in the
-#' expansion of which the Laplace approximation is the first term is used. In both
-#' cases the table gives the change from one Newton step, so a large value says that
-#' the approximation is inaccurate, but not exactly by how much.
+#' For a model with one grouping factor and at most 3 coefficients per level, the calculation uses the
+#' gradient of the log likelihood computed by quadrature. For other models, including those with crossed
+#' random effects, it uses the next term of the expansion on which the Laplace approximation is based. In both cases
+#' the table reports the change from a single Newton step. A large change therefore indicates that the
+#' approximation is inaccurate, but its size is only a rough estimate of the error. When
+#' the change is not small compared with the standard errors, quadrature (`nAGQ` in [turboglmm()]) or
+#' [correct_laplace()] is preferable.
 #' @param object A fitted model.
 #' @param draws Number of random draws for one part of the second-order term with several grouping factors.
 #' @param points Number of quadrature points for a model with one grouping factor.
@@ -306,11 +310,12 @@ print.turboglmm_laplace <- function(x, digits = 3L, ...) {
     invisible(x)
 }
 
-#' Explain the state of a fit in plain language
+#' Assessment of a fitted model
 #'
-#' Checks convergence, zero variances and perfect correlations, separation,
-#' parameters at the limit of their range, overdispersion, and groups with few
-#' levels, and says what can be done about each.
+#' Examines a fitted model for conditions that affect its interpretation: failure to converge,
+#' variances of zero and correlations of one, separation, parameters at the limit of their range,
+#' overdispersion, inaccuracy of the Laplace approximation, and grouping factors with few levels. Each condition is described in words,
+#' together with a possible remedy.
 #' @param object A fitted model.
 #' @return A data frame of class `turboglmm_diagnosis` with columns `check`, `status`
 #'   (`"ok"`, `"note"`, or `"problem"`), and `detail`.

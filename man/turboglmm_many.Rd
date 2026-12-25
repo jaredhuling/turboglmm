@@ -23,22 +23,28 @@ turboglmm_many(
 
 \item{family, ...}{Passed to \code{\link[=turboglmm]{turboglmm()}}. \code{subset} and \code{na.action} are not available.}
 
-\item{ddf}{Degrees of freedom for the tests, as in \code{\link[=summary.turboglmm]{summary.turboglmm()}}. With few groups, normal tests give too many small
-p-values, which matters most when many responses are screened. In a simulation of 4,000 negative binomial responses without an effect, with a
-treatment assigned to 15 of 30 groups, normal tests rejected 0.30\% at the 0.1\% level and \code{"between-within"} tests 0.08\%.}
+\item{ddf}{Degrees of freedom for the tests, as in \code{\link[=summary.turboglmm]{summary.turboglmm()}}; \code{NULL} uses the default
+of that function. Normal tests, \code{"asymptotic"}, yield too many small p-values when there are few groups,
+which matters particularly when many responses are screened. In a simulation of 4,000 negative binomial
+responses with no treatment effect and a treatment assigned to 15 of 30 groups, normal tests
+rejected 0.30\% of the null hypotheses at the 0.1\% level, compared with 0.08\% for the default.}
 
 \item{cores}{Number of processes (forking; not on Windows). Each process uses one thread.}
 }
 \value{
-A list of class \code{turboglmm_many} with data frames \code{coefficients} (one row per response and coefficient, with
-p-values adjusted over the responses for each coefficient by the method of Benjamini and Hochberg), \code{varpar} (standard deviations
-and correlations of the random effects), and \code{fits} (log likelihood, AIC, dispersion, convergence, and any warning or
-error). A response with missing values is fitted to its observed rows. A response that cannot be fitted has missing results.
+A list of class \code{turboglmm_many} with three data frames. \code{coefficients} has one row per
+response and coefficient, with p-values adjusted over the responses for each coefficient by the
+method of Benjamini and Hochberg. \code{varpar} contains the standard deviations and correlations of the
+random effects, and \code{fits} contains the log likelihood, AIC, dispersion, convergence, and any warning or
+error. A response with missing values is fitted to its observed rows, and a response that cannot be
+fitted has missing results.
 }
 \description{
-Fits one model with the same covariates and random effects to each of many responses, such as the genes, voxels, or
-outcomes of a study. The time per response is nearly that of a separate call, because fitting takes most of it;
-use \code{cores} for speed.
+Studies of gene expression, brain images, or panels of outcomes often require the same
+mixed model for a large number of responses. This function fits the model to each response,
+collects the estimates in data frames, and adjusts the p-values for multiple testing. The
+responses are fitted separately, so the total time is approximately proportional to their number, and
+\code{cores} divides them among several processes.
 }
 \examples{
 set.seed(1)

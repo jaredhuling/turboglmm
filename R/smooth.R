@@ -105,24 +105,24 @@ smooth_variance <- function(object, i) {
 
 #' Estimated smooth terms
 #'
-#' Effective degrees of freedom of the smooth terms `s()` and `t2()` of a model, and their estimated
-#' curves.
+#' Summarizes the smooth terms `s()` and `t2()` of a model by their effective degrees of freedom and
+#' their estimated curves.
 #'
-#' Smooth terms are written as in `mgcv`, for example `y ~ s(x) + s(z, k = 20, by = group) + (1 | id)`. The
-#' smoothing parameters are estimated together with the other variances, by restricted maximum
-#' likelihood when `REML = TRUE`. Functions of several variables use `s(x, z)`, or `t2(x, z)` for
-#' variables with different units.
+#' Smooth terms are specified as in `mgcv`, for example `y ~ s(x) + s(z, k = 20, by = group) + (1 | id)`.
+#' The smoothing parameters are estimated together with the other variances, by restricted maximum
+#' likelihood when `REML = TRUE`. For a function of two variables, `s(x, z)` is appropriate when the
+#' variables have the same units and `t2(x, z)` when they do not.
 #'
-#' The effective degrees of freedom of a smooth are its number of fixed coefficients plus, for
-#' each of its k random coefficients with variance \eqn{\sigma^2}, one minus the ratio of the conditional variance
-#' to \eqn{\sigma^2}.
+#' The effective degrees of freedom measure the complexity of a curve; a straight line has one. They are
+#' computed as the number of fixed coefficients of the smooth plus, for each of its random coefficients
+#' with variance \eqn{\sigma^2}, one minus the ratio of the conditional variance to \eqn{\sigma^2}.
 #' @param object A fitted model.
 #' @param n Number of points for each curve.
 #' @param level Level of the pointwise intervals.
-#' @return `smooth_terms()` gives a data frame with one row per smooth: the number of coefficients, the effective degrees of freedom, and the standard deviation
-#'   of its random coefficients. `smooth_estimates()` gives a data frame with the
-#'   curves of smooths of one numeric variable on an even grid, on the scale of the linear predictor and
-#'   centered, with pointwise intervals.
+#' @return `smooth_terms()` returns a data frame with one row per smooth, containing the number of coefficients,
+#'   the effective degrees of freedom, and the standard deviation of the random coefficients. `smooth_estimates()`
+#'   returns a data frame with the curve of each smooth of one numeric variable on an even grid, with pointwise
+#'   intervals. The curves are centered and are on the scale of the linear predictor.
 #' @examples
 #' set.seed(1)
 #' d <- data.frame(x = runif(300), id = factor(rep(1:30, 10)))

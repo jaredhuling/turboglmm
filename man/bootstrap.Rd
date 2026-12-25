@@ -24,8 +24,10 @@ bootstrap(
 \item{seed}{Optional random seed.}
 }
 \value{
-A matrix with one column per sample. Failed refits give \code{NA} columns, with a warning.
+A matrix with one column per sample. Columns for refits that failed contain \code{NA}, and a warning reports their number.
 }
 \description{
-Simulates responses from the fitted model, refits it, and collects a statistic.
+Approximates the sampling distribution of a statistic by simulating responses from the fitted
+model, refitting the model to each, and computing the statistic. This is useful for functions of the parameters, such as
+an intraclass correlation, that have no standard error in the output of \code{\link[=summary]{summary()}}.
 }

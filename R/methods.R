@@ -10,16 +10,16 @@ nlme::VarCorr
 #'
 #' Methods for objects from [turboglmm()].
 #'
-#' `component` selects a part of the model: `"cond"` for the conditional mean,
+#' The argument `component` specifies a part of the model: `"cond"` for the conditional mean,
 #' `"disp"` for the dispersion model (log scale), `"zi"` for zero inflation
 #' (logit scale), `"threshold"` for the thresholds of an ordinal model, and
 #' `"all"` for everything.
 #'
-#' Random effects of the zero-inflation and dispersion models are labeled with the part and the
+#' Random effects in the zero-inflation and dispersion models are labeled with the part of the model and the
 #' grouping factor, for example `zi~site` and `disp~site`.
 #' @param object,x A fitted model.
 #' @param component Part of the model.
-#' @param condVar Attach the conditional covariance matrices of the random effects?
+#' @param condVar If `TRUE`, the conditional covariance matrices of the random effects are attached.
 #' @param sigma,... Further arguments for the generic functions.
 #' @return The extracted quantity.
 #' @name turboglmm-methods
@@ -174,10 +174,11 @@ fitted.turboglmm <- function(object, ...) {
 
 #' Residuals of a mixed model
 #'
-#' Residuals given the predicted random effects. Quantile residuals are the
-#' fitted distribution function at the response, mapped to a standard normal
-#' scale, with randomization for discrete responses; they are approximately
-#' standard normal for every family when the model is correct.
+#' Computes residuals conditional on the predicted random effects. Quantile residuals are often the most
+#' useful for assessing the assumed distribution, because they are approximately standard normal for each
+#' family when the model is correct. They are computed by evaluating the fitted distribution function at
+#' the response and transforming the result to the standard normal scale, with randomization for
+#' discrete responses.
 #' @param object A fitted model.
 #' @param type Type of residual.
 #' @param ... Not used.
@@ -237,16 +238,15 @@ quantile_residuals <- function(object, i) {
 #'   `"conditional"` for the mean without zero inflation; `"zprob"` for the
 #'   zero-inflation probability; `"disp"` for the dispersion parameter.
 #' @param re.form `NULL` to include all random effects, `NA` or `~ 0` for none.
-#' @param se.fit Also return standard errors? These account for the uncertainty of
-#'   the fixed effects and, when included, of the random effects and the variance
-#'   parameters (for REML fits, given the variance parameters). Available for `"link"`, `"response"`, and `"conditional"`,
-#'   by the delta method.
-#' @param allow.new.levels Set random effects to zero for levels that were not in the data?
-#'   Their variance is then included in the standard errors. If `FALSE`, new levels are an error.
-#' @param marginal Average the mean of the response over the distribution of the random
-#'   effects? This is the expected response for a new, randomly drawn group with the given covariates. It differs from
-#'   `re.form = NA`, which is the mean when all random effects are zero, unless the link is the identity.
-#'   Standard errors include the uncertainty of the variance parameters.
+#' @param se.fit If `TRUE`, standard errors are also returned, for the types `"link"`, `"response"`, and `"conditional"`. They are computed by
+#'   the delta method and account for the uncertainty of the fixed effects and, when random effects are included, of the random
+#'   effects and the variance parameters. For REML fits they are conditional on the variance parameters.
+#' @param allow.new.levels If `TRUE`, the random effects of levels that were not in the data are set to zero, and
+#'   their variance is included in the standard errors. If `FALSE`, new levels result in an error.
+#' @param marginal If `TRUE`, the mean of the response is averaged over the distribution of the random
+#'   effects, which yields the expected response for a randomly selected new group with the given covariates.
+#'   In contrast, `re.form = NA` yields the mean for a group whose random effects are zero. The two are
+#'   equal for the identity link and differ for nonlinear links. Standard errors include the uncertainty of the variance parameters.
 #' @param ... Not used.
 #' @return A vector or matrix, or a list with components `fit` and `se.fit`.
 #' @export
@@ -457,7 +457,7 @@ simulate.turboglmm <- function(object, nsim = 1L, seed = NULL, re.form = NA, ...
 #' Refit a model to a new response
 #' @param object A fitted model.
 #' @param newresp New response, in the form used in the original fit.
-#' @param hessian Compute the exact Hessian?
+#' @param hessian If `TRUE`, the exact Hessian is computed, which standard errors require.
 #' @return A fitted model.
 #' @export
 refit_response <- function(object, newresp, hessian = object$control$hessian) {
@@ -513,16 +513,24 @@ print_notes <- function(x) {
 
 #' Summarize a mixed model
 #'
+#' The reference distribution of a test matters most for covariates that vary only between groups, because the
+#' information about their effects depends on the number of groups. The argument `ddf` specifies this distribution.
+#'
+#' The default is `"satterthwaite"` for Gaussian models with the identity link, `"between-within"` for other models with
+#' random effects, and the number of clusters minus one after [cluster_robust()].
+#'
+#' With `"between-within"`, a coefficient whose covariate is constant within the levels of a grouping factor,
+#' or that has a random slope for that factor, receives the number of levels minus the number of such
+#' coefficients. In simulations of binary and Poisson models with a treatment assigned to whole groups,
+#' normal tests at the 5% level rejected a true null hypothesis in 7 to 15% of samples with 8 groups, and
+#' between-within tests in 2 to 9%. With 60 groups the two were similar. In crossed designs with 8 or 12 levels, the
+#' corresponding percentages were 10 to 13% and 5 to 7%.
+#'
+#' Coefficients of the zero-inflation and dispersion models have normal tests in all cases.
 #' @param object A fitted model.
-#' @param ddf Degrees of freedom for tests of the fixed effects. `"satterthwaite"` is
-#'   available for Gaussian models and is the default for them. `"between-within"` is
-#'   available for all models with random effects and is the default for those that are not Gaussian: a coefficient whose covariate does not vary within the levels of a
-#'   grouping factor, or that has a random slope for it, gets the number of levels minus the number of such
-#'   coefficients. In simulations of binary and Poisson models with a treatment assigned to whole groups, normal tests at the 5% level
-#'   rejected a true hypothesis in 7 to 15% of samples with 8 groups, and between-within tests in 2 to 9%; with 60 groups there was little difference.
-#'   `"asymptotic"` gives normal tests, as in lme4 and glmmTMB for models that are not Gaussian. After
-#'   [cluster_robust()] the default is the number of clusters minus one. Coefficients of the zero-inflation and dispersion
-#'   models always have normal tests.
+#' @param ddf Degrees of freedom for tests of the fixed effects: `"auto"` for the default described under Details,
+#'   `"satterthwaite"` (Gaussian models only), `"between-within"`, or `"asymptotic"` for the normal tests
+#'   used by lme4 and glmmTMB for models that are not Gaussian.
 #' @param ... Not used.
 #' @return A list of class `summary.turboglmm`, with coefficient tables in `coefficients`.
 #' @export

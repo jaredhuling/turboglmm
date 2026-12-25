@@ -11,7 +11,7 @@ refit_response(object, newresp, hessian = object$control$hessian)
 
 \item{newresp}{New response, in the form used in the original fit.}
 
-\item{hessian}{Compute the exact Hessian?}
+\item{hessian}{If \code{TRUE}, the exact Hessian is computed, which standard errors require.}
 }
 \value{
 A fitted model.

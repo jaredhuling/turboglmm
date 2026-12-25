@@ -1,12 +1,10 @@
 #' Number of threads used by turboglmm
 #'
-#' Reports or sets the number of OpenMP threads used for fitting in this session.
-#' Results are identical for every number of threads. The default is half the
-#' physical cores, at most 8, and it respects `OMP_THREAD_LIMIT` and
-#' `OMP_NUM_THREADS`. At most 2 threads are used during `R CMD check`. A process
-#' made by forking (for example by [parallel::mclapply()]) uses 1 thread unless
-#' this function is called in it.
-#'
+#' Reports or sets the number of OpenMP threads used for fitting in the current session. The number of
+#' threads affects the computing time but not the results. The default is half of the physical cores, up to 8,
+#' subject to the environment variables `OMP_THREAD_LIMIT` and `OMP_NUM_THREADS`. A process
+#' created by forking, for example by [parallel::mclapply()], uses 1 thread unless this function is called
+#' within it, so that several processes do not compete for the same cores. At most 2 threads are used during `R CMD check`.
 #' @param n `NULL` to report the current setting, or a positive whole number.
 #' @return A list with the number of `threads` and whether `openmp` is available,
 #'   invisibly when `n` is given.

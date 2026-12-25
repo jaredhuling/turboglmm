@@ -41,24 +41,22 @@ cumulative(link = "logit")
 A family object.
 }
 \description{
-Families for \code{\link[=turboglmm]{turboglmm()}} beyond those in base R (\code{\link[stats:family]{stats::binomial()}},
-\code{\link[stats:family]{stats::poisson()}}, \code{\link[stats:family]{stats::gaussian()}}, \code{\link[stats:family]{stats::Gamma()}}, and
-\code{\link[stats:family]{stats::inverse.gaussian()}} can be used as they are).
-}
-\details{
+These families supplement those of base R. \code{\link[stats:family]{stats::binomial()}}, \code{\link[stats:family]{stats::poisson()}},
+\code{\link[stats:family]{stats::gaussian()}}, \code{\link[stats:family]{stats::Gamma()}}, and \code{\link[stats:family]{stats::inverse.gaussian()}} can be used in
+\code{\link[=turboglmm]{turboglmm()}} directly.
 With mean \eqn{\mu} and dispersion parameter \eqn{\phi}, the variance is
 \describe{
 \item{\code{nbinom2}}{\eqn{\mu + \mu^2/\phi} (\eqn{\phi} is often called theta or size)}
 \item{\code{nbinom1}}{\eqn{\mu(1 + \phi)}}
 \item{\code{beta_family}}{\eqn{\mu(1-\mu)/(1+\phi)}, for a response strictly between 0 and 1}
 \item{\code{betabinomial}}{\eqn{n\mu(1-\mu)(\phi + n)/(\phi + 1)} for the number of successes in \eqn{n} trials}
-\item{\code{t_family}}{\eqn{\phi\nu/(\nu-2)}, with estimated degrees of freedom \eqn{\nu}; a robust
-alternative to the Gaussian family}
+\item{\code{t_family}}{\eqn{\phi\nu/(\nu-2)}, with estimated degrees of freedom \eqn{\nu}; an
+alternative to the Gaussian family that is less sensitive to outliers}
 \item{\code{tweedie}}{\eqn{\phi\mu^p} with estimated power \eqn{1<p<2}, for a nonnegative response with exact zeros}
 }
-The truncated count families are for positive counts, and give a hurdle model
-when combined with \code{ziformula}. For these, \eqn{\mu} is the mean before truncation.
-\code{cumulative} is for an ordered factor with
+The truncated count families are for positive counts, and they specify a hurdle model
+when combined with \code{ziformula}. For these families \eqn{\mu} is the mean before truncation.
+The family \code{cumulative} is for an ordered factor and assumes
 \eqn{P(Y \le k) = F(c_k - \eta)}, where \eqn{F} is the inverse link.
 }
 \examples{

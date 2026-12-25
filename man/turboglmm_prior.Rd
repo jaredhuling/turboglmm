@@ -8,37 +8,47 @@ turboglmm_prior(beta_sd = Inf, avoid_singular = 0, soft = FALSE)
 }
 \arguments{
 \item{beta_sd}{Standard deviation of independent normal priors for the fixed effects
-(except the intercept) after the covariates have been standardized to unit
-variance and orthogonalized. \code{Inf} for no penalty.}
+other than the intercept, after the covariates have been standardized to unit
+variance and orthogonalized. \code{Inf} specifies no penalty.}
 
-\item{avoid_singular}{Add the logarithm of the determinant of each covariance matrix
-factor, times this number, to the log likelihood. 0 for no penalty; 1 is a mild penalty.}
+\item{avoid_singular}{Multiplier of the logarithm of the determinant of the Cholesky factor of
+each covariance matrix, which is added to the log likelihood. The value 0 specifies no
+penalty, and 1 is a mild penalty.}
 
-\item{soft}{Use the penalty described under Details? For binary and binomial responses.}
+\item{soft}{If \code{TRUE}, the penalty described under Details is used. It is available for
+binary and binomial responses.}
 }
 \value{
 A list for the \code{prior} argument of \code{\link[=turboglmm]{turboglmm()}}.
 }
 \description{
-Optional penalties on the log likelihood. Only \code{soft} is ever applied without a
-request: when \code{\link[=turboglmm]{turboglmm()}} detects separation in a binary or binomial model, it
-refits with this penalty and prints a message (see \code{\link[=turboglmm_control]{turboglmm_control()}}).
+Specifies penalties that are added to the log likelihood. A penalty can keep
+estimates finite, or keep covariance matrices away from singularity, when the
+data contain little information about them. The \code{soft} penalty is also applied by
+default when \code{\link[=turboglmm]{turboglmm()}} detects separation in a binary or binomial model, in
+which case a message is printed (see \code{\link[=turboglmm_control]{turboglmm_control()}}). The other penalties
+are used only on request.
 }
 \details{
-The \code{soft} penalty is that of Sterzinger and Kosmidis (2023). It adds to the log
-likelihood the logarithm of Jeffreys' prior of the model without random effects, and minus
-Huber loss functions of the logarithms of the diagonal elements and of the off-diagonal
-elements of the Cholesky factors of the covariance matrices, all multiplied by
-\eqn{2\sqrt{p/n}}{2 sqrt(p/n)} for p fixed effects and n trials. This keeps all estimates finite and
-variances positive, and its effect vanishes in large samples. Fixed-effects estimates do not depend
-on the contrasts used. Two details differ from the paper, which treats logistic regression: the
-penalty is also offered for other links, and the part for the covariance matrices is applied after the
-columns of a random-effects term have been standardized and orthogonalized, so that it does not
-depend on the units of the covariates (a random intercept is unaffected).
+The \code{soft} penalty is that of Sterzinger and Kosmidis (2023). It has two parts. The
+first is the logarithm of Jeffreys' prior for the model without random effects.
+The second is minus the sum of Huber loss functions of the logarithms of the
+diagonal elements, and of the off-diagonal elements, of the Cholesky factors of the
+covariance matrices. Both are multiplied by \eqn{2\sqrt{p/n}}{2 sqrt(p/n)} for p
+fixed effects and n trials. The penalized estimates are finite and the estimated
+variances are positive, and the effect of the penalty vanishes as the sample size
+increases. The estimates of the fixed effects do not depend on the choice of contrasts.
+
+Our implementation differs from the article, which considers logistic regression, in
+two respects. The penalty is also available for other links. In addition, the part
+for the covariance matrices is applied after the columns of a random-effects term
+have been standardized and orthogonalized, so that it does not depend on the units of
+the covariates. A random intercept is not affected by this change.
+
 Standard errors use the curvature of the log likelihood without the penalty, as in the
-paper. \code{logLik()} gives the log likelihood without the penalty at the penalized estimates.
-\code{\link[=anova]{anova()}} and \code{\link[=drop1]{drop1()}} refit without the penalty, because likelihood ratio
-tests remain well defined under separation.
+article, and \code{logLik()} returns the log likelihood without the penalty at the penalized
+estimates. The functions \code{\link[=anova]{anova()}} and \code{\link[=drop1]{drop1()}} refit the models without the penalty,
+because likelihood ratio tests remain well defined under separation.
 }
 \references{
 Sterzinger, P. and Kosmidis, I. (2023). Maximum softly-penalized likelihood for mixed

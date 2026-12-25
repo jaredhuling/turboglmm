@@ -1,8 +1,8 @@
 ---
-title: "Getting started with turboglmm"
+title: "Generalized linear mixed models with turboglmm"
 output: rmarkdown::html_vignette
 vignette: >
-  %\VignetteIndexEntry{Getting started with turboglmm}
+  %\VignetteIndexEntry{Generalized linear mixed models with turboglmm}
   %\VignetteEngine{knitr::rmarkdown}
   %\VignetteEncoding{UTF-8}
 ---
@@ -13,9 +13,11 @@ library(turboglmm)
 turboglmm_threads(1)
 ```
 
-## A first model
+Observations that share a patient, a school, or an experimental subject tend to be more similar than observations that do not. Generalized linear mixed models account for this dependence by including random effects, which are unobserved quantities that vary across groups and are assumed to be normally distributed. This vignette fits such models with *turboglmm* and explains the choices that affect the resulting inferences: how the likelihood is approximated, which reference distribution is used for tests, whether predictions refer to a typical group or to a population of groups, and how a model can be assessed when the data contain limited information.
 
-Random effects are written as in lme4. The data below are binary outcomes from 60 clinics, half of which received a treatment.
+## Random intercept model for a binary outcome
+
+Suppose that 60 clinics each contribute 12 patients, and that a treatment is assigned to 30 of the clinics. The outcome is binary, and clinics differ in their baseline risk. We simulate data from this design with a log odds ratio of 0.5 for the treatment.
 
 ```{r}
 set.seed(1)
@@ -26,33 +28,41 @@ fit <- turboglmm(y ~ treated + age + (1 | clinic), d, binomial)
 summary(fit)
 ```
 
-`diagnose()` states in words whether anything about the fit needs attention.
+The formula syntax is that of *lme4*, so `(1 | clinic)` specifies a random intercept for each clinic. The estimated standard deviation of the intercepts, 0.89, is on the log odds scale and is close to the value of 0.9 used in the simulation. The estimated log odds ratio for the treatment, 0.23, is less than the true value of 0.5 by about one standard error.
+
+The likelihood of this model is an integral over the random effects that has no closed form. The Laplace approximation to this integral is fast, but it can be inaccurate for binary data with few observations per group. For models with one grouping factor, the default `nAGQ = "auto"` therefore compares it with adaptive Gauss-Hermite quadrature and uses quadrature when the two would yield different estimates. The first line of the output shows that 4 quadrature points were used here.
+
+The function `diagnose()` reports the state of the fit in words.
 
 ```{r}
 diagnose(fit)
 ```
 
-By default, `nAGQ = "auto"` replaces the Laplace approximation by adaptive quadrature when that would change the estimates, for models with one grouping factor. Gaussian models use REML by default, and functions that need a maximum likelihood fit refit the model and say so.
+For Gaussian models with the identity link the likelihood has a closed form and no approximation is needed. These models are fitted by REML by default, as in *lme4*. A comparison of models with different fixed effects requires maximum likelihood, in which case the models are refitted and a message reports this.
 
-## Tests with few groups
+## Tests with a small number of groups
 
-A covariate that does not vary within groups carries information from the number of groups, not the number of rows. Normal tests then reject too often when there are few groups. turboglmm therefore uses t tests, with between-within degrees of freedom for models that are not Gaussian and Satterthwaite degrees of freedom for those that are. Normal tests, as in lme4 and glmmTMB for binary data, are still available.
+The treatment in this example varies only between clinics, so the information about its effect depends primarily on the number of clinics. A normal reference distribution does not account for the uncertainty in the estimated variance of the clinics, and as a result it tends to reject too often when there are few groups. For models that are not Gaussian, *turboglmm* uses a t distribution with between-within degrees of freedom: a coefficient of a covariate that is constant within groups receives degrees of freedom based on the number of groups, and other coefficients receive degrees of freedom based on the number of observations. Gaussian models use Satterthwaite degrees of freedom.
 
 ```{r}
 summary(fit)$coefficients$cond
 summary(fit, ddf = "asymptotic")$coefficients$cond
 ```
 
-Cluster-robust standard errors do not rely on the assumed variances and correlations. All later calculations with the returned object use them.
+The second table shows the normal tests used by *lme4* and *glmmTMB* for binary data. With 60 clinics the two p-values for the treatment are nearly the same. The difference is larger with fewer groups. In simulations of binary and Poisson models with a treatment assigned to whole groups, normal tests at the 5% level rejected a true null hypothesis in 7 to 15% of samples with 8 groups, compared with 2 to 9% for between-within tests.
+
+Both tests assume that the variances and correlations in the model are correct. Cluster-robust standard errors relax this assumption, because they estimate the variability of the coefficients from the contributions of the individual clinics to the score.
 
 ```{r}
 robust <- cluster_robust(fit)
 confint(robust)
 ```
 
-## Predictions for a new group
+The object returned by `cluster_robust()` contains the new standard errors, and `confint()`, `summary()`, and `anova()` use them in subsequent calculations. These standard errors are justified when the number of clusters is large and can be too small with fewer than about 30 clusters.
 
-With a nonlinear link, the mean for a group whose random effect is zero differs from the mean over all groups. The second is usually the quantity of interest for a population.
+## Conditional and marginal predictions
+
+With a nonlinear link, the probability for a clinic whose random effect is zero differs from the average probability over all clinics. The first describes a typical clinic. The second describes the population of clinics, and it is often the more relevant quantity when a treatment would be used in clinics that were not part of the study.
 
 ```{r}
 new <- data.frame(treated = 0:1, age = 50)
@@ -60,9 +70,11 @@ predict(fit, new, re.form = NA)
 predict(fit, new, marginal = TRUE, se.fit = TRUE)
 ```
 
+The predictions with `marginal = TRUE` are closer to one half than those with `re.form = NA`, because averaging over the clinics attenuates probabilities toward one half under the logit link. The standard errors account for the estimated variance of the random effects.
+
 ## Separation
 
-If a covariate predicts a binary response perfectly, the maximum likelihood estimate is infinite. turboglmm detects this and refits with a mild penalty (see `?turboglmm_prior`).
+When a covariate predicts a binary outcome perfectly in some part of the data, the likelihood increases as its coefficient increases, and the maximum likelihood estimate is infinite. Software may then report a very large estimate whose value depends on when the algorithm stopped. We construct an example with a rare characteristic that is present only in patients with the outcome.
 
 ```{r}
 d$rare <- 0; d$rare[which(d$y == 1)[1:6]] <- 1
@@ -70,9 +82,11 @@ sep <- turboglmm(y ~ treated + rare + (1 | clinic), d, binomial)
 fixef(sep)
 ```
 
+*turboglmm* detects this situation, refits the model with the penalty of Sterzinger and Kosmidis (2023), and reports that it did so. The penalty becomes negligible as the sample size increases, and the estimate for `rare` is large but finite. The data still contain little information about the size of this effect, so the estimate should be interpreted with caution. The help page `?turboglmm_prior` describes the penalty.
+
 ## Crossed random effects
 
-Quadrature is not available with several grouping factors. `check_laplace()` estimates how much the Laplace approximation matters, and `correct_laplace()` applies the next term of the expansion. The correction reduces the bias of the standard deviations but does not usually make them more precise.
+In many experiments each subject responds to several items and each item is presented to several subjects, so the random effects of subjects and items are crossed. The integral in the likelihood no longer separates into one small integral per group, and quadrature is not available. Inference then relies on the Laplace approximation, which tends to underestimate the variances when the data are binary and there are few observations per level. The function `check_laplace()` estimates how much each parameter is affected, and `correct_laplace()` maximizes an approximation that includes the next term of the expansion.
 
 ```{r}
 set.seed(2)
@@ -83,7 +97,11 @@ check_laplace(crossed)
 correct_laplace(crossed)
 ```
 
+In this example each estimate would change by at most about a tenth of its standard error, so the Laplace approximation is adequate. More generally, the correction reduces the bias of the estimated standard deviations but also increases their variability, and in our simulations their mean squared error changed little.
+
 ## Smooth terms
+
+The effect of a continuous covariate need not be linear on the scale of the link function. Smooth terms from *mgcv* can be included in the formula, and they are estimated as random effects whose variance determines the amount of smoothing.
 
 ```{r, eval = requireNamespace("mgcv", quietly = TRUE)}
 set.seed(3)
@@ -96,9 +114,11 @@ plot(e$value, e$estimate, type = "l", xlab = "x", ylab = "s(x)", ylim = range(e$
 lines(e$value, e$lower, lty = 2); lines(e$value, e$upper, lty = 2)
 ```
 
+The estimated curve resembles the sine function used in the simulation, and the dashed lines are pointwise 95% intervals. The effective degrees of freedom, 7.3 here, summarize the complexity of the curve; a straight line has one.
+
 ## Random effects for zero inflation and dispersion
 
-`ziformula` and `dispformula` accept random effects too. Here clinics differ both in their mean count and in their share of extra zeros.
+Counts can contain more zeros than a Poisson or negative binomial distribution allows. The argument `ziformula` specifies a model for the probability of an additional zero, and `dispformula` specifies a model for the dispersion. Both can contain random effects. In the following data, clinics differ in their mean number of visits and also in their proportion of additional zeros.
 
 ```{r}
 set.seed(5)
@@ -109,9 +129,11 @@ zero <- turboglmm(visits ~ x + (1 | clinic), v, poisson, ziformula = ~ (1 | clin
 zero
 ```
 
-The term `zi~clinic` belongs to the zero-inflation model, on the logit scale. Such models need many zeros and many groups; `diagnose()` reports when the data do not determine them.
+The term `zi~clinic` is the random intercept of the zero-inflation model, on the logit scale. The estimated standard deviations, 0.48 and 1.03, are close to the values of 0.5 and 1 used in the simulation. A model of this type requires many zeros and a sufficient number of groups, because each group contributes only limited information about its own probability of an additional zero. The function `diagnose()` reports when the data do not determine this part of the model.
 
-## Many responses
+## One model for many responses
+
+In genomics and imaging studies the same model is often fitted to thousands of responses. The function `turboglmm_many()` fits these models and adjusts the p-values for multiple testing with the method of Benjamini and Hochberg. We simulate 40 responses, the first five of which differ between the two groups.
 
 ```{r}
 set.seed(4)
@@ -121,8 +143,12 @@ colnames(counts) <- paste0("gene", 1:40)
 turboglmm_many(~ group + (1 | id), s, counts, nbinom2())
 ```
 
-The argument `cores` spreads the responses over several processes.
+All five responses with a true difference have adjusted p-values below 0.01. One response without a difference, `gene34`, also has a small p-value. Its observed difference between the groups is large by chance, which can occur when a comparison relies on 30 subjects. The argument `cores` divides the responses among several processes.
 
-## Other packages
+## Use with other packages
 
-`emmeans`, `marginaleffects`, `DHARMa`, `broom`-style `tidy()` and `glance()`, and `icc()`, `r2()`, and `check_overdispersion()` from `performance` accept these models. In `marginaleffects`, `vcov = ~ clinic` gives cluster-robust standard errors, and `marginal = TRUE` averages over the random effects.
+Fitted models can be used with *emmeans* and *marginaleffects* for contrasts and marginal effects, with *DHARMa* for simulation-based residuals, and with *performance* for the intraclass correlation, the coefficient of determination, and a check of overdispersion. The functions `tidy()` and `glance()` return results as data frames. In *marginaleffects*, the argument `vcov = ~ clinic` requests cluster-robust standard errors, and `marginal = TRUE` averages over the random effects.
+
+## Reference
+
+Sterzinger, P. and Kosmidis, I. (2023). Maximum softly-penalized likelihood for mixed effects logistic regression. *Statistics and Computing*, 33(2), 53.

@@ -1,60 +1,70 @@
 # turboglmm
 
-Fast and robust generalized linear mixed models for R. This is a development version, and its interface may change.
+*turboglmm* fits generalized linear mixed models in R by maximum likelihood or restricted maximum likelihood (REML). Its formula syntax is that of *lme4*, and it covers the response distributions, zero-inflation models, and dispersion models that are often fitted with *glmmTMB*. It is intended for two situations in which these models can be difficult to use: data sets for which a fit takes minutes or longer, and data sets that lead to convergence warnings or implausible estimates. On crossed designs with 73,000 to 100,000 binary observations, *turboglmm* required 10 to 21 times less computing time than *glmmTMB* and 36 to 150 times less than *lme4*, at the same maximized likelihood.
+
+The package is under development, and its interface may change.
+
+## Installation
+
+```r
+remotes::install_github("jaredhuling/turboglmm", build_vignettes = TRUE)
+```
+
+## Example
+
+The `cbpp` data from *lme4* record the incidence of a disease in 15 herds of cattle over four periods. We model the number of cases as binomial, with a random intercept for each herd.
 
 ```r
 library(turboglmm)
 data(cbpp, package = "lme4")
 fit <- turboglmm(cbind(incidence, size - incidence) ~ period + (1 | herd), data = cbpp, family = binomial)
 summary(fit)
-diagnose(fit)       # convergence, separation, overdispersion, accuracy of the Laplace approximation
+diagnose(fit)
 ```
 
-## What it fits
+The function `diagnose()` reports in words whether the fit converged and whether features of the data, such as separation, a variance estimated as zero, or overdispersion, affect its interpretation. The vignette, `vignette("turboglmm")`, demonstrates tests, predictions, crossed random effects, and smooth terms.
 
-* **Responses:** Gaussian, t, binomial, beta-binomial, beta, Poisson, negative binomial (two forms), zero-truncated counts, Gamma, inverse Gaussian, Tweedie, and ordinal. Zero inflation (`ziformula`) and dispersion models (`dispformula`) may contain fixed and random effects.
-* **Random effects:** nested, crossed, and multivariate, with unstructured, diagonal, compound symmetric, autoregressive, Toeplitz, and distance-based covariance matrices, or a known covariance between levels (`cov`).
-* **Smooth terms:** `s()` and `t2()` from mgcv.
-* **Estimation:** maximum likelihood or REML (the default for Gaussian models), with the Laplace approximation, adaptive Gauss-Hermite quadrature for one grouping factor, or a second-order correction for crossed factors (`correct_laplace()`). When a covariate predicts a binary response perfectly, a mild penalty keeps the estimates finite.
-* **Inference:** Wald, profile, and bootstrap intervals, Satterthwaite and between-within degrees of freedom (the defaults for Gaussian and other mixed models), type III tests, likelihood ratio tests, cluster-robust standard errors, conditional and marginal predictions with standard errors, simulation, quantile residuals, and support for emmeans, marginaleffects, performance, DHARMa, and broom.
-* **Many responses:** `turboglmm_many()` fits one model to each column of a matrix.
+## Models and inference
 
-## How it works
+| Modeling need | Scope |
+|:--|:--|
+| Response distributions | Gaussian, t, binomial, beta-binomial, beta, Poisson, negative binomial (two forms), zero-truncated counts, Gamma, inverse Gaussian, Tweedie, and ordinal |
+| Random effects | Nested, crossed, and multivariate, with unstructured, diagonal, compound symmetric, autoregressive, Toeplitz, and distance-based covariance matrices, or a known covariance between levels (`cov`) |
+| Excess zeros and unequal dispersion | Separate models for the zero-inflation probability (`ziformula`) and the dispersion (`dispformula`), each with fixed and random effects |
+| Nonlinear covariate effects | The smooth terms `s()` and `t2()` of *mgcv* |
+| Estimation | Maximum likelihood or REML, which is the default for Gaussian models, with the Laplace approximation, adaptive Gauss-Hermite quadrature for one grouping factor, or a second-order correction for crossed factors (`correct_laplace()`) |
+| Tests and intervals | Satterthwaite degrees of freedom for Gaussian models and between-within degrees of freedom for other mixed models; Wald, profile, and bootstrap intervals; type III and likelihood ratio tests; cluster-robust standard errors |
+| Predictions and assessment | Conditional and marginal predictions with standard errors, simulation, and quantile residuals |
+| Many responses | `turboglmm_many()` fits one model to each column of a matrix |
+| Other packages | Methods for *emmeans*, *marginaleffects*, *performance*, *DHARMa*, and *broom*-style summaries |
 
-The Laplace approximation is maximized with its exact analytic gradient. One grouping factor is eliminated block by block, and the remaining system is factorized with a dense or sparse Cholesky decomposition, whichever is cheaper. Loops over observations and groups run in parallel through OpenMP, and results do not depend on the number of threads. Starting values come from fastglm.
+## Defaults that differ from *lme4* and *glmmTMB*
 
-## Speed
+Estimates and p-values can differ from those of *lme4* and *glmmTMB* for the same model, because some defaults are different.
 
-CPU seconds with one thread on an Apple computer. All packages maximize the same Laplace approximation. The first three rows are simulated binary data with 100,000 rows, 5 covariates, and 2,000 and 200 groups. The last is `InstEval` from lme4 (73,421 rows) with the response dichotomized.
+| Default | Reason | To obtain the other behavior |
+|:--|:--|:--|
+| Models with one grouping factor use adaptive quadrature when it changes the estimates | The Laplace approximation can be inaccurate for binary data and small counts with few observations per group | `nAGQ = 1` |
+| Tests of fixed effects use a t distribution, with between-within degrees of freedom for models that are not Gaussian | Normal tests reject too often when a covariate varies between a small number of groups | `summary(fit, ddf = "asymptotic")` |
+| Gaussian models use REML, as in `lme4::lmer()` but not in *glmmTMB* | Maximum likelihood underestimates the variances when there are few groups | `REML = FALSE` |
+| Binary and binomial models with separation are refitted with the mild penalty of Sterzinger and Kosmidis (2023), and a message reports this | The maximum likelihood estimates are infinite | `control = turboglmm_control(separation = "warn")` |
 
-| Random effects | turboglmm | MixedModels.jl 5.15 | glmmTMB | lme4 2.1-0 |
+## Computing time
+
+The table reports CPU seconds with one thread for models that use the Laplace approximation (`nAGQ = 1`) in all four packages. The first three rows use simulated binary data with 100,000 rows, 5 covariates, and grouping factors with 2,000 and 200 levels. The last row uses the `InstEval` data from *lme4*, which contain 73,421 ratings of lecturers by students, with a dichotomized rating as the response.
+
+| Random effects | *turboglmm* | MixedModels.jl 5.15 | glmmTMB | lme4 2.1-0 |
 |---|---|---|---|---|
 | `(1 \| g1)` | 0.49 | 1.0 | 5.4 | 16 |
 | `(1 \| g1) + (1 \| g2)` | 0.76 | 3.4 | 16 | 103 |
 | `(1 + X1 \| g1) + (1 \| g2)` | 1.2 | 6.6 | 21 | 176 |
 | `(1 \| s) + (1 \| d) + (1 \| dept)` | 2.2 | 15 | 22 | 80 |
 
-The log likelihoods agree to the digits printed by the scripts, except that lme4 stops 0.015 lower in the third row. turboglmm also computes the Hessian of all parameters within the time shown; MixedModels.jl does not, and its times exclude compilation. These fits use `nAGQ = 1`. The machine was busy with other work, so CPU time is reported in place of elapsed time. The scripts are in `bench/`.
+The maximized log likelihoods of the four packages agree to within 0.015. The times for *turboglmm* include the standard errors of all parameters, and those for *MixedModels.jl*, a Julia package, exclude compilation. By default, models with one grouping factor are also compared with quadrature, which increased the time by a factor of 1.5 for the model in the first row and by a factor of 2.8 when a random slope was added.
 
-Two other R packages are called fastglmm. In a separate run on one thread, with 100,000 rows except for `InstEval`:
+Models with smooth terms can also be fitted with *mgcv*. The following times are for a linear term, two smooths, and a random intercept.
 
-| Model | this package | [Lenartowicz](https://github.com/pawlenartowicz/glmm) 0.10.0 (Rust, Laplace) | [Hoffman](https://github.com/GabrielHoffman/fastglmm) 0.4.27 (PQL) |
-|---|---|---|---|
-| Gaussian, `(1 \| g1)` | 0.11 | **0.01** | 0.08 |
-| binary, `(1 \| g1)` | 0.28 | 0.18 | **0.17** |
-| Poisson, `(1 \| g1)` | **0.19** | 0.30 | 0.25 |
-| binary, `(1 + X1 \| g1)` | 0.36 | **0.32** | not supported |
-| binary, `(1 \| g1) + (1 \| g2)` | **0.64** | 0.74 | not supported |
-| binary, `(1 + X1 \| g1) + (1 \| g2)` | **1.1** | 1.5 | not supported |
-| binary, `InstEval`, three factors | **2.2** | 18 | not supported |
-
-The log likelihoods of this package and of Lenartowicz's agree. PQL is a different approximation, so its times for the binary and Poisson models are not for the same task. For Gaussian models, about a fifth of the time here is the optimization; the rest is setup, starting values, and row-level results.
-
-The default, `nAGQ = "auto"`, takes longer than `nAGQ = 1` for models with one grouping factor: 0.42 against 0.27 seconds for the binary `(1 | g1)` model above, and 0.97 against 0.34 seconds for `(1 + X1 | g1)`.
-
-Smooth terms, compared with mgcv 1.9-3, for two smooths and a random intercept (`~ w + s(x) + s(z)`):
-
-| Response | Rows | Groups | turboglmm | `gam()` | `bam(discrete = TRUE)` |
+| Response | Rows | Groups | *turboglmm* | `gam()` | `bam(discrete = TRUE)` |
 |---|---|---|---|---|---|
 | Gaussian | 10,000 | 100 | 0.07 | 10 | **0.05** |
 | Gaussian | 10,000 | 1,000 | **0.17** | not run | 4.7 |
@@ -65,15 +75,26 @@ Smooth terms, compared with mgcv 1.9-3, for two smooths and a random intercept (
 | binary | 100,000 | 100 | 2.3 | not run | **0.25** |
 | binary | 100,000 | 2,000 | **2.3** | not run | 47 |
 
-`bam()` is faster with few groups, and turboglmm with many. mgcv has many kinds of smooths that turboglmm does not. The fitted values are nearly, but not exactly, the same, because `bam()` rounds the covariates.
+The function `bam()` is preferable when there are few groups, and *turboglmm* requires less time when there are many. The documentation of *mgcv* notes that `gam()` does not exploit the sparsity of random effects, which is a likely reason for this pattern. In addition, *mgcv* provides many types of smooths that are not available here.
 
-## Robustness
+## Models with little information about the random effects
 
-`bench/parts.R` fits random effects in the zero-inflation or dispersion model to data with little information about them. Judged by the exact likelihood at the estimates, in 399 data sets that were not used in development, glmmTMB was more than 0.05 below the better of the two fits in 78 and gave no log likelihood in 60. turboglmm was below in 2 and always gave one. In the worse of these (3.5 lower), the higher likelihood belongs to infinite zero-inflation coefficients. In the hardest cases the quadrature makes turboglmm slower than glmmTMB.
+Random effects in a zero-inflation or dispersion model can be difficult to estimate, particularly when groups are small or contain mostly zeros. In these cases the Laplace approximation can be inaccurate, and software may report no likelihood or an estimate far from the maximum. We simulated 399 data sets of this type and evaluated the exact log likelihood at the estimates of *turboglmm* and *glmmTMB*.
+
+| | Exact log likelihood more than 0.05 below that of the other package | No log likelihood reported |
+|:--|:--|:--|
+| *turboglmm* | 2 | 0 |
+| *glmmTMB* | 78 | 60 |
+
+The settings were chosen to be difficult, and we expect smaller differences for data that are more informative. *turboglmm* uses quadrature for these models, so it can be slower than *glmmTMB*; about 95% of the fits required less than 3 seconds, but the most difficult ones we have encountered required about a minute.
 
 ## Limitations
 
-* Random effects in `ziformula` and `dispformula` need more information than those in the main formula. With few zeros or small groups, a fit can take from a few seconds to about a minute. With several grouping factors, quadrature is not available and some of these fits fail, with a warning.
-* Quadrature is available only for one grouping factor with at most three coefficients per level. The default, `nAGQ = "auto"`, uses it when it changes the estimates. Models with several factors use the Laplace approximation; `check_laplace()` shows whether that matters.
-* With a few dozen binary observations, the likelihood can have several maxima, and turboglmm does not always find the highest one.
-* When the smaller crossed factors have more than about 10,000 levels and these are heavily connected, memory grows with the square of their number and time with its cube. turboglmm stops before allocating more than 70% of the installed memory (`options(turboglmm.memory_gb = )` changes this) and says when a fit is expected to take more than two minutes.
+* With several grouping factors, inference relies on the Laplace approximation, which can underestimate the variances for binary data with few observations per level. The function `check_laplace()` estimates the size of this effect for a given model, and `correct_laplace()` reduces the bias.
+* Some models with several grouping factors and random effects for zero inflation cannot be fitted reliably. A warning is given in this case.
+* With a few dozen binary observations, the likelihood can have several maxima, and the highest one is not always found.
+* Crossed designs require substantial memory and time when the smaller grouping factors have more than about 10,000 levels that mostly occur together. A model that would need more than 70% of the installed memory is stopped before the memory is allocated, and a message gives the expected time if a fit may take more than two minutes.
+
+## Reference
+
+Sterzinger, P. and Kosmidis, I. (2023). Maximum softly-penalized likelihood for mixed effects logistic regression. *Statistics and Computing*, 33(2), 53.

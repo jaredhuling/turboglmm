@@ -31,40 +31,44 @@ random effects is also accepted.}
 
 \item{family}{Response distribution and link; see \link{turboglmm_families}.}
 
-\item{ziformula}{One-sided formula for the zero-inflation probability (logit
-scale), \code{~ 1} for a constant probability. The default, \code{NULL}, is no zero inflation. It may contain random effects, such as
-\code{~ x + (1 | id)}; see Details.}
+\item{ziformula}{One-sided formula for the probability of an additional zero, on
+the logit scale. The formula \code{~ 1} specifies a constant probability, and
+\code{~ x + (1 | id)} includes a random intercept. The default, \code{NULL}, specifies no zero
+inflation.}
 
-\item{dispformula}{One-sided formula for the logarithm of the dispersion parameter.
-For the Gaussian family the dispersion parameter is the residual variance. It may contain random effects, except for the
-Tweedie family.}
+\item{dispformula}{One-sided formula for the logarithm of the dispersion parameter,
+which is the residual variance for the Gaussian family. Random effects are
+available for all families with a dispersion parameter except the Tweedie family.}
 
 \item{weights}{Prior weights. As in \code{\link[stats:glm]{stats::glm()}}, these are numbers of trials
 for a binomial proportion and divide the dispersion for the Gaussian, Gamma,
 inverse Gaussian, t, and Tweedie families. For the other families they are
 frequency weights.}
 
-\item{offset}{Offset for the linear predictor; \code{offset()} terms in the formula also work.}
+\item{offset}{Offset for the linear predictor. Terms of the form \code{offset()} in the
+formula are also available.}
 
 \item{subset, na.action, contrasts}{As in \code{\link[stats:glm]{stats::glm()}}.}
 
-\item{REML}{Use restricted maximum likelihood? The default is \code{TRUE} for Gaussian
-models with the identity link, as in \code{lme4::lmer()}, and \code{FALSE} otherwise. For other
-families \code{TRUE} integrates the fixed effects out of the Laplace approximation.
-Functions that need a maximum likelihood fit, such as \code{\link[=anova]{anova()}} for models with
-different fixed effects, refit the model and say so.}
+\item{REML}{If \code{TRUE}, restricted maximum likelihood is used. The default is \code{TRUE} for
+Gaussian models with the identity link, as in \code{lme4::lmer()}, and \code{FALSE} otherwise.
+For other families, \code{TRUE} integrates the fixed effects out of the Laplace
+approximation. Functions that require a maximum likelihood fit, such as \code{\link[=anova]{anova()}}
+for models with different fixed effects, refit the model and report this in a message.}
 
-\item{nAGQ}{Number of quadrature points per random effect, or \code{"auto"}. 1 is the
-Laplace approximation, as in lme4 and glmmTMB. Larger values need a single
-grouping factor with at most 3 coefficients per level. The default, \code{"auto"},
-starts with the Laplace approximation and increases the number (4, 7, 10, ...)
-until the next step would change no parameter by more than 0.05 standard errors.
-It keeps the Laplace approximation for models with several grouping factors or
-more than 3 coefficients, for REML, without the Hessian, and when the Laplace fit
-did not converge or has a random-effect standard deviation above 20. Models with random effects
-in \code{ziformula} or \code{dispformula} start at 10 points, also when the Laplace fit failed. The number
-used is shown by \code{summary()}. Models that will be compared by \code{\link[=AIC]{AIC()}} should use
-the same number; \code{\link[=anova]{anova()}} takes care of this itself. See also \code{\link[=check_laplace]{check_laplace()}}.}
+\item{nAGQ}{Number of quadrature points per random effect, or \code{"auto"}. The value 1 is
+the Laplace approximation, as in lme4 and glmmTMB. Larger values require a single
+grouping factor with at most 3 coefficients per level. The default, \code{"auto"}, starts
+with the Laplace approximation and increases the number of points (4, 7, 10, ...)
+until a further increase would change no parameter by more than 0.05 standard errors.
+The Laplace approximation is retained for models with several grouping factors or
+more than 3 coefficients, for REML, when the Hessian is not computed, and when the
+Laplace fit did not converge or has a random-effect standard deviation above 20.
+Models with random effects in \code{ziformula} or \code{dispformula} start at 10 points (7 with
+3 coefficients per level), and quadrature is used for them even when the Laplace fit failed.
+The output of \code{summary()} includes the number of points. Models compared by \code{\link[=AIC]{AIC()}} should
+use the same number, and \code{\link[=anova]{anova()}} refits the models when the numbers differ. See also
+\code{\link[=check_laplace]{check_laplace()}}.}
 
 \item{cov}{Named list of known covariance matrices, named by grouping factor.}
 
@@ -78,16 +82,18 @@ the same number; \code{\link[=anova]{anova()}} takes care of this itself. See al
 An object of class \code{turboglmm}.
 }
 \description{
-Fits generalized linear mixed models by maximum likelihood (or restricted
-maximum likelihood) under the Laplace approximation or adaptive Gauss-Hermite
-quadrature.
+Fits generalized linear mixed models by maximum likelihood or restricted
+maximum likelihood. The integral over the random effects is approximated by
+the Laplace approximation or by adaptive Gauss-Hermite quadrature.
 }
 \section{Random effects}{
 
-Terms are written as in lme4: \code{(1 | g)}, \code{(1 + x | g)}, \code{(1 | a/b)} for nested
-and \code{(1 | a) + (1 | b)} for crossed factors. \code{(1 + x || g)} gives independent
-coefficients, including the columns of a factor. A covariance structure for
-the coefficients within a level is chosen by a prefix:
+Random effects are specified as in lme4: \code{(1 | g)} for a random intercept,
+\code{(1 + x | g)} for a correlated random intercept and slope, \code{(1 | a/b)} for
+nested factors, and \code{(1 | a) + (1 | b)} for crossed factors. The form
+\code{(1 + x || g)} specifies independent coefficients, including those for the
+columns of a factor. A prefix specifies the covariance structure of the
+coefficients within a level:
 \describe{
 \item{\code{us()}}{unstructured (the default)}
 \item{\code{diag()}, \code{homdiag()}}{independent, with separate or common variances}
@@ -97,49 +103,67 @@ the coefficients within a level is chosen by a prefix:
 \item{\code{exp()}, \code{gau()}}{exponential or squared-exponential decay with the distance between
 positions, for example \code{exp(0 + factor(time) | id)} with numeric levels}
 }
-A known covariance matrix between the levels of a grouping factor, such as a
-phylogenetic or kinship matrix, is given through \code{cov}.
+The argument \code{cov} specifies a known covariance matrix between the levels of
+a grouping factor, such as a phylogenetic or kinship matrix.
 }
 
-\section{What is done automatically}{
+\section{Standardization and convergence}{
 
-Covariates are centered, scaled, and orthogonalized internally, so their units
-do not matter; results are reported on the original scale. Linearly dependent
-columns are dropped, with a message. Variances may be estimated as exactly
-zero, and this is reported as a property of the fit, not as a failure.
-Convergence is judged from the Hessian at the solution: the fit is accepted
+Covariates are centered, scaled, and orthogonalized before fitting, so that
+the units of the covariates do not affect the computation. All results are
+reported on the original scale. Linearly dependent columns are removed, and a
+message lists them. A variance can be estimated as exactly zero, which is a
+valid maximum of the likelihood and is reported as a property of the fit.
+
+Convergence is assessed with the Hessian at the solution. A fit is accepted
 when the predicted remaining improvement in the log likelihood is below
-\code{control$tol}. If a fit does not meet this criterion it is repeated from other
-starting values before a warning is given. \code{\link[=diagnose]{diagnose()}} explains any problem
-found.
+\code{control$tol}. A fit that does not meet this criterion is repeated from other
+starting values, and a warning is given if none of them converges. The
+function \code{\link[=diagnose]{diagnose()}} describes the problem in this case.
 
-This criterion certifies a local maximum. When a random-effect standard
-deviation on the scale of a nonlinear link exceeds 5, the fit is therefore
-repeated from two moderate starting values and the higher likelihood is kept.
-The exception is a solution with a standard deviation above 20, where the Laplace
-approximation is unreliable: a solution below 20 is preferred to it if its log
-likelihood is at most 5 lower. A warning is given when the final estimates
-indicate that the response is (nearly) perfectly predicted.
+This criterion establishes a local maximum, and the likelihood can have
+several. When a random-effect standard deviation on the scale of a nonlinear
+link exceeds 5, the fit is therefore repeated from two moderate starting
+values, and the solution with the higher likelihood is retained. Because the
+Laplace approximation is unreliable for very large standard deviations, a
+solution with a standard deviation above 20 is retained only if its log
+likelihood exceeds that of the alternative by more than 5. A warning is given
+when the final estimates indicate that the response is predicted perfectly or
+almost perfectly.
 }
 
 \section{Random effects for zero inflation and dispersion}{
 
-Terms in \code{ziformula} and \code{dispformula} are independent of those in the main formula, also when they
-have the same grouping factor. In the output they are labeled, for example, \code{zi~id} and \code{disp~id}. The joint density of
-several random effects of a group can have more than one mode or be nearly flat at its mode, for example when most
-counts of the group are zero, and the Laplace approximation of the likelihood can then be far too high. Fits therefore avoid
-parameter values where this happens. With one grouping factor and at most 3 coefficients per level in total,
-\code{nAGQ = "auto"} also compares the fit with quadrature, and uses quadrature when the
-estimates differ, which can take much longer. With several grouping factors a warning is given if no reliable maximum is found. The
-predicted random effects are modes of their distribution given the data. Standard deviations in these two parts are limited to about 8.
+Random effects in \code{ziformula} and \code{dispformula} are independent of those in
+the main formula, even when they have the same grouping factor. The output
+labels them with the part of the model and the grouping factor, for example
+\code{zi~id} and \code{disp~id}, and the predicted random effects are the modes of their
+distribution given the data.
+
+The Laplace approximation can be inaccurate for these models. When most counts
+of a group are zero, for example, the joint density of its random effects can
+have more than one mode or be nearly flat at its mode, and the approximation
+can then be much larger than the likelihood. Parameter values where this occurs
+are excluded from the search. For one grouping factor with at most 3
+coefficients per level in total, \code{nAGQ = "auto"} also compares the fit with
+quadrature and uses quadrature when the estimates differ, which can require
+much more time. With several grouping factors, a warning is given if no
+reliable maximum is found.
+
+A standard deviation above 8 on the logit or log scale corresponds to groups
+that have additional zeros (or a larger dispersion) either almost always or
+almost never. The likelihood is nearly flat in this region, so a penalty limits
+the standard deviations in these two parts of the model to about 8.
 }
 
-\section{Comparison with other packages}{
+\section{Relation to other packages}{
 
-The Laplace approximation uses the observed information of the random effects,
-as glmmTMB does. lme4 uses the expected information. The two are identical for
-canonical links (logit, log for counts, identity for Gaussian) and differ
-slightly for others, such as probit or Gamma with a log link.
+The Laplace approximation can use either the observed or the expected
+information of the random effects. This package and glmmTMB use the observed
+information, whereas lme4 uses the expected information. The two are identical
+for canonical links (logit, log for counts, and identity for Gaussian
+responses) and differ slightly for other links, such as probit or Gamma with a
+log link.
 }
 
 \examples{

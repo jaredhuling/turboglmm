@@ -2,14 +2,14 @@
 % Please edit documentation in R/correct.R
 \name{correct_laplace}
 \alias{correct_laplace}
-\title{Second-order correction of a Laplace fit}
+\title{Second-order correction of the Laplace approximation}
 \usage{
 correct_laplace(object, draws = 200L, maxit = 20L)
 }
 \arguments{
 \item{object}{A model fitted by maximum likelihood with \code{nAGQ = 1}.}
 
-\item{draws}{Number of random draws, an even number.}
+\item{draws}{Number of random draws for the simulated part, an even number.}
 
 \item{maxit}{Maximum number of iterations.}
 }
@@ -17,22 +17,26 @@ correct_laplace(object, draws = 200L, maxit = 20L)
 A fitted model. Its component \code{corrected} is \code{TRUE}, and \code{\link[=logLik]{logLik()}} includes the correction.
 }
 \description{
-Maximizes the Laplace approximation of the log likelihood plus the next term of the
-expansion of which it is the first term. This is meant for binary data and small
-counts with crossed random effects, where quadrature is not available and the
-Laplace approximation tends to underestimate the variances. For one grouping
-factor, use \code{nAGQ} in \code{\link[=turboglmm]{turboglmm()}} instead, which is more accurate.
+For binary data and small counts with few observations per level, the Laplace
+approximation tends to underestimate the variances of the random effects. With
+crossed random effects quadrature is not available, so this bias cannot be removed
+by increasing \code{nAGQ}. This function reduces the bias by maximizing the Laplace
+approximation of the log likelihood plus the next term of its expansion. For models
+with one grouping factor, quadrature through \code{nAGQ} in \code{\link[=turboglmm]{turboglmm()}} is more accurate
+and is preferable.
 }
 \details{
-The correction reduces the bias of the standard deviations, but it also makes
-them more variable, so that their mean squared error changes little. With very few observations per level the expansion itself
-breaks down. If a corrected standard deviation is more than 1.4 times the original
-one, or the maximization fails, the original fit is returned with a warning.
-The limit of 1.4 was chosen in simulations.
+The correction reduces the bias of the estimated standard deviations but also
+increases their variability. In our simulations the two effects were of similar size, so that the
+mean squared error changed little. The correction is therefore most useful when the
+variances themselves are of interest. The expansion is not reliable with very few
+observations per level. If a corrected standard deviation is more than 1.4 times the
+original one, or if the maximization fails, the original fit is returned with a
+warning.
 
-One part of the second-order term is computed by simulation with a fixed seed, so
-results are reproducible. Standard errors use the curvature of the Laplace
-approximation at the corrected estimates.
+Part of the second-order term is computed by simulation with a fixed seed, so repeated calls
+yield the same result. Standard errors use the curvature of the Laplace approximation
+at the corrected estimates.
 }
 \examples{
 set.seed(1)
@@ -43,5 +47,5 @@ fit <- turboglmm(y ~ x + (1 | a) + (1 | b), d, binomial)
 correct_laplace(fit)
 }
 \seealso{
-\code{\link[=check_laplace]{check_laplace()}}, which estimates the size of the correction without refitting.
+\code{\link[=check_laplace]{check_laplace()}} estimates the size of the correction without refitting the model.
 }

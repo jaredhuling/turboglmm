@@ -9,30 +9,36 @@ cluster_robust(object, cluster = NULL)
 \arguments{
 \item{object}{A fitted model.}
 
-\item{cluster}{The clusters: a one-sided formula such as \code{~ school}, or a vector with one element per
-observation used in the fit. Every level of every grouping factor in the model must belong to one cluster. The default is the
-grouping factor with the fewest levels.}
+\item{cluster}{The clusters, given as a one-sided formula such as \code{~ school} or as a vector with one
+element per observation used in the fit. All observations from a level of a grouping factor
+must belong to the same cluster. The default is the grouping factor with the fewest levels.}
 }
 \value{
-The fitted model with new standard errors, which \code{\link[=summary]{summary()}}, \code{\link[=confint]{confint()}}, \code{\link[=vcov]{vcov()}}, \code{\link[=anova]{anova()}} with one model, and
-other packages then use.
+The fitted model with the new covariance matrix, which is used by \code{\link[=summary]{summary()}}, \code{\link[=confint]{confint()}}, \code{\link[=vcov]{vcov()}},
+\code{\link[=anova]{anova()}} with one model, and methods from other packages.
 }
 \description{
-Replaces the covariance matrix of the estimates by the sandwich estimator
-\eqn{V (\sum_j s_j s_j') V}{V (sum_j s_j s_j') V}, where V is the model-based covariance matrix and \eqn{s_j} the
-derivative of the log likelihood of cluster j. It remains valid in large samples when the
-variances, the correlations, or the distribution of the random effects are wrong, as long as the clusters
-are independent and the estimates themselves are still meaningful. For nonlinear
-links, a wrong random-effects distribution also changes the coefficients that are estimated.
+The standard errors of a mixed model rely on the assumed variances, correlations, and
+distribution of the random effects. Cluster-robust standard errors remain valid in
+large samples when these assumptions are incorrect, provided that the clusters are
+independent. The function replaces the covariance matrix of the estimates with the
+sandwich estimator \eqn{V (\sum_j s_j s_j') V}{V (sum_j s_j s_j') V}, where V is the
+model-based covariance matrix and \eqn{s_j} is the derivative of the log likelihood of
+cluster j.
 }
 \details{
-The result is multiplied by m / (m - 1) for m clusters, and tests and confidence
-intervals use the t distribution with m - 1 degrees of freedom. With few clusters (fewer than about 30)
-these standard errors can be too small. In simulations of Poisson models with 8 and 16 groups, tests at the 5\% level of a covariate that varied within
-groups rejected a true hypothesis in 9 to 10\% and 6 to 8\% of samples.
+Robust standard errors do not change the estimates. For nonlinear links, the coefficients
+are defined conditionally on the random effects, so an incorrect distribution of the
+random effects also changes the quantities that the coefficients estimate.
 
-For Gaussian models fitted by REML only the covariance matrix of the
-fixed effects is replaced.
+The covariance matrix is multiplied by m / (m - 1) for m clusters, and tests and confidence
+intervals use the t distribution with m - 1 degrees of freedom. The standard errors can be
+too small with fewer than about 30 clusters. In simulations of Poisson models, tests at the
+5\% level of a covariate that varied within groups rejected a true null hypothesis in 9 to 10\%
+of samples with 8 groups and in 6 to 8\% with 16 groups.
+
+For Gaussian models fitted by REML, only the covariance matrix of the fixed effects is
+replaced.
 }
 \examples{
 set.seed(2)

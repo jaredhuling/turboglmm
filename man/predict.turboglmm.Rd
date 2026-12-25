@@ -27,18 +27,17 @@ zero-inflation probability; \code{"disp"} for the dispersion parameter.}
 
 \item{re.form}{\code{NULL} to include all random effects, \code{NA} or \code{~ 0} for none.}
 
-\item{se.fit}{Also return standard errors? These account for the uncertainty of
-the fixed effects and, when included, of the random effects and the variance
-parameters (for REML fits, given the variance parameters). Available for \code{"link"}, \code{"response"}, and \code{"conditional"},
-by the delta method.}
+\item{se.fit}{If \code{TRUE}, standard errors are also returned, for the types \code{"link"}, \code{"response"}, and \code{"conditional"}. They are computed by
+the delta method and account for the uncertainty of the fixed effects and, when random effects are included, of the random
+effects and the variance parameters. For REML fits they are conditional on the variance parameters.}
 
-\item{allow.new.levels}{Set random effects to zero for levels that were not in the data?
-Their variance is then included in the standard errors. If \code{FALSE}, new levels are an error.}
+\item{allow.new.levels}{If \code{TRUE}, the random effects of levels that were not in the data are set to zero, and
+their variance is included in the standard errors. If \code{FALSE}, new levels result in an error.}
 
-\item{marginal}{Average the mean of the response over the distribution of the random
-effects? This is the expected response for a new, randomly drawn group with the given covariates. It differs from
-\code{re.form = NA}, which is the mean when all random effects are zero, unless the link is the identity.
-Standard errors include the uncertainty of the variance parameters.}
+\item{marginal}{If \code{TRUE}, the mean of the response is averaged over the distribution of the random
+effects, which yields the expected response for a randomly selected new group with the given covariates.
+In contrast, \code{re.form = NA} yields the mean for a group whose random effects are zero. The two are
+equal for the identity link and differ for nonlinear links. Standard errors include the uncertainty of the variance parameters.}
 
 \item{...}{Not used.}
 }

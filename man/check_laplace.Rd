@@ -20,17 +20,18 @@ the log scale and correlations on the inverse hyperbolic tangent scale. The attr
 the change of the log likelihood at the current estimates.
 }
 \description{
-Estimates how much the Laplace approximation has moved the estimates of a fit,
-without refitting. The approximation can be inaccurate for binary data or small
-counts with few observations per level and large random-effects variances.
+The Laplace approximation can be inaccurate for binary data or small counts when there are few
+observations per level and the variances of the random effects are large. This function estimates, without
+refitting the model, how much each parameter estimate is affected.
 }
 \details{
-For a model with one grouping factor and at most 3 coefficients per level, the
-gradient of the log likelihood computed by quadrature is used. Otherwise,
-including models with crossed random effects, the next term in the
-expansion of which the Laplace approximation is the first term is used. In both
-cases the table gives the change from one Newton step, so a large value says that
-the approximation is inaccurate, but not exactly by how much.
+For a model with one grouping factor and at most 3 coefficients per level, the calculation uses the
+gradient of the log likelihood computed by quadrature. For other models, including those with crossed
+random effects, it uses the next term of the expansion on which the Laplace approximation is based. In both cases
+the table reports the change from a single Newton step. A large change therefore indicates that the
+approximation is inaccurate, but its size is only a rough estimate of the error. When
+the change is not small compared with the standard errors, quadrature (\code{nAGQ} in \code{\link[=turboglmm]{turboglmm()}}) or
+\code{\link[=correct_laplace]{correct_laplace()}} is preferable.
 }
 \examples{
 set.seed(4)

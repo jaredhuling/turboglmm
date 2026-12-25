@@ -2,7 +2,7 @@
 % Please edit documentation in R/inference.R
 \name{diagnose}
 \alias{diagnose}
-\title{Explain the state of a fit in plain language}
+\title{Assessment of a fitted model}
 \usage{
 diagnose(object)
 }
@@ -14,7 +14,8 @@ A data frame of class \code{turboglmm_diagnosis} with columns \code{check}, \cod
 (\code{"ok"}, \code{"note"}, or \code{"problem"}), and \code{detail}.
 }
 \description{
-Checks convergence, zero variances and perfect correlations, separation,
-parameters at the limit of their range, overdispersion, and groups with few
-levels, and says what can be done about each.
+Examines a fitted model for conditions that affect its interpretation: failure to converge,
+variances of zero and correlations of one, separation, parameters at the limit of their range,
+overdispersion, inaccuracy of the Laplace approximation, and grouping factors with few levels. Each condition is described in words,
+together with a possible remedy.
 }

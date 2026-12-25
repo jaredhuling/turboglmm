@@ -1,20 +1,26 @@
 #' Fit the same model to many responses
 #'
-#' Fits one model with the same covariates and random effects to each of many responses, such as the genes, voxels, or
-#' outcomes of a study. The time per response is nearly that of a separate call, because fitting takes most of it;
-#' use `cores` for speed.
+#' Studies of gene expression, brain images, or panels of outcomes often require the same
+#' mixed model for a large number of responses. This function fits the model to each response,
+#' collects the estimates in data frames, and adjusts the p-values for multiple testing. The
+#' responses are fitted separately, so the total time is approximately proportional to their number, and
+#' `cores` divides them among several processes.
 #' @param formula One-sided formula with the fixed and random effects, for example `~ x + (1 | id)`.
 #' @param data Data frame with the covariates and grouping factors.
 #' @param responses A matrix or data frame with one column per response and one row per row of `data`, or the names of columns of `data`.
 #' @param family,... Passed to [turboglmm()]. `subset` and `na.action` are not available.
-#' @param ddf Degrees of freedom for the tests, as in [summary.turboglmm()]. With few groups, normal tests give too many small
-#'   p-values, which matters most when many responses are screened. In a simulation of 4,000 negative binomial responses without an effect, with a
-#'   treatment assigned to 15 of 30 groups, normal tests rejected 0.30% at the 0.1% level and `"between-within"` tests 0.08%.
+#' @param ddf Degrees of freedom for the tests, as in [summary.turboglmm()]; `NULL` uses the default
+#'   of that function. Normal tests, `"asymptotic"`, yield too many small p-values when there are few groups,
+#'   which matters particularly when many responses are screened. In a simulation of 4,000 negative binomial
+#'   responses with no treatment effect and a treatment assigned to 15 of 30 groups, normal tests
+#'   rejected 0.30% of the null hypotheses at the 0.1% level, compared with 0.08% for the default.
 #' @param cores Number of processes (forking; not on Windows). Each process uses one thread.
-#' @return A list of class `turboglmm_many` with data frames `coefficients` (one row per response and coefficient, with
-#'   p-values adjusted over the responses for each coefficient by the method of Benjamini and Hochberg), `varpar` (standard deviations
-#'   and correlations of the random effects), and `fits` (log likelihood, AIC, dispersion, convergence, and any warning or
-#'   error). A response with missing values is fitted to its observed rows. A response that cannot be fitted has missing results.
+#' @return A list of class `turboglmm_many` with three data frames. `coefficients` has one row per
+#'   response and coefficient, with p-values adjusted over the responses for each coefficient by the
+#'   method of Benjamini and Hochberg. `varpar` contains the standard deviations and correlations of the
+#'   random effects, and `fits` contains the log likelihood, AIC, dispersion, convergence, and any warning or
+#'   error. A response with missing values is fitted to its observed rows, and a response that cannot be
+#'   fitted has missing results.
 #' @examples
 #' set.seed(1)
 #' d <- data.frame(id = factor(rep(1:20, each = 5)), x = rnorm(100))

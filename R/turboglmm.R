@@ -1,14 +1,15 @@
 #' Fit a generalized linear mixed model
 #'
-#' Fits generalized linear mixed models by maximum likelihood (or restricted
-#' maximum likelihood) under the Laplace approximation or adaptive Gauss-Hermite
-#' quadrature.
-#'
+#' Fits generalized linear mixed models by maximum likelihood or restricted
+#' maximum likelihood. The integral over the random effects is approximated by
+#' the Laplace approximation or by adaptive Gauss-Hermite quadrature.
 #' @section Random effects:
-#' Terms are written as in lme4: `(1 | g)`, `(1 + x | g)`, `(1 | a/b)` for nested
-#' and `(1 | a) + (1 | b)` for crossed factors. `(1 + x || g)` gives independent
-#' coefficients, including the columns of a factor. A covariance structure for
-#' the coefficients within a level is chosen by a prefix:
+#' Random effects are specified as in lme4: `(1 | g)` for a random intercept,
+#' `(1 + x | g)` for a correlated random intercept and slope, `(1 | a/b)` for
+#' nested factors, and `(1 | a) + (1 | b)` for crossed factors. The form
+#' `(1 + x || g)` specifies independent coefficients, including those for the
+#' columns of a factor. A prefix specifies the covariance structure of the
+#' coefficients within a level:
 #' \describe{
 #'   \item{`us()`}{unstructured (the default)}
 #'   \item{`diag()`, `homdiag()`}{independent, with separate or common variances}
@@ -18,76 +19,95 @@
 #'   \item{`exp()`, `gau()`}{exponential or squared-exponential decay with the distance between
 #'     positions, for example `exp(0 + factor(time) | id)` with numeric levels}
 #' }
-#' A known covariance matrix between the levels of a grouping factor, such as a
-#' phylogenetic or kinship matrix, is given through `cov`.
+#' The argument `cov` specifies a known covariance matrix between the levels of
+#' a grouping factor, such as a phylogenetic or kinship matrix.
 #'
-#' @section What is done automatically:
-#' Covariates are centered, scaled, and orthogonalized internally, so their units
-#' do not matter; results are reported on the original scale. Linearly dependent
-#' columns are dropped, with a message. Variances may be estimated as exactly
-#' zero, and this is reported as a property of the fit, not as a failure.
-#' Convergence is judged from the Hessian at the solution: the fit is accepted
+#' @section Standardization and convergence:
+#' Covariates are centered, scaled, and orthogonalized before fitting, so that
+#' the units of the covariates do not affect the computation. All results are
+#' reported on the original scale. Linearly dependent columns are removed, and a
+#' message lists them. A variance can be estimated as exactly zero, which is a
+#' valid maximum of the likelihood and is reported as a property of the fit.
+#'
+#' Convergence is assessed with the Hessian at the solution. A fit is accepted
 #' when the predicted remaining improvement in the log likelihood is below
-#' `control$tol`. If a fit does not meet this criterion it is repeated from other
-#' starting values before a warning is given. [diagnose()] explains any problem
-#' found.
+#' `control$tol`. A fit that does not meet this criterion is repeated from other
+#' starting values, and a warning is given if none of them converges. The
+#' function [diagnose()] describes the problem in this case.
 #'
-#' This criterion certifies a local maximum. When a random-effect standard
-#' deviation on the scale of a nonlinear link exceeds 5, the fit is therefore
-#' repeated from two moderate starting values and the higher likelihood is kept.
-#' The exception is a solution with a standard deviation above 20, where the Laplace
-#' approximation is unreliable: a solution below 20 is preferred to it if its log
-#' likelihood is at most 5 lower. A warning is given when the final estimates
-#' indicate that the response is (nearly) perfectly predicted.
-#'
+#' This criterion establishes a local maximum, and the likelihood can have
+#' several. When a random-effect standard deviation on the scale of a nonlinear
+#' link exceeds 5, the fit is therefore repeated from two moderate starting
+#' values, and the solution with the higher likelihood is retained. Because the
+#' Laplace approximation is unreliable for very large standard deviations, a
+#' solution with a standard deviation above 20 is retained only if its log
+#' likelihood exceeds that of the alternative by more than 5. A warning is given
+#' when the final estimates indicate that the response is predicted perfectly or
+#' almost perfectly.
 #' @section Random effects for zero inflation and dispersion:
-#' Terms in `ziformula` and `dispformula` are independent of those in the main formula, also when they
-#' have the same grouping factor. In the output they are labeled, for example, `zi~id` and `disp~id`. The joint density of
-#' several random effects of a group can have more than one mode or be nearly flat at its mode, for example when most
-#' counts of the group are zero, and the Laplace approximation of the likelihood can then be far too high. Fits therefore avoid
-#' parameter values where this happens. With one grouping factor and at most 3 coefficients per level in total,
-#' `nAGQ = "auto"` also compares the fit with quadrature, and uses quadrature when the
-#' estimates differ, which can take much longer. With several grouping factors a warning is given if no reliable maximum is found. The
-#' predicted random effects are modes of their distribution given the data. Standard deviations in these two parts are limited to about 8.
+#' Random effects in `ziformula` and `dispformula` are independent of those in
+#' the main formula, even when they have the same grouping factor. The output
+#' labels them with the part of the model and the grouping factor, for example
+#' `zi~id` and `disp~id`, and the predicted random effects are the modes of their
+#' distribution given the data.
 #'
-#' @section Comparison with other packages:
-#' The Laplace approximation uses the observed information of the random effects,
-#' as glmmTMB does. lme4 uses the expected information. The two are identical for
-#' canonical links (logit, log for counts, identity for Gaussian) and differ
-#' slightly for others, such as probit or Gamma with a log link.
+#' The Laplace approximation can be inaccurate for these models. When most counts
+#' of a group are zero, for example, the joint density of its random effects can
+#' have more than one mode or be nearly flat at its mode, and the approximation
+#' can then be much larger than the likelihood. Parameter values where this occurs
+#' are excluded from the search. For one grouping factor with at most 3
+#' coefficients per level in total, `nAGQ = "auto"` also compares the fit with
+#' quadrature and uses quadrature when the estimates differ, which can require
+#' much more time. With several grouping factors, a warning is given if no
+#' reliable maximum is found.
 #'
+#' A standard deviation above 8 on the logit or log scale corresponds to groups
+#' that have additional zeros (or a larger dispersion) either almost always or
+#' almost never. The likelihood is nearly flat in this region, so a penalty limits
+#' the standard deviations in these two parts of the model to about 8.
+#' @section Relation to other packages:
+#' The Laplace approximation can use either the observed or the expected
+#' information of the random effects. This package and glmmTMB use the observed
+#' information, whereas lme4 uses the expected information. The two are identical
+#' for canonical links (logit, log for counts, and identity for Gaussian
+#' responses) and differ slightly for other links, such as probit or Gamma with a
+#' log link.
 #' @param formula Model formula with random-effects terms. A formula without
 #'   random effects is also accepted.
 #' @param data Data frame.
 #' @param family Response distribution and link; see [turboglmm_families].
-#' @param ziformula One-sided formula for the zero-inflation probability (logit
-#'   scale), `~ 1` for a constant probability. The default, `NULL`, is no zero inflation. It may contain random effects, such as
-#'   `~ x + (1 | id)`; see Details.
-#' @param dispformula One-sided formula for the logarithm of the dispersion parameter.
-#'   For the Gaussian family the dispersion parameter is the residual variance. It may contain random effects, except for the
-#'   Tweedie family.
+#' @param ziformula One-sided formula for the probability of an additional zero, on
+#'   the logit scale. The formula `~ 1` specifies a constant probability, and
+#'   `~ x + (1 | id)` includes a random intercept. The default, `NULL`, specifies no zero
+#'   inflation.
+#' @param dispformula One-sided formula for the logarithm of the dispersion parameter,
+#'   which is the residual variance for the Gaussian family. Random effects are
+#'   available for all families with a dispersion parameter except the Tweedie family.
 #' @param weights Prior weights. As in [stats::glm()], these are numbers of trials
 #'   for a binomial proportion and divide the dispersion for the Gaussian, Gamma,
 #'   inverse Gaussian, t, and Tweedie families. For the other families they are
 #'   frequency weights.
-#' @param offset Offset for the linear predictor; `offset()` terms in the formula also work.
+#' @param offset Offset for the linear predictor. Terms of the form `offset()` in the
+#'   formula are also available.
 #' @param subset,na.action,contrasts As in [stats::glm()].
-#' @param REML Use restricted maximum likelihood? The default is `TRUE` for Gaussian
-#'   models with the identity link, as in `lme4::lmer()`, and `FALSE` otherwise. For other
-#'   families `TRUE` integrates the fixed effects out of the Laplace approximation.
-#'   Functions that need a maximum likelihood fit, such as [anova()] for models with
-#'   different fixed effects, refit the model and say so.
-#' @param nAGQ Number of quadrature points per random effect, or `"auto"`. 1 is the
-#'   Laplace approximation, as in lme4 and glmmTMB. Larger values need a single
-#'   grouping factor with at most 3 coefficients per level. The default, `"auto"`,
-#'   starts with the Laplace approximation and increases the number (4, 7, 10, ...)
-#'   until the next step would change no parameter by more than 0.05 standard errors.
-#'   It keeps the Laplace approximation for models with several grouping factors or
-#'   more than 3 coefficients, for REML, without the Hessian, and when the Laplace fit
-#'   did not converge or has a random-effect standard deviation above 20. Models with random effects
-#'   in `ziformula` or `dispformula` start at 10 points, also when the Laplace fit failed. The number
-#'   used is shown by `summary()`. Models that will be compared by [AIC()] should use
-#'   the same number; [anova()] takes care of this itself. See also [check_laplace()].
+#' @param REML If `TRUE`, restricted maximum likelihood is used. The default is `TRUE` for
+#'   Gaussian models with the identity link, as in `lme4::lmer()`, and `FALSE` otherwise.
+#'   For other families, `TRUE` integrates the fixed effects out of the Laplace
+#'   approximation. Functions that require a maximum likelihood fit, such as [anova()]
+#'   for models with different fixed effects, refit the model and report this in a message.
+#' @param nAGQ Number of quadrature points per random effect, or `"auto"`. The value 1 is
+#'   the Laplace approximation, as in lme4 and glmmTMB. Larger values require a single
+#'   grouping factor with at most 3 coefficients per level. The default, `"auto"`, starts
+#'   with the Laplace approximation and increases the number of points (4, 7, 10, ...)
+#'   until a further increase would change no parameter by more than 0.05 standard errors.
+#'   The Laplace approximation is retained for models with several grouping factors or
+#'   more than 3 coefficients, for REML, when the Hessian is not computed, and when the
+#'   Laplace fit did not converge or has a random-effect standard deviation above 20.
+#'   Models with random effects in `ziformula` or `dispformula` start at 10 points (7 with
+#'   3 coefficients per level), and quadrature is used for them even when the Laplace fit failed.
+#'   The output of `summary()` includes the number of points. Models compared by [AIC()] should
+#'   use the same number, and [anova()] refits the models when the numbers differ. See also
+#'   [check_laplace()].
 #' @param cov Named list of known covariance matrices, named by grouping factor.
 #' @param prior Optional penalties from [turboglmm_prior()].
 #' @param start Optional fitted model whose estimates are used as starting values.
@@ -419,18 +439,21 @@ warm_start <- function(start, s, M) {
 
 #' Control settings for turboglmm
 #'
-#' @param tol Convergence tolerance: the predicted remaining improvement in the
-#'   log likelihood at which the fit is accepted.
+#' @param tol Convergence tolerance. A fit is accepted when the predicted remaining
+#'   improvement in the log likelihood is below this value.
 #' @param maxit Maximum number of quasi-Newton iterations per stage.
-#' @param restarts Number of other starting values tried when a fit does not converge.
-#' @param hessian Compute the exact Hessian? It gives the standard errors of all
-#'   parameters and the convergence check. With `FALSE`, for example inside a
-#'   bootstrap, standard errors of fixed effects are conditional on the variance parameters.
-#' @param separation What to do when estimates of a binary or binomial model are infinite or nearly
-#'   so because a covariate or the groups predict the response (almost) perfectly: refit
-#'   with the penalty `turboglmm_prior(soft = TRUE)` and say so, or only warn.
-#' @param threads Number of threads for this fit; `NULL` uses [turboglmm_threads()].
-#' @param verbose Print progress?
+#' @param restarts Number of additional sets of starting values used when a fit does not converge.
+#' @param hessian If `TRUE`, the exact Hessian is computed. The standard errors of all
+#'   parameters and the assessment of convergence require it. With `FALSE`, which can be
+#'   useful within a bootstrap, the standard errors of the fixed effects are conditional on
+#'   the variance parameters.
+#' @param separation Treatment of binary and binomial models whose estimates are infinite or
+#'   nearly so because a covariate or the groups predict the response perfectly or almost
+#'   perfectly. The first option refits the model with the penalty `turboglmm_prior(soft = TRUE)`
+#'   and reports this in a message. The second gives a warning only.
+#' @param threads Number of threads for this fit. With `NULL`, the setting of
+#'   [turboglmm_threads()] is used.
+#' @param verbose If `TRUE`, the progress of the optimization is printed.
 #' @return A list of settings.
 #' @export
 turboglmm_control <- function(tol = 1e-8, maxit = 200L, restarts = 3L, hessian = TRUE, separation = c("penalize", "warn"),
@@ -442,33 +465,42 @@ turboglmm_control <- function(tol = 1e-8, maxit = 200L, restarts = 3L, hessian =
 
 #' Penalties for difficult data sets
 #'
-#' Optional penalties on the log likelihood. Only `soft` is ever applied without a
-#' request: when [turboglmm()] detects separation in a binary or binomial model, it
-#' refits with this penalty and prints a message (see [turboglmm_control()]).
+#' Specifies penalties that are added to the log likelihood. A penalty can keep
+#' estimates finite, or keep covariance matrices away from singularity, when the
+#' data contain little information about them. The `soft` penalty is also applied by
+#' default when [turboglmm()] detects separation in a binary or binomial model, in
+#' which case a message is printed (see [turboglmm_control()]). The other penalties
+#' are used only on request.
 #'
-#' The `soft` penalty is that of Sterzinger and Kosmidis (2023). It adds to the log
-#' likelihood the logarithm of Jeffreys' prior of the model without random effects, and minus
-#' Huber loss functions of the logarithms of the diagonal elements and of the off-diagonal
-#' elements of the Cholesky factors of the covariance matrices, all multiplied by
-#' \eqn{2\sqrt{p/n}}{2 sqrt(p/n)} for p fixed effects and n trials. This keeps all estimates finite and
-#' variances positive, and its effect vanishes in large samples. Fixed-effects estimates do not depend
-#' on the contrasts used. Two details differ from the paper, which treats logistic regression: the
-#' penalty is also offered for other links, and the part for the covariance matrices is applied after the
-#' columns of a random-effects term have been standardized and orthogonalized, so that it does not
-#' depend on the units of the covariates (a random intercept is unaffected).
+#' The `soft` penalty is that of Sterzinger and Kosmidis (2023). It has two parts. The
+#' first is the logarithm of Jeffreys' prior for the model without random effects.
+#' The second is minus the sum of Huber loss functions of the logarithms of the
+#' diagonal elements, and of the off-diagonal elements, of the Cholesky factors of the
+#' covariance matrices. Both are multiplied by \eqn{2\sqrt{p/n}}{2 sqrt(p/n)} for p
+#' fixed effects and n trials. The penalized estimates are finite and the estimated
+#' variances are positive, and the effect of the penalty vanishes as the sample size
+#' increases. The estimates of the fixed effects do not depend on the choice of contrasts.
+#'
+#' Our implementation differs from the article, which considers logistic regression, in
+#' two respects. The penalty is also available for other links. In addition, the part
+#' for the covariance matrices is applied after the columns of a random-effects term
+#' have been standardized and orthogonalized, so that it does not depend on the units of
+#' the covariates. A random intercept is not affected by this change.
+#'
 #' Standard errors use the curvature of the log likelihood without the penalty, as in the
-#' paper. `logLik()` gives the log likelihood without the penalty at the penalized estimates.
-#' [anova()] and [drop1()] refit without the penalty, because likelihood ratio
-#' tests remain well defined under separation.
-#'
+#' article, and `logLik()` returns the log likelihood without the penalty at the penalized
+#' estimates. The functions [anova()] and [drop1()] refit the models without the penalty,
+#' because likelihood ratio tests remain well defined under separation.
 #' @references Sterzinger, P. and Kosmidis, I. (2023). Maximum softly-penalized likelihood for mixed
 #'   effects logistic regression. *Statistics and Computing*, 33(2), 53.
-#' @param soft Use the penalty described under Details? For binary and binomial responses.
+#' @param soft If `TRUE`, the penalty described under Details is used. It is available for
+#'   binary and binomial responses.
 #' @param beta_sd Standard deviation of independent normal priors for the fixed effects
-#'   (except the intercept) after the covariates have been standardized to unit
-#'   variance and orthogonalized. `Inf` for no penalty.
-#' @param avoid_singular Add the logarithm of the determinant of each covariance matrix
-#'   factor, times this number, to the log likelihood. 0 for no penalty; 1 is a mild penalty.
+#'   other than the intercept, after the covariates have been standardized to unit
+#'   variance and orthogonalized. `Inf` specifies no penalty.
+#' @param avoid_singular Multiplier of the logarithm of the determinant of the Cholesky factor of
+#'   each covariance matrix, which is added to the log likelihood. The value 0 specifies no
+#'   penalty, and 1 is a mild penalty.
 #' @return A list for the `prior` argument of [turboglmm()].
 #' @export
 turboglmm_prior <- function(beta_sd = Inf, avoid_singular = 0, soft = FALSE) {

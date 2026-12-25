@@ -17,8 +17,9 @@
 A numeric vector.
 }
 \description{
-Residuals given the predicted random effects. Quantile residuals are the
-fitted distribution function at the response, mapped to a standard normal
-scale, with randomization for discrete responses; they are approximately
-standard normal for every family when the model is correct.
+Computes residuals conditional on the predicted random effects. Quantile residuals are often the most
+useful for assessing the assumed distribution, because they are approximately standard normal for each
+family when the model is correct. They are computed by evaluating the fitted distribution function at
+the response and transforming the result to the standard normal scale, with randomization for
+discrete responses.
 }

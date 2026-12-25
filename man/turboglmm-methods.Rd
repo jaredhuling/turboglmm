@@ -40,7 +40,7 @@
 
 \item{component}{Part of the model.}
 
-\item{condVar}{Attach the conditional covariance matrices of the random effects?}
+\item{condVar}{If \code{TRUE}, the conditional covariance matrices of the random effects are attached.}
 
 \item{sigma, ...}{Further arguments for the generic functions.}
 
@@ -57,11 +57,11 @@ The extracted quantity.
 Methods for objects from \code{\link[=turboglmm]{turboglmm()}}.
 }
 \details{
-\code{component} selects a part of the model: \code{"cond"} for the conditional mean,
+The argument \code{component} specifies a part of the model: \code{"cond"} for the conditional mean,
 \code{"disp"} for the dispersion model (log scale), \code{"zi"} for zero inflation
 (logit scale), \code{"threshold"} for the thresholds of an ordinal model, and
 \code{"all"} for everything.
 
-Random effects of the zero-inflation and dispersion models are labeled with the part and the
+Random effects in the zero-inflation and dispersion models are labeled with the part of the model and the
 grouping factor, for example \code{zi~site} and \code{disp~site}.
 }

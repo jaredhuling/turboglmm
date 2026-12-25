@@ -21,15 +21,15 @@
 An \code{anova} table.
 }
 \description{
-\code{anova()} with several models compares them in order of their number of
-parameters. With one model it gives Wald tests of each fixed-effects term,
-adjusted for all others, with main effects averaged over the levels of
-interacting factors (type III tests). These do not depend on the contrasts used in the fit. \code{drop1()} refits the model without each term that
-can be removed.
+With several models, \code{anova()} computes likelihood ratio tests between successive models, ordered by
+their number of parameters. With one model, it computes a Wald test of each fixed-effects term adjusted
+for all others, in which main effects are averaged over the levels of interacting factors (type III
+tests). These tests do not depend on the contrasts used in the fit. The function \code{drop1()} computes a likelihood ratio test
+for each term that can be removed from the model.
 }
 \details{
-When the smaller model sets a variance to zero, the null value is on the
-boundary of the parameter space and the chi-squared p-value is conservative.
-For one variance in otherwise independent random effects, half the p-value is
-appropriate; a note is printed.
+A test of whether a variance is zero requires care, because zero is on the boundary of the parameter
+space and the p-value from the chi-squared distribution is then too large. For a single variance
+in otherwise independent random effects, half of the p-value is appropriate. A note is
+printed when this situation occurs.
 }
