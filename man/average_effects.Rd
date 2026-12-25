@@ -12,9 +12,15 @@ average_effects(
   compare = c("difference", "ratio", "oddsratio"),
   by = NULL,
   newdata = NULL,
-  weights = NULL,
+  balancing_weights = NULL,
+  average_weights = NULL,
+  average_over = c("observations", "clusters"),
   marginal = TRUE,
-  level = 0.95
+  level = 0.95,
+  se = c("auto", "jackknife", "robust"),
+  cluster = NULL,
+  cores = 1L,
+  ...
 )
 
 average_predictions(
@@ -23,9 +29,15 @@ average_predictions(
   values = NULL,
   by = NULL,
   newdata = NULL,
-  weights = NULL,
+  balancing_weights = NULL,
+  average_weights = NULL,
+  average_over = c("observations", "clusters"),
   marginal = TRUE,
-  level = 0.95
+  level = 0.95,
+  se = c("auto", "jackknife", "robust"),
+  cluster = NULL,
+  cores = 1L,
+  ...
 )
 }
 \arguments{
@@ -41,11 +53,27 @@ average_predictions(
 
 \item{newdata}{Data frame over which to average; the default is the data of the fit.}
 
-\item{weights}{Optional weights for the averages, one for each row of the data over which to average.}
+\item{balancing_weights}{Optional weights that balance the covariates between treatment groups, for a treatment that was not randomized: a numeric vector with
+one value for each row, a \code{weightit} object from the WeightIt package, or a function that computes either from a data frame.
+See the section on balancing weights.}
+
+\item{average_weights}{Optional weights that define the population over which to average, one for each row.}
+
+\item{average_over}{\code{"observations"} counts each observation equally. \code{"clusters"} counts each cluster equally, whatever its
+size. The two differ if the effect is related to the size of the cluster.}
 
 \item{marginal}{If \code{TRUE}, the predictions are averaged over the distribution of the random effects.}
 
 \item{level}{Confidence level.}
+
+\item{se}{With \code{balancing_weights}, the method for standard errors. \code{"jackknife"} repeats the calculation without each cluster in turn, and \code{"robust"} uses
+a formula that is valid for many clusters. The default is the jackknife with fewer than 100 clusters.}
+
+\item{cluster}{The clusters, as in \code{\link[=cluster_robust]{cluster_robust()}}, for \code{balancing_weights} and \code{average_over}.}
+
+\item{cores}{Number of processes for the jackknife (forking; not on Windows).}
+
+\item{...}{Not used.}
 }
 \value{
 A data frame of class \code{turboglmm_average} with the estimates, standard errors, and confidence limits, and for \code{average_effects()} also p-values
@@ -64,6 +92,29 @@ population. With \code{marginal = FALSE} they refer to a group whose random effe
 A variable that is a factor, a character or logical vector, or has only the values 0 and 1 is compared with its first value. For other numeric variables
 \code{average_effects()} returns the average slope, that is, the average rate of change of the mean per unit of the variable, unless \code{values}
 specifies the values to compare.
+}
+\section{Balancing weights}{
+
+If a treatment was not randomized, the estimate from the model alone is correct only if the model contains all confounders in the correct form.
+With \code{balancing_weights}, the weighted mean residual of each treatment group is added to its average prediction. The estimate is then correct in large samples
+if either the model or the weights are correct (it is doubly robust). The model itself is fitted without the weights. The table also contains the
+estimate from the model alone, and a large difference between the two indicates that the model or the weights are wrong.
+\itemize{
+\item \emph{Treatment that varies within clusters.} An unmeasured characteristic of the cluster can affect both treatment and outcome, and the random effects do not
+account for this. Include the cluster means of the treatment and of the covariates in the model and in the calculation of the weights. In our simulations, weights without
+these means increased the bias.
+\item \emph{Treatment of whole clusters.} Compute the weights from a data set with one row for each cluster. Confounding by unmeasured characteristics of the cluster cannot be addressed.
+\item \emph{Randomized treatment.} Weights are not needed.
+}
+
+The weights and the population must agree. Weights for the average effect in all subjects need no \code{average_weights}. For the effect in the treated, set
+\code{average_weights} to 1 for treated and 0 for other subjects. With a \code{weightit} object this is done according to its estimand.
+
+If \code{balancing_weights} is a function, the jackknife computes the weights again without each cluster, which accounts for the fact that they were estimated. The method requires that
+all confounders were measured, that each subject could have received either treatment, and that the treatment of one subject does not affect others.
+}
+
+\section{Causal interpretation}{
 
 When the treatment was randomized, or when the model contains all confounders and is correct, a difference has a causal interpretation as an average
 treatment effect for the distribution of covariates in \code{newdata}. The standard errors regard this distribution as fixed.
@@ -71,6 +122,7 @@ treatment effect for the distribution of covariates in \code{newdata}. The stand
 Standard errors are computed by the delta method and include the uncertainty of the variance parameters. After \code{\link[=cluster_robust]{cluster_robust()}} they are cluster-robust.
 Intervals use a t distribution with the degrees of freedom of the coefficients of the variable, on the log scale for ratios.
 }
+
 \examples{
 set.seed(1)
 d <- data.frame(clinic = factor(rep(1:40, each = 10)), age = rnorm(400, 50, 10))

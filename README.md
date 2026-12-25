@@ -14,6 +14,8 @@ The package is under development, and its interface may change.
 remotes::install_github("jaredhuling/turboglmm", build_vignettes = TRUE)
 ```
 
+**Contents:** [Example](#example) · [Models and inference](#models-and-inference) · [Defaults that differ from *lme4* and *glmmTMB*](#defaults-that-differ-from-lme4-and-glmmtmb) · [Computing time](#computing-time) · [Difficult data](#models-with-little-information-about-the-random-effects) · [Limitations](#limitations) · [References](#references)
+
 ## Example
 
 The `cbpp` data from *lme4* record how many cattle in each of 15 herds contracted a contagious lung disease in four successive periods. We model the number of cases as binomial, with a random intercept for each herd because herds differ in their risk.
@@ -133,6 +135,7 @@ The vignette, `vignette("turboglmm")`, demonstrates tests with few groups, effec
 | Estimation | Maximum likelihood or REML, which is the default for Gaussian models, with the Laplace approximation, adaptive Gauss-Hermite quadrature for one grouping factor, or a second-order correction for crossed factors (`correct_laplace()`) |
 | Tests of terms and contrasts | `test_effects()`: Wald tests with small-sample degrees of freedom, likelihood ratio, score, and parametric bootstrap tests, and a sign-flip score test that does not require the variances and correlations to be correct |
 | Effect sizes | `average_effects()`: risk differences, risk ratios, odds ratios, and slopes for a population, with standard errors |
+| Treatments that were not randomized | `average_effects()` with `balancing_weights`, which is valid if either the model or the weights are correct |
 | Tests of random effects | `test_random()`, with a reference distribution that accounts for the boundary at zero |
 | Intervals and standard errors | Wald, profile likelihood (including standard deviations and correlations), and bootstrap intervals; cluster-robust standard errors |
 | Predictions and assessment | Conditional and marginal predictions with standard errors, simulation, and quantile residuals |

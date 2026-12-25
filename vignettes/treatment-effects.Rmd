@@ -1,0 +1,140 @@
+---
+title: "Treatment effects and balancing weights"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Treatment effects and balancing weights}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>")
+library(turboglmm)
+turboglmm_threads(1)
+```
+
+A mixed model for a binary outcome yields a log odds ratio for a treatment, but most questions about a treatment concern its effect on the probability of the outcome in a population. The function `average_effects()` estimates this quantity. When the treatment was not randomized, the estimate is only as good as the model, because the model must account for all differences between treated and untreated patients. This vignette describes how weights that balance the treatment groups can be combined with a mixed model, when this is useful, and when it can be harmful.
+
+| Setting | Recommendation |
+|:--|:--|
+| Treatment was randomized | Use `average_effects()` without weights |
+| Patients within clusters received different treatments, not randomized | Use balancing weights, and include the cluster means of the treatment and the covariates in the model and in the weights |
+| Whole clusters received a treatment, not randomized | Use balancing weights computed from one row for each cluster |
+| Important confounders were not measured | Neither the model nor the weights can remove the resulting bias; the one exception is a characteristic of the cluster in the second setting |
+
+## Effect of a randomized treatment
+
+We first simulate a study in which 40 clinics contribute patients and the treatment is assigned to patients at random. In these data the treatment increases the probability of recovery by about 11 percentage points on average.
+
+```{r}
+simulate_clinics <- function(randomized) {
+  size <- sample(8:25, 40, TRUE); clinic <- rep(1:40, size); quality <- rnorm(40, sd = 0.8)
+  severity <- rnorm(length(clinic)) + rnorm(40, sd = 0.5)[clinic]
+  p <- if (randomized) 0.5 else plogis(-0.5 + 0.5 * severity + 0.6 * (severity^2 - 1))
+  treated <- rbinom(length(clinic), 1, p)
+  recovery <- plogis(-0.6 + 0.6 * treated + 0.5 * severity + 0.6 * (severity^2 - 1) + quality[clinic])
+  data.frame(clinic = factor(clinic), severity, treated, recovered = rbinom(length(clinic), 1, recovery))
+}
+set.seed(2)
+trial <- simulate_clinics(randomized = TRUE)
+fit <- turboglmm(recovered ~ treated + severity + (1 | clinic), trial, binomial)
+average_effects(fit, "treated")
+```
+
+The model omits the square of severity, which affects recovery. Because the treatment was randomized, severity has the same distribution in both groups, and the omission has little effect on the estimate.
+
+## Effect of a treatment that was not randomized
+
+In the following data, patients with very low or very high severity are treated more often, and they also recover more often. The same model now attributes part of this difference to the treatment.
+
+```{r}
+set.seed(12)
+observed <- simulate_clinics(randomized = FALSE)
+fit <- turboglmm(recovered ~ treated + severity + (1 | clinic), observed, binomial)
+average_effects(fit, "treated")
+```
+
+Weights address this problem from a different direction. Each patient receives a weight such that, after weighting, the treated and the untreated patients have the same distribution of severity as the whole population. Inverse probability weights are the most common choice. We define them by a function of the data, for a reason that is explained below.
+
+```{r}
+inverse_probability <- function(d) {
+  p <- fitted(glm(treated ~ severity + I(severity^2), binomial, d))
+  ifelse(d$treated == 1, 1 / p, 1 / (1 - p))
+}
+average_effects(fit, "treated", balancing_weights = inverse_probability)
+```
+
+The function computes the average prediction of the model for each treatment and adds the weighted mean of the residuals in that treatment group. If the model is wrong, as it is here, the weighted residuals estimate its average error, which is thus removed. The estimate is valid in large samples if either the model or the weights are correct, a property known as double robustness. The column `model.only` contains the estimate without weights. A substantial difference between the two estimates, as in this example, indicates that the model or the weights are wrong and is a reason to examine both.
+
+The mixed model itself is fitted without the weights. Weights in the call to `turboglmm()` have a different meaning (see `?turboglmm`) and should not be used for this purpose.
+
+### Interpretation of the additional output
+
+The effective number of observations describes how much information remains after weighting. If a few patients with large weights dominate, this number is small, the estimate is imprecise, and the treatment groups may not overlap sufficiently for a comparison.
+
+The standard errors treat the clinic as the unit of observation, so they remain valid if the random effects do not describe the dependence within clinics correctly. With fewer than 100 clusters they are computed by the jackknife, which repeats the calculation without each clinic in turn. Because we supplied a function, the weights are also computed again each time, and the standard error reflects that they were estimated. If numerical weights are supplied, they are regarded as known.
+
+### Weights from other packages
+
+Weights can come from any method. An object from the WeightIt package can be supplied directly, in which case the population is determined by its estimand. The following estimates the effect in the patients who were treated.
+
+```{r, eval = requireNamespace("WeightIt", quietly = TRUE)}
+w <- WeightIt::weightit(treated ~ severity + I(severity^2), observed, method = "glm", estimand = "ATT")
+average_effects(fit, "treated", balancing_weights = w)
+```
+
+For weights from other sources, the argument `average_weights` defines the population. It must agree with the balancing weights. For the effect in the treated, for example, it is 1 for treated and 0 for untreated patients.
+
+## Unmeasured differences between clusters
+
+Clinics can differ in ways that were not recorded and that affect both treatment and outcome. A better clinic may, for example, use the treatment more often. The random intercept does not account for this, because it is assumed to be unrelated to the treatment. In our simulations of such data, the mixed model alone had a bias of 0.04, and weights that ignored the clinics increased the bias to 0.09.
+
+If patients of the same clinic received different treatments, the remedy is to include the proportion treated and the mean of the covariates in each clinic, both in the model and in the weights. In the same simulations this reduced the bias to 0.001.
+
+```{r}
+observed <- transform(observed,
+  clinic_treated = ave(treated, clinic),
+  clinic_severity = ave(severity, clinic),
+  clinic_severity2 = ave(severity^2, clinic))
+adjusted <- turboglmm(recovered ~ treated + severity + clinic_treated + clinic_severity + clinic_severity2 +
+                        (1 | clinic), observed, binomial)
+adjusted_weights <- function(d) {
+  p <- fitted(glm(treated ~ severity + I(severity^2) + clinic_treated + clinic_severity + clinic_severity2,
+                  binomial, d))
+  ifelse(d$treated == 1, 1 / p, 1 / (1 - p))
+}
+average_effects(adjusted, "treated", balancing_weights = adjusted_weights)
+```
+
+We recommend these terms whenever treatment varies within clusters and was not randomized. They are less effective when clusters contain only a few patients, because the proportions and means are then imprecise.
+
+## Treatment of whole clusters
+
+If a treatment is given to whole clinics, the clinic is the unit whose treatment requires an explanation. The probability of treatment should therefore be estimated from a data set with one row for each clinic, and each patient receives the weight of the clinic. A function for `balancing_weights` can do this in three steps.
+
+```{r, eval = FALSE}
+clinic_weights <- function(d) {
+  clinics <- d[!duplicated(d$clinic), ]                              # one row per clinic
+  p <- fitted(glm(treated ~ region + size, binomial, clinics))       # characteristics of clinics
+  w <- ifelse(clinics$treated == 1, 1 / p, 1 / (1 - p))
+  w[match(d$clinic, clinics$clinic)]                                 # back to patients
+}
+```
+
+Unmeasured characteristics of the clinics cannot be addressed in this design, since all patients of a clinic share both the characteristic and the treatment. In addition, the amount of information depends on the number of clinics and not on the number of patients. The effective number of clusters in the output is the relevant quantity.
+
+## Average over patients or over clusters
+
+By default each patient counts equally, so that large clinics contribute more. This answers a question about patients. With `average_over = "clusters"` each clinic counts equally, which answers a question about a typical clinic. The two differ if the effect is related to the size of the clinic.
+
+```{r}
+average_effects(fit, "treated", balancing_weights = inverse_probability, average_over = "clusters")
+```
+
+## Assumptions
+
+The estimate has a causal interpretation under conditions that the data cannot verify.
+
+* All confounders were measured and are included in the model or in the weights.
+* Each patient could have received either treatment. Very large weights and a small effective number of observations suggest that this is not the case for some patients.
+* The treatment of one patient does not affect the outcome of another. This may fail for vaccines, for example, or when clinicians who treat some patients differently also change how they care for others.

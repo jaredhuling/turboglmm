@@ -1,0 +1,84 @@
+# Average effects from a mixed model corrected with balancing weights. The derivation, the
+# proofs, and simulations are in the note weighted_effects.pdf. With target weights h (average) and
+# balancing weights w, the mean under treatment a is
+#   sum(h m_a) / sum(h) + sum(1(A = a) w (Y - m_a)) / sum(1(A = a) w),
+# where m_a is the mean that the model implies, averaged over the random effects.
+weighted_table <- function(object, variable, values, compare, by, weights, target, over, se, cluster, cores, level) {
+    if (isTRUE(object$spec$prior$soft)) stop("balancing weights are not available for a fit with the penalty for separation", call. = FALSE)
+    if (object$family$family == "cumulative") stop("balancing weights are not available for ordinal models", call. = FALSE)
+    no_iterative(object, "'balancing_weights'"); object <- refit_ml(object); R <- engine_of(object)$model$resp
+    if (any(R$size != 1) || any(R$wt != 1)) stop("balancing weights need one row per subject and a model without 'weights'", call. = FALSE)
+    data <- model_data(object); full <- original_data(object); if (is.null(full)) full <- data; n <- nrow(data); if (!variable %in% names(data)) stop("'variable' must be the name of one variable in the data", call. = FALSE)
+    x <- data[[variable]]; if (is.null(values)) values <- if (is.factor(x)) levels(droplevels(x)) else sort(unique(x))
+    if (length(values) < 2L || (is.numeric(x) && length(values) > 10L)) stop("balancing weights need a treatment with a few distinct values; '", variable, "' has ", length(values), call. = FALSE)
+    if (any(!as.character(values) %in% as.character(x))) stop("each of 'values' must occur in the data when balancing weights are used", call. = FALSE)
+    cl <- cluster_ids(object, cluster); id <- as.integer(cl$f); m <- cl$m; g <- if (is.null(by)) factor(rep("all", n)) else droplevels(as.factor(full[[by]]))
+    if (length(g) != n || anyNA(g)) stop("'by' must be the name of a variable in the data without missing values", call. = FALSE)
+    rule <- if (is.function(weights)) weights; w <- read_weights(if (is.null(rule)) weights else rule(full), object, x, values, target)
+    if (over == "clusters") { k <- tabulate(id, m)[id]; share <- function(v) v / k } else share <- identity
+    link <- switch(compare, ratio = log, oddsratio = stats::qlogis, identity); y <- R$y; G <- nlevels(g); A <- length(values)
+    set <- function(d, v) { d[[variable]] <- if (is.factor(x)) factor(rep(as.character(v), nrow(d)), levels(x)) else rep(v, nrow(d)); d }
+    # means by subgroup (rows) and value (columns): from the model, and the correction
+    means <- function(fit, d, y, w, g, share) {
+        mk <- lapply(values, function(v) { f <- mean_function(fit, set(d, v), TRUE); f$mean(f$par) }); a <- as.character(d[[variable]]); o <- share(w$target); r <- share(w$weights)
+        one <- function(f) matrix(unlist(lapply(seq_len(A), function(k) vapply(levels(g), function(l) f(k, g == l), 0))), G)
+        list(model = one(function(k, s) sum(o[s] * mk[[k]][s]) / sum(o[s])), correction = one(function(k, s) { u <- s & a == as.character(values[k]); sum(r[u] * (y[u] - mk[[k]][u])) / sum(r[u]) }), mk = mk) }
+    e <- means(object, data, y, w, g, share); mu <- e$model + e$correction
+    if (any(!is.finite(mu))) stop("a subgroup has no observations, or no weight, at one of the values of '", variable, "'", call. = FALSE)
+    if (compare %in% c("ratio", "oddsratio") && any(mu <= 0 | (compare == "oddsratio" & mu >= 1))) stop("a corrected mean is outside the range for which this comparison exists; use compare = \"difference\"", call. = FALSE)
+    target_of <- function(mu) if (compare == "none") as.numeric(mu) else as.numeric(link(mu[, -1L, drop = FALSE]) - link(mu[, 1L]))
+    est <- target_of(mu); if (se == "auto") se <- if (m < 100L) "jackknife" else "robust"
+    if (se == "jackknife") {
+        ctl <- object$control; ctl$hessian <- FALSE; ctl$separation <- "warn"; ctl$restarts <- 0L
+        leave <- function(j) tryCatch(suppressMessages(suppressWarnings({ keep <- id != j; fr <- droplevels(object$frame[keep, , drop = FALSE]); fk <- fit_model(build_model(object$spec, fr), object$spec, fr, object$call, object$formula, FALSE, object$nAGQ, object, ctl); dk <- data[keep, , drop = FALSE]
+            wk <- if (is.null(rule)) lapply(w, `[`, keep) else read_weights(rule(full[keep, , drop = FALSE]), NULL, x[keep], values, if (is.null(target)) NULL else target[keep]); sk <- if (over == "clusters") { q <- k[keep]; function(v) v / q } else identity
+            q <- means(fk, dk, y[keep], wk, g[keep], sk); target_of(q$model + q$correction) })), error = function(e) rep(NA_real_, length(est)))
+        J <- matrix(unlist(if (cores > 1L && .Platform$OS.type != "windows") parallel::mclapply(seq_len(m), leave, mc.cores = cores) else lapply(seq_len(m), leave)), length(est))
+        ok <- colSums(!is.finite(J)) == 0L; if (mean(ok) < 0.9) stop("the jackknife failed for ", sum(!ok), " of ", m, " clusters; use se = \"robust\"", call. = FALSE)
+        if (any(!ok)) warning("the jackknife failed for ", sum(!ok), " of ", m, " clusters, which were left out of the standard error", call. = FALSE)
+        J <- J[, ok, drop = FALSE]; q <- ncol(J); s <- sqrt((q - 1) / q * rowSums((J - rowMeans(J))^2))
+    } else {
+        phi <- cluster_influence(object, cl); IF <- array(0, c(m, G, A)); o <- share(w$target); r <- share(w$weights); a <- as.character(x)
+        for (k in seq_len(A)) { f <- mean_function(object, set(data, values[k]), TRUE); D <- num_jacobian(f$mean, f$par); mk <- e$mk[[k]]
+            for (l in seq_len(G)) { h <- o * (g == levels(g)[l]); h <- h / sum(h); u <- r * (g == levels(g)[l] & a == as.character(values[k])); u <- u / sum(u)
+                IF[, l, k] <- rowsum(h * (mk - e$model[l, k]) + u * (y - mk - e$correction[l, k]), id)[, 1L] + as.numeric(phi %*% (colSums(h * D) - colSums(u * D))) } }
+        dl <- switch(compare, ratio = 1 / mu, oddsratio = 1 / (mu * (1 - mu)), 1 + 0 * mu); IF <- sweep(IF, c(2L, 3L), dl, "*")
+        I <- if (compare == "none") matrix(IF, m) else do.call(cbind, lapply(seq_len(A)[-1L], function(k) matrix(IF[, , k] - IF[, , 1L], m))); s <- sqrt(m / (m - 1) * colSums(I^2))
+    }
+    back <- if (compare %in% c("ratio", "oddsratio")) exp else identity; q <- stats::qt((1 + level) / 2, m - 1); lab <- format(values, trim = TRUE); out <- data.frame(row.names = seq_along(est))
+    out[[if (compare == "none") variable else "contrast"]] <- rep(if (compare == "none") lab else paste(lab[-1L], switch(compare, difference = "-", "/"), lab[1L]), each = G)
+    if (!is.null(by)) out[[by]] <- rep(levels(g), length(est) / G)
+    out$estimate <- back(est); out$std.error <- s; out$conf.low <- back(est - q * s); out$conf.high <- back(est + q * s)
+    if (compare != "none") { out$statistic <- est / s; out$df <- m - 1; out$p.value <- 2 * stats::pt(-abs(est / s), m - 1) }
+    out$model.only <- back(target_of(e$model))
+    ess <- vapply(values, function(v) { u <- w$weights[as.character(x) == as.character(v)]; sum(u)^2 / sum(u^2) }, 0); obs <- vapply(values, function(v) sum(as.character(x) == as.character(v)), 0)
+    ecl <- vapply(values, function(v) { u <- rowsum(share(w$weights) * (as.character(x) == as.character(v)), id)[, 1L]; sum(u)^2 / sum(u^2) }, 0)
+    structure(out, compare = compare, marginal = TRUE, level = level, slope = FALSE, variable = variable, weighted = list(se = se, again = !is.null(rule), clusters = m, label = cl$label, over = over, effective = data.frame(value = lab, observations = obs, effective = ess, effective.clusters = ecl), estimand = w$estimand),
+              class = c("turboglmm_average", "data.frame"))
+}
+
+# Balancing weights and the weights that define the population, from a numeric vector or an object
+# of WeightIt, for the rows used in the fit.
+read_weights <- function(w, object, x, values, target) {
+    n <- length(x); estimand <- NULL
+    rows <- function(v, what) { v <- as.numeric(v); drop <- if (!is.null(object)) object$na.action; if (length(v) != n && length(drop) && length(v) == n + length(drop)) v <- v[-drop]
+        if (length(v) != n) stop(sprintf("%s has %d values, but the fit used %d rows", what, length(v), n), call. = FALSE); if (anyNA(v) || any(v < 0) || any(is.infinite(v))) stop(what, " must be finite and nonnegative", call. = FALSE); v }
+    if (inherits(w, "weightit")) {
+        estimand <- w$estimand; a <- as.character(x); focal <- if (is.null(w$focal)) as.character(values[length(values)]) else as.character(w$focal)
+        if (is.null(target)) target <- switch(estimand, ATE = rep(1, n), ATT = , ATC = as.numeric(a == focal), ATO = if (!is.null(w$ps)) { p <- rows(w$ps, "the propensity score"); p * (1 - p) }, NULL)
+        if (is.null(target)) stop("for the estimand ", estimand, ", 'average_weights' must define the population", call. = FALSE)
+        if (estimand == "ATC" && is.null(w$focal)) target <- as.numeric(a == as.character(values[1L]))
+        w <- w$weights
+    }
+    if (!is.numeric(w)) stop("'balancing_weights' must be a numeric vector, a function of the data, or a weightit object", call. = FALSE)
+    w <- rows(w, "'balancing_weights'"); target <- if (is.null(target)) rep(1, n) else rows(target, "'average_weights'"); if (sum(target) <= 0) stop("'average_weights' are all zero", call. = FALSE)
+    list(weights = w, target = target, estimand = estimand)
+}
+
+# Influence of each cluster (rows) on the reported parameters and theta, in the order of
+# marginal_function()$par.
+cluster_influence <- function(object, cl) {
+    e <- engine_of(object); it <- object$internal; gh <- gauss_hermite(object$nAGQ); engine_set_state_cpp(e$ptr, it$u, it$beta)
+    s <- engine_scores_cpp(e$ptr, c(it$beta, it$theta, it$aux), gh$node, log(gh$weight), as.integer(cl$f)[e$model$perm] - 1L, cl$m); reset_engine(object)
+    p <- length(it$beta); nt <- length(it$theta); s %*% it$V %*% t(rbind(it$map, diag(ncol(it$V))[p + seq_len(nt), , drop = FALSE]))
+}
