@@ -64,6 +64,7 @@ SEXP engine_new_cpp(List data, bool compress = false) {
     P.n = P.nobs = P.y.size(); P.p = static_cast<int>(P.X.cols());
     P.logdet_x = as<double>(data["logdet_x"]);
     P.fs = read_family(data["family"]); P.max_gb = allowed_memory();
+    if (data.containsElementNamed("solver")) P.solver = as<int>(data["solver"]);
     P.Ad = as<Mat>(data["Xdisp"]); P.Az = as<Mat>(data["Xzi"]);
     P.beta_prec = as<double>(data["beta_prec"]); P.beta_pen = as<Vec>(data["beta_pen"]);
     P.cov_shape = as<double>(data["cov_shape"]);
@@ -94,6 +95,13 @@ SEXP engine_new_cpp(List data, bool compress = false) {
     return Rcpp::XPtr<Engine>(E.release(), true);
 }
 
+// Is the iterative solver used? With probes > 0, sets the number of its random vectors.
+// [[Rcpp::export]]
+bool engine_iterative_cpp(SEXP ptr, int probes = 0) {
+    Engine& E = *Rcpp::XPtr<Engine>(ptr);
+    if (E.iterative && probes > 0) { E.nprobe = probes; E.probe_from = 0; E.probe_to = probes; E.probe_tol = 1e-8; }
+    return E.iterative;
+}
 // Operations of one sparse factorization of the crossed factors; 0 if that is dense or absent.
 // [[Rcpp::export]]
 double engine_work_cpp(SEXP ptr) { return Rcpp::XPtr<Engine>(ptr)->work; }
@@ -130,9 +138,7 @@ static List state(Engine& E, const Vec& psi) {
         // conditional covariance of b for each level, K x K x m
         Rcpp::NumericVector a(Rcpp::Dimension(h.K, h.K, h.m));
         for (Index l = 0; l < h.m; ++l) {
-            Mat H(h.K, h.K);
-            for (int c = 0; c < h.K; ++c) for (int r = 0; r < h.K; ++r)
-                H(r, c) = k == 0 ? E.H00[(l * h.K + c) * h.K + r] : E.sinv(h.off + l * h.K + r, h.off + l * h.K + c);
+            Mat H; E.level_inverse(k, l, H);
             if (E.border && E.P.p) {
                 const Mat Kx = E.KX.middleRows((k == 0 ? 0 : E.q0 + h.off) + l * h.K, h.K);
                 H += Kx * E.Cllt.solve(Mat(Kx.transpose()));
@@ -260,6 +266,61 @@ static Vec diff_scale(const Mat& Hinv, const Vec& x) {
     return h;
 }
 
+// The same for the iterative solver, whose gradient is an estimate. Finds the root of the
+// gradient for the fixed set of random vectors, without using the value. The Hessian is reused while
+// the steps converge quickly. The result has a Monte Carlo error, which is measured by splitting
+// the vectors into groups; vectors are added until it is below 5% of each standard error.
+struct MonteCarlo { double ratio = 0, loglik = 0; int probes = 0; };
+static void use_probes(Engine& E, int n) { E.nprobe = n; E.probe_from = 0; E.probe_to = n; }
+static Polish polish_estimated(Engine& E, Vec x, Vec h, double tol, int maxit, bool verbose, MonteCarlo& mc) {
+    const Index n = x.size(); Polish R; R.x = x; E.probe_tol = 1e-8; tol = std::max(tol, 1e-7);
+    const int most = std::min(512, std::max(32, static_cast<int>(0.4 * E.P.max_gb * 1e9 / (8.0 * 3 * std::max<Index>(E.q, 1)) / 32) * 32));
+    Vec g, sc(n), ev; Mat Q; double f = E.objective(x, &g, 1e-16); R.f = f; R.g = g;
+    if (!std::isfinite(f)) return R;
+    const auto whiten = [&](const Vec& y) { Vec o = Q.transpose() * sc.cwiseProduct(y); for (Index i = 0; i < n; ++i) o[i] /= std::sqrt(std::max(std::fabs(ev[i]), 1e-7)); return o; };
+    bool fresh = false;
+    for (int it = 0; it < maxit; ++it) {
+        if (!fresh) {
+            if (!fd_hessian(E, x, h, R.H)) return R;
+            for (Index i = 0; i < n; ++i) sc[i] = R.H(i, i) > 1e-10 ? 1 / std::sqrt(R.H(i, i)) : 1;
+            Eigen::SelfAdjointEigenSolver<Mat> es(Mat(sc.asDiagonal() * R.H * sc.asDiagonal())); ev = es.eigenvalues(); Q = es.eigenvectors(); R.mineig = n ? ev[0] : 1;
+            for (Index i = 0; i < n; ++i) h[i] = std::min(0.03 * sc[i], 0.05 * (1 + std::fabs(x[i])));
+        }
+        Vec wg = whiten(g); double dec = 0.5 * wg.squaredNorm(); bool slow = false;
+        while (dec >= tol && !slow) {
+            Vec d = wg; for (Index i = 0; i < n; ++i) { d[i] = -d[i] / std::sqrt(std::max(std::fabs(ev[i]), 1e-7)); if (std::fabs(d[i]) > 3) d[i] = d[i] > 0 ? 3 : -3; }
+            const Vec step = sc.cwiseProduct(Q * d); double t = 1; bool moved = false;
+            for (int k = 0; k < 8 && !moved; ++k, t *= 0.4) {
+                Vec gn; const Vec xn = x + t * step; const double fn = E.objective(xn, &gn, 1e-16);
+                if (!std::isfinite(fn) || !gn.allFinite()) continue;
+                const Vec wn = whiten(gn); const double dn = 0.5 * wn.squaredNorm();
+                if (dn < 0.95 * dec) { moved = true; slow = dn > 0.1 * dec && dn >= tol; x = xn; g = gn; f = fn; wg = wn; dec = dn; }
+            }
+            if (!moved) slow = true;
+            if (!moved && fresh) { fresh = false; break; }
+            if (!moved) { R.x = x; R.g = g; R.f = f; R.decrement = dec; R.ok = dec < 1e-4; return R; }
+        }
+        R.x = x; R.g = g; R.f = f; R.decrement = dec;
+        if (verbose) Rcpp::Rcout << "check    " << E.nprobe << " random vectors  expected remaining change = " << 2 * dec << "\n";
+        if (slow) { fresh = false; continue; }
+        // Monte Carlo error: the gradient is the mean of the gradients of 32 groups of vectors. With fewer
+        // groups the estimated error is noisy, and stopping when it is small would favor underestimates.
+        E.objective(x, &g, 1e-16);
+        const int B = 32, m = E.nprobe / B; Mat gb(n, B);
+        for (int b = 0; b < B; ++b) { E.probe_from = b * m; E.probe_to = (b + 1) * m; Vec y = Vec::Zero(n); E.gradient(x, y, E.nbeta_outer()); gb.col(b) = whiten(y); }
+        use_probes(E, E.nprobe);
+        const Mat dev = gb.colwise() - gb.rowwise().mean(); mc.ratio = 0;
+        // standard error of each parameter: sd of (H^{-1} g)_i over (H^{-1})_ii^{1/2}
+        for (Index i = 0; i < n; ++i) { Vec a(n); for (Index k = 0; k < n; ++k) a[k] = Q(i, k) / std::sqrt(std::max(std::fabs(ev[k]), 1e-7)); mc.ratio = std::max(mc.ratio, std::sqrt((a.transpose() * dev).squaredNorm() / (B * (B - 1.0)) / a.squaredNorm())); }
+        mc.probes = E.nprobe; mc.loglik = 0.5 * std::sqrt((E.probe_ld.array() - E.probe_ld.mean()).square().sum() / (double(E.nprobe) * (E.nprobe - 1.0)));
+        if (verbose) Rcpp::Rcout << "Monte Carlo error: at most " << mc.ratio << " standard errors; log likelihood " << mc.loglik << "\n";
+        if (mc.ratio <= 0.05 || E.nprobe >= most) { R.ok = R.mineig > 0; return R; }
+        use_probes(E, std::min(most, 32 * static_cast<int>(std::ceil(E.nprobe * std::min(8.0, 1.2 * mc.ratio * mc.ratio / 0.0025) / 32))));
+        f = E.objective(x, &g, 1e-16); if (!std::isfinite(f)) return R; fresh = true;
+    }
+    return R;
+}
+
 // Fits by the Laplace approximation.
 // Stage 1: beta is integrated out, which leaves only the few covariance and
 //          auxiliary parameters. This is the REML fit, or the start for stage 2.
@@ -269,7 +330,8 @@ static Vec diff_scale(const Mat& Hinv, const Vec& x) {
 List engine_fit_cpp(SEXP ptr, Vec theta_aux, Vec beta, Vec prec, bool reml, bool hessian, int maxit, double tol, bool verbose, bool skip_stage1, int newton_maxit) {
     Engine& E = *Rcpp::XPtr<Engine>(ptr);
     const int p = E.P.p; const Index m = theta_aux.size();
-    E.nfactor = E.neval = 0;
+    E.nfactor = E.neval = 0; E.cg_iterations = 0;
+    MonteCarlo mc; if (E.iterative) { use_probes(E, 32); E.probe_tol = 1e-5; }
     E.beta = beta; E.u.setZero();
     struct Guard { Engine& e; Guard(Engine& x) : e(x) { e.guard = e.P.fs.multi ? 0.3 : 0; } ~Guard() { e.guard = 0; } } guard(E);
     const auto report = [&](int it, double f, const Vec&) {
@@ -284,7 +346,7 @@ List engine_fit_cpp(SEXP ptr, Vec theta_aux, Vec beta, Vec prec, bool reml, bool
     bool stage1_ok = false;
     if ((reml || p > 0) && !(skip_stage1 && !reml)) {
         E.border = p > 0;
-        r = bfgs(make_objective(E, 1e-9), x1, H1, maxstep(x1, 0), reml ? 1e-6 : 1e-3, maxit, report);
+        r = bfgs(make_objective(E, 1e-9), x1, H1, maxstep(x1, 0), E.iterative ? 0.01 : reml ? 1e-6 : 1e-3, maxit, report);
         it1 = r.iter; stage1_ok = std::isfinite(r.f) && r.g.size() == m;
         if (stage1_ok) { x1 = r.x; H1 = r.H; E.objective(x1, nullptr, 1e-9); }
         else { E.beta = beta; E.u.setZero(); }
@@ -302,7 +364,7 @@ List engine_fit_cpp(SEXP ptr, Vec theta_aux, Vec beta, Vec prec, bool reml, bool
         }
         H.bottomRightCorner(m, m) = H1;
         E.border = false; if (E.guard > 0) E.guard = 0.1; // looser than in stage 1, whose result must be a valid start
-        r = bfgs(make_objective(E, 1e-9), x, H, maxstep(x, p), hessian ? 1e-4 : tol, maxit, report);
+        r = bfgs(make_objective(E, 1e-9), x, H, maxstep(x, p), E.iterative ? 0.01 : hessian ? 1e-4 : tol, maxit, report);
         it2 = r.iter;
         if (!std::isfinite(r.f)) return List::create(Named("ok") = false, Named("reason") = "no finite starting value");
         x = r.x; H = r.H;
@@ -310,15 +372,15 @@ List engine_fit_cpp(SEXP ptr, Vec theta_aux, Vec beta, Vec prec, bool reml, bool
     }
     if (!std::isfinite(r.f)) return List::create(Named("ok") = false, Named("reason") = "no finite starting value");
     Polish pl; pl.x = x; pl.f = r.f; pl.g = r.g; pl.decrement = r.decrement; pl.ok = r.ok;
-    if (hessian) {
-        pl = polish(E, x, diff_scale(H, x), tol, newton_maxit);
+    if (hessian || E.iterative) {
+        pl = E.iterative ? polish_estimated(E, x, 30 * diff_scale(H, x), tol, newton_maxit, verbose, mc) : polish(E, x, diff_scale(H, x), tol, newton_maxit);
         if (!std::isfinite(pl.f)) { pl.x = x; pl.f = r.f; pl.g = r.g; pl.decrement = r.decrement; pl.ok = false; }
         if (verbose) Rcpp::Rcout << "check    -2 log L = " << 2 * pl.f << "  expected remaining change = " << 2 * pl.decrement << "\n";
     }
     return List::create(Named("ok") = true, Named("psi") = pl.x, Named("value") = pl.f, Named("gradient") = pl.g, Named("hessian") = pl.H,
                         Named("decrement") = pl.decrement, Named("mineig") = pl.mineig, Named("flat") = pl.flat, Named("converged") = pl.ok,
                         Named("iterations") = Rcpp::IntegerVector::create(it1, it2), Named("evaluations") = E.neval, Named("factorizations") = E.nfactor,
-                        Named("sparse") = E.sparse);
+                        Named("sparse") = E.sparse, Named("iterative") = E.iterative, Named("probes") = mc.probes, Named("mc_ratio") = mc.ratio, Named("mc_loglik") = mc.loglik, Named("cg_iterations") = double(E.cg_iterations), Named("mc_draws") = E.iterative ? Vec(0.5 * E.probe_ld) : Vec());
 }
 
 // Sets the factor of the penalty for separation; returns the previous value.

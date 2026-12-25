@@ -62,6 +62,16 @@ The table reports CPU seconds with one thread for models that use the Laplace ap
 
 The maximized log likelihoods of the four packages agree to within 0.015. The times for *turboglmm* include the standard errors of all parameters, and those for *MixedModels.jl*, a Julia package, exclude compilation. By default, models with one grouping factor are also compared with quadrature, which increased the time by a factor of 1.5 for the model in the first row and by a factor of 2.8 when a random slope was added.
 
+Crossed designs in which both grouping factors have tens of thousands of levels, such as ratings of products by customers, are often impractical to fit, because the factorization on which most software relies requires time and memory that increase rapidly with the number of levels. When this factorization is predicted to take more than about 10 seconds, *turboglmm* uses an iterative method that avoids it. The following times are for simulated data with two crossed random intercepts and four threads.
+
+| Response | Rows | Levels | Seconds |
+|:--|--:|--:|--:|
+| Poisson | 200,000 | 60,000 and 50,000 | 5 |
+| Poisson | 1,000,000 | 100,000 and 50,000 | 16 |
+| Gaussian | 3,000,000 | 200,000 and 80,000 | 22 |
+
+The factorization was predicted to take about 47 hours for the first of these data sets. The iterative method combines the conjugate gradient method with stochastic Lanczos quadrature (Ubaru, Chen, and Saad, 2017), as studied for crossed random effects by Kündig and Sigrist (2026). It introduces a Monte Carlo error, which is measured and reported with the results; the help page `?turboglmm_control` provides details.
+
 Models with smooth terms can also be fitted with *mgcv*. The following times are for a linear term, two smooths, and a random intercept.
 
 | Response | Rows | Groups | *turboglmm* | `gam()` | `bam(discrete = TRUE)` |
@@ -93,8 +103,12 @@ The settings were chosen to be difficult, and we expect smaller differences for 
 * With several grouping factors, inference relies on the Laplace approximation, which can underestimate the variances for binary data with few observations per level. The function `check_laplace()` estimates the size of this effect for a given model, and `correct_laplace()` reduces the bias.
 * Some models with several grouping factors and random effects for zero inflation cannot be fitted reliably. A warning is given in this case.
 * With a few dozen binary observations, the likelihood can have several maxima, and the highest one is not always found.
-* Crossed designs require substantial memory and time when the smaller grouping factors have more than about 10,000 levels that mostly occur together. A model that would need more than 70% of the installed memory is stopped before the memory is allocated, and a message gives the expected time if a fit may take more than two minutes.
+* For very large crossed designs, estimates have a small Monte Carlo error. It is at most 5% of the standard error of each estimate in most cases, and `summary()` reports it.
 
-## Reference
+## References
+
+Kündig, P. and Sigrist, F. (2026). Scalable Krylov subspace methods for generalized mixed-effects models with crossed random effects. *arXiv preprint* arXiv:2505.09552.
 
 Sterzinger, P. and Kosmidis, I. (2023). Maximum softly-penalized likelihood for mixed effects logistic regression. *Statistics and Computing*, 33(2), 53.
+
+Ubaru, S., Chen, J., and Saad, Y. (2017). Fast estimation of tr(f(A)) via stochastic Lanczos quadrature. *SIAM Journal on Matrix Analysis and Applications*, 38(4), 1075-1099.

@@ -219,6 +219,7 @@ fit_model <- function(M, spec, frame, call, formula, REML, nAGQ, start, control)
         if (several) stop("the penalty 'soft' is available only for random effects in the main formula", call. = FALSE)
         M$data$soft <- soft_scale(M)
     }
+    M$data$solver <- solver_code(control)
     ptr <- engine_new_cpp(M$data, exact)
     minutes <- engine_work_cpp(ptr) * 4.5e-8 / 60 # measured for fits of 3 to 130 seconds
     if (minutes > 2) message(sprintf("The crossed random effects have many levels that occur together; this fit may take %s or more.", if (minutes < 90) sprintf("%.0f minutes", minutes) else if (minutes < 2880) sprintf("%.0f hours", minutes / 60) else sprintf("%.0f days", minutes / 1440)))
@@ -439,6 +440,29 @@ warm_start <- function(start, s, M) {
 
 #' Control settings for turboglmm
 #'
+#' Settings for the optimization, the treatment of separation, and the computation for large crossed designs.
+#'
+#' With the direct solver, the time for crossed random effects increases with up to the cube of the number of levels
+#' of the smaller grouping factors. This becomes impractical for data such as ratings of tens of thousands of products by
+#' as many customers. The iterative solver requires only products of the matrix with vectors. It uses the
+#' preconditioned conjugate gradient method for linear systems and stochastic Lanczos quadrature (Ubaru,
+#' Chen, and Saad, 2017) for the log determinant in the Laplace approximation. Kündig and Sigrist (2026) study this
+#' combination of methods for crossed random effects.
+#'
+#' The log determinant and its derivatives are estimated with random vectors. The same vectors are used
+#' at each step and in each fit, so repeated fits yield the same result. The number of vectors is increased from 32, up to
+#' 512, until the estimated Monte Carlo error of each estimate is at most 5% of its standard error, an amount that has little effect on
+#' inference. The output of `summary()` includes the size of this error and that of the log
+#' likelihood. Differences between log likelihoods that are small relative to the latter should not be interpreted, and
+#' [anova()] reports the corresponding error of its test statistics.
+#'
+#' The iterative solver is available for random effects in the main formula. The functions [check_laplace()], [correct_laplace()], and
+#' [cluster_robust()] cannot be used with it.
+#' @references Kündig, P. and Sigrist, F. (2026). Scalable Krylov subspace methods for generalized
+#'   mixed-effects models with crossed random effects. *arXiv preprint* arXiv:2505.09552.
+#'
+#'   Ubaru, S., Chen, J., and Saad, Y. (2017). Fast estimation of tr(f(A)) via stochastic Lanczos
+#'   quadrature. *SIAM Journal on Matrix Analysis and Applications*, 38(4), 1075-1099.
 #' @param tol Convergence tolerance. A fit is accepted when the predicted remaining
 #'   improvement in the log likelihood is below this value.
 #' @param maxit Maximum number of quasi-Newton iterations per stage.
@@ -451,16 +475,21 @@ warm_start <- function(start, s, M) {
 #'   nearly so because a covariate or the groups predict the response perfectly or almost
 #'   perfectly. The first option refits the model with the penalty `turboglmm_prior(soft = TRUE)`
 #'   and reports this in a message. The second gives a warning only.
+#' @param solver Computation for models with crossed random effects. `"direct"` factorizes the matrix that
+#'   connects the levels of the smaller grouping factors, and the approximate likelihood is then evaluated
+#'   exactly. `"iterative"` avoids this factorization and introduces a small Monte Carlo error; see Details. The default,
+#'   `"auto"`, uses the direct solver unless it is predicted to require more than about 10 seconds of
+#'   computing time or more than 70% of the installed memory.
 #' @param threads Number of threads for this fit. With `NULL`, the setting of
 #'   [turboglmm_threads()] is used.
 #' @param verbose If `TRUE`, the progress of the optimization is printed.
 #' @return A list of settings.
 #' @export
 turboglmm_control <- function(tol = 1e-8, maxit = 200L, restarts = 3L, hessian = TRUE, separation = c("penalize", "warn"),
-                              threads = NULL, verbose = FALSE) {
+                              solver = c("auto", "direct", "iterative"), threads = NULL, verbose = FALSE) {
     stopifnot(is.numeric(tol), tol > 0, maxit >= 1, restarts >= 0)
-    separation <- match.arg(separation)
-    list(tol = tol, maxit = as.integer(maxit), restarts = as.integer(restarts), hessian = isTRUE(hessian), separation = separation, threads = threads, verbose = isTRUE(verbose))
+    separation <- match.arg(separation); solver <- match.arg(solver)
+    list(tol = tol, maxit = as.integer(maxit), restarts = as.integer(restarts), hessian = isTRUE(hessian), separation = separation, solver = solver, threads = threads, verbose = isTRUE(verbose))
 }
 
 #' Penalties for difficult data sets
@@ -661,7 +690,7 @@ make_fit <- function(M, spec, frame, call, formula, REML, nAGQ, r, ptr, control,
         smooth = vapply(M$terms, is_smooth, TRUE),
         types = vapply(M$terms, `[[`, "", "type"), term_names = lapply(M$terms, function(t) if (t$known) "(Intercept)" else t$names),
         fit = list(converged = isTRUE(r$converged), remaining = r$decrement, min_curvature = r$mineig, flat = r$flat, iterations = r$iterations,
-                   evaluations = r$evaluations, factorizations = r$factorizations, starts = tries, sparse = r$sparse),
+                   evaluations = r$evaluations, factorizations = r$factorizations, starts = tries, sparse = r$sparse, iterative = isTRUE(r$iterative), probes = r$probes, mc_ratio = r$mc_ratio, mc_loglik = r$mc_loglik, mc_draws = r$mc_draws),
         internal = list(map = Tm, psi = r$psi, beta = beta_i, theta = pp$theta, aux = pp$aux, u = st$u, V = Vfull, B = B, hessian = if (length(H)) r$hessian, rotation = M$rotation),
         xterms = M$fx$terms, xlevels = M$fx$xlev, contrasts = M$fx$contrasts, control = control,
         dropped = setdiff(xn, xn[keep]), na.action = attr(frame, "na.action"),
@@ -721,12 +750,16 @@ raw_ranef <- function(M, st) {
     list(b = b, v = v)
 }
 
+solver_code <- function(control) { i <- match(control$solver, c("auto", "direct", "iterative")); if (length(i) == 1L && !is.na(i)) i - 1L else 0L }
+is_iterative <- function(object) isTRUE(object$fit$iterative)
+no_iterative <- function(object, what) if (is_iterative(object)) stop(what, " is not available for fits by the iterative solver", call. = FALSE)
+
 # The compiled model object, rebuilt when the fit came from a saved file.
 engine_of <- function(object) {
     e <- object$cache
     alive <- !is.null(e$ptr) && !identical(e$ptr, methods::new("externalptr"))
     if (is.null(e$model)) { e$model <- build_model(object$spec, object$frame); if (!is.null(object$internal$rotation)) e$model <- rotate_terms(e$model, object$internal$rotation) }
-    if (!alive) e$ptr <- engine_new_cpp(e$model$data)
+    if (!alive) { e$model$data$solver <- solver_code(object$control); e$ptr <- engine_new_cpp(e$model$data); if (is_iterative(object)) engine_iterative_cpp(e$ptr, object$fit$probes) }
     e
 }
 

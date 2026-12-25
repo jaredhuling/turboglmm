@@ -10,6 +10,7 @@ turboglmm_control(
   restarts = 3L,
   hessian = TRUE,
   separation = c("penalize", "warn"),
+  solver = c("auto", "direct", "iterative"),
   threads = NULL,
   verbose = FALSE
 )
@@ -32,6 +33,12 @@ nearly so because a covariate or the groups predict the response perfectly or al
 perfectly. The first option refits the model with the penalty \code{turboglmm_prior(soft = TRUE)}
 and reports this in a message. The second gives a warning only.}
 
+\item{solver}{Computation for models with crossed random effects. \code{"direct"} factorizes the matrix that
+connects the levels of the smaller grouping factors, and the approximate likelihood is then evaluated
+exactly. \code{"iterative"} avoids this factorization and introduces a small Monte Carlo error; see Details. The default,
+\code{"auto"}, uses the direct solver unless it is predicted to require more than about 10 seconds of
+computing time or more than 70\% of the installed memory.}
+
 \item{threads}{Number of threads for this fit. With \code{NULL}, the setting of
 \code{\link[=turboglmm_threads]{turboglmm_threads()}} is used.}
 
@@ -41,5 +48,30 @@ and reports this in a message. The second gives a warning only.}
 A list of settings.
 }
 \description{
-Control settings for turboglmm
+Settings for the optimization, the treatment of separation, and the computation for large crossed designs.
+}
+\details{
+With the direct solver, the time for crossed random effects increases with up to the cube of the number of levels
+of the smaller grouping factors. This becomes impractical for data such as ratings of tens of thousands of products by
+as many customers. The iterative solver requires only products of the matrix with vectors. It uses the
+preconditioned conjugate gradient method for linear systems and stochastic Lanczos quadrature (Ubaru,
+Chen, and Saad, 2017) for the log determinant in the Laplace approximation. Kündig and Sigrist (2026) study this
+combination of methods for crossed random effects.
+
+The log determinant and its derivatives are estimated with random vectors. The same vectors are used
+at each step and in each fit, so repeated fits yield the same result. The number of vectors is increased from 32, up to
+512, until the estimated Monte Carlo error of each estimate is at most 5\% of its standard error, an amount that has little effect on
+inference. The output of \code{summary()} includes the size of this error and that of the log
+likelihood. Differences between log likelihoods that are small relative to the latter should not be interpreted, and
+\code{\link[=anova]{anova()}} reports the corresponding error of its test statistics.
+
+The iterative solver is available for random effects in the main formula. The functions \code{\link[=check_laplace]{check_laplace()}}, \code{\link[=correct_laplace]{correct_laplace()}}, and
+\code{\link[=cluster_robust]{cluster_robust()}} cannot be used with it.
+}
+\references{
+Kündig, P. and Sigrist, F. (2026). Scalable Krylov subspace methods for generalized
+mixed-effects models with crossed random effects. \emph{arXiv preprint} arXiv:2505.09552.
+
+Ubaru, S., Chen, J., and Saad, Y. (2017). Fast estimation of tr(f(A)) via stochastic Lanczos
+quadrature. \emph{SIAM Journal on Matrix Analysis and Applications}, 38(4), 1075-1099.
 }

@@ -35,6 +35,7 @@
 correct_laplace <- function(object, draws = 200L, maxit = 20L) {
     stopifnot(inherits(object, "turboglmm"))
     if (isTRUE(object$corrected)) return(object)
+    no_iterative(object, "correct_laplace()")
     if (several_predictors(object)) stop("correct_laplace() is available only for random effects in the main formula", call. = FALSE)
     if (exact_gaussian(object) || !length(object$Sigma)) {
         message("the likelihood of this model is exact, so there is nothing to correct"); return(object)

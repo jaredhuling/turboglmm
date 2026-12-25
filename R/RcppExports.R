@@ -13,6 +13,10 @@ engine_new_cpp <- function(data, compress = FALSE) {
     .Call(`_turboglmm_engine_new_cpp`, data, compress)
 }
 
+engine_iterative_cpp <- function(ptr, probes = 0L) {
+    .Call(`_turboglmm_engine_iterative_cpp`, ptr, probes)
+}
+
 engine_work_cpp <- function(ptr) {
     .Call(`_turboglmm_engine_work_cpp`, ptr)
 }

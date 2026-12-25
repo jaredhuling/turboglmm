@@ -175,6 +175,7 @@ anova.turboglmm <- function(object, ...) {
     tab <- data.frame(npar = np, AIC = vapply(mods, stats::AIC, 0), BIC = vapply(mods, stats::BIC, 0), logLik = ll, Chisq = chi, Df = df,
                       "Pr(>Chisq)" = ifelse(df > 0, stats::pchisq(chi, df, lower.tail = FALSE), NA), check.names = FALSE, row.names = make.unique(nms[o]))
     head <- c("Likelihood ratio tests\n", paste0(rownames(tab), ": ", vapply(mods, function(m) deparse1(m$formula), ""), collapse = "\n"),
+              if (any(it <- vapply(mods, is_iterative, TRUE))) sprintf("\nNote: log likelihoods from the iterative solver are estimates; the Monte Carlo standard error of Chisq is at most %.2g", max(chisq_error(mods))),
               if (any(diff(nt) != 0)) "\nNote: a test that sets a variance to zero is conservative (see ?anova.turboglmm)")
     structure(tab, heading = head, class = c("anova", "data.frame"))
 }
@@ -268,6 +269,7 @@ drop1.turboglmm <- function(object, scope, test = c("Chisq", "none"), ...) {
 check_laplace <- function(object, draws = 200L, points = 15L) {
     if (!object$control$hessian) stop("check_laplace() needs a fit with hessian = TRUE", call. = FALSE)
     if (isTRUE(object$corrected)) stop("this fit has already been corrected; use check_laplace() on the original fit", call. = FALSE)
+    no_iterative(object, "check_laplace()")
     object <- refit_ml(object, quiet = TRUE)
     object <- refit_points(object, 1L) # a fit that used quadrature is compared with its Laplace fit
     e <- engine_of(object); M <- e$model; it <- object$internal; psi <- it$psi
@@ -342,12 +344,13 @@ diagnose <- function(object) {
     }
     separated <- any(vapply(out, function(o) o$check == "separation" && o$status == "problem", TRUE))
     if (!separated && length(object$Sigma) && object$nAGQ == 1L && !object$REML && object$control$hessian && !any(object$singular) &&
-        !exact_gaussian(object) && !several_predictors(object)) {
+        !exact_gaussian(object) && !several_predictors(object) && !is_iterative(object)) {
         lc <- tryCatch(check_laplace(object), error = function(e) NULL)
         if (!is.null(lc)) { m <- max(abs(lc$change.in.se), na.rm = TRUE)
             add("Laplace approximation", if (m < 0.1) "ok" else if (m < 0.5) "note" else "problem",
                 sprintf("The approximation changes the estimates by up to about %.2f standard errors.%s", m, if (m < 0.1) "" else if (startsWith(attr(lc, "method"), "quad")) " Quadrature (nAGQ > 1) is more accurate." else " See check_laplace() for the affected parameters.")) }
     }
+    if (is_iterative(object)) add("Monte Carlo error", if (object$fit$mc_ratio <= 0.1) "ok" else "note", sprintf("The fit used the iterative solver with %d random vectors. The Monte Carlo error of each estimate is at most %.3f of its standard error, and that of the log likelihood is %.2g. The accuracy of the Laplace approximation was not checked.", object$fit$probes, object$fit$mc_ratio, object$fit$mc_loglik))
     if (object$nAGQ > 1L) { ch <- object$fit$agq_change
         if (is.null(ch) || !is.finite(ch)) add("quadrature", "ok", sprintf("The fit used %d quadrature points, as requested.", object$nAGQ))
         else if (ch < 0.05) add("quadrature", "ok", sprintf("%d quadrature points were chosen; more would change no estimate by more than 0.05 standard errors.", object$nAGQ))
@@ -419,3 +422,11 @@ glance.turboglmm <- function(x, ...) {
     d <- data.frame(nobs = x$nobs, sigma = sigma.turboglmm(x), logLik = x$loglik, AIC = stats::AIC(x), BIC = stats::BIC(x), deviance = -2 * x$loglik, df.residual = x$nobs - x$npar)
     if (requireNamespace("tibble", quietly = TRUE)) tibble::as_tibble(d) else d
 }
+
+# Monte Carlo standard error of each likelihood ratio statistic. The same random vectors are
+# used in every fit, so the errors of models with the same grouping factors largely cancel.
+chisq_error <- function(mods) vapply(seq_along(mods)[-1L], function(k) {
+    a <- mods[[k - 1L]]$fit; b <- mods[[k]]$fit; x <- a$mc_draws; y <- b$mc_draws; n <- length(x)
+    if (n && n == length(y) && identical(mods[[k - 1L]]$groups, mods[[k]]$groups)) return(2 * stats::sd(x - y) / sqrt(n))
+    2 * sqrt(sum(vapply(list(a, b), function(f) if (isTRUE(f$iterative)) f$mc_loglik^2 else 0, 0)))
+}, 0)

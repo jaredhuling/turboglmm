@@ -35,6 +35,7 @@
 #' @export
 cluster_robust <- function(object, cluster = NULL) {
     stopifnot(inherits(object, "turboglmm"))
+    no_iterative(object, "cluster_robust()")
     if (anyNA(object$internal$V)) stop("cluster_robust() needs a fit with hessian = TRUE", call. = FALSE)
     if (isTRUE(object$corrected)) stop("cluster_robust() is not available after correct_laplace()", call. = FALSE)
     if (any(object$smooth)) stop("cluster_robust() is not available with smooth terms, which all clusters share", call. = FALSE)

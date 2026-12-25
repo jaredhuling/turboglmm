@@ -20,9 +20,13 @@
 #include "covstruct.h"
 #include "families.h"
 #include "parallel.h"
+#include <cstdint>
 
 namespace fgmm {
 
+// Operations of one factorization above which the iterative solver is used, and the factor
+// by which an operation is cheaper in the dense than in the sparse factorization.
+const double kIterative = 2.2e8, kDense = 55; // about 10 seconds for a whole fit on one thread
 typedef Eigen::MatrixXd Mat;
 typedef Eigen::VectorXd Vec;
 typedef Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor> RMat;
@@ -63,6 +67,7 @@ struct Problem {
     std::vector<std::vector<int>> part; // predictor of each column of each factor
     double max_sd = 8;           // see wall()
     double max_gb = 16;          // memory allowed for the system of the crossed factors
+    int solver = 0;              // 0: by predicted time and memory, 1: direct, 2: iterative
     Vec y, size, wt, offset;
     RMat X;
     double logdet_x = 0;         // log |d beta / d beta_internal|, for REML
@@ -251,6 +256,7 @@ public:
     Vec last_step_u, last_grad_u, last_step_b, last_grad_b;
 
     int threads() const { return P.nthread; }
+#include "iterative.h"
 
     void init() {
         F = static_cast<int>(P.fac.size());
@@ -305,7 +311,14 @@ public:
                 const Index k = nx[rrow[r]]++;
                 cj[k] = j; cpos[k] = static_cast<int>(r - rptr[j]);
             }
-            choose_storage();
+            if (P.solver == 2 && !P.fs.multi) iterative = true;
+            else if (P.solver == 1 || P.fs.multi) choose_storage();
+            else {
+                try { choose_storage(); } catch (const std::runtime_error&) { iterative = true; }
+                const double flops = sparse ? work : double(q2) * q2 * q2 / kDense;
+                if (flops > kIterative) iterative = true;
+            }
+            if (iterative) { sparse = false; work = 0; Spat.resize(0, 0); }
         }
         A.resize(q0 * K0); B.resize(rrow.size() * K0);
         H00.resize(q0 * K0); H20.resize(rrow.size() * K0); Vwork.resize(B.size());
@@ -322,6 +335,7 @@ public:
         std::vector<int> mark(q2, -1), rows;
         std::vector<int> outer(q2 + 1, 0), inner;
         const double cap = 0.25 * full;
+        double least = 0; const bool may_stop = P.solver == 0 && !P.fs.multi && double(q2) * q2 * q2 / kDense > kIterative;
         for (Index c = 0; c < q2; ++c) {
             rows.clear();
             const int f = cfac[c]; const Factor& g = P.fac[f];
@@ -333,6 +347,8 @@ public:
             const double now = double(inner.size()) + rows.size();
             if (now > cap) { check_dense(); return; }
             check_sparse(now, now);
+            least += double(rows.size()) * rows.size(); // the factor has at least these entries
+            if (may_stop && least > kIterative) { iterative = true; return; }
             std::sort(rows.begin(), rows.end());
             inner.insert(inner.end(), rows.begin(), rows.end());
             outer[c + 1] = static_cast<int>(inner.size());
@@ -591,6 +607,7 @@ public:
     Index chunk2() const { return std::max<Index>(1, std::min<Index>(64, q2 / 64)); }
 
     bool schur(const Vec& wt) {
+        if (iterative) { cg_w = wt; cg_failed = false; return diagonal_blocks(wt); }
         if (!sparse) {
             S.setZero(q2, q2);
             parallel_chunks(q2, chunk2(), threads(), [&](Index b, Index e, int) {
@@ -651,7 +668,8 @@ public:
                 }
             });
             auto R2 = R.bottomRows(q2);
-            if (sparse) { const Mat tmp = sllt.solve(Mat(R2)); R2 = tmp; }
+            if (iterative) { RMat X; if (conjugate_gradients(RMat(R2), X, 1e-10)) R2 = X; else { cg_failed = true; R2.setConstant(std::numeric_limits<double>::quiet_NaN()); } }
+            else if (sparse) { const Mat tmp = sllt.solve(Mat(R2)); R2 = tmp; }
             else if (p == 1) {
                 Eigen::Map<Vec> x(R.data() + q0, q2);
                 S.triangularView<Eigen::Lower>().solveInPlace(x);
@@ -873,6 +891,11 @@ public:
             if (border && P.p) { gb = xt(s); if (P.beta_prec > 0) gb.array() -= P.beta_prec * P.beta_pen.array() * beta.array(); }
             else gb = Vec::Zero(P.p);
             solve_full(gu, gb, du, db);
+            if (iterative && cg_failed && !factored_modified) { // negative curvature, found while solving
+                factored_modified = true;
+                if (!factorize(positive_weights())) return kInf;
+                solve_full(gu, gb, du, db);
+            }
             const double dec = gu.dot(du) + (border ? gb.dot(db) : 0);
             last_dec = dec; last_step_u = du; last_grad_u = gu; last_step_b = db; last_grad_b = gb;
             if (!std::isfinite(dec)) return kInf;
@@ -902,7 +925,7 @@ public:
     void selected_inverse() {
         if (F == 0) return;
         if (q2 > 0) {
-            if (sparse) sparse_inverse(); else dense_inverse(S, Sinv, threads());
+            if (iterative) estimated_part(); else if (sparse) sparse_inverse(); else dense_inverse(S, Sinv, threads());
             // H20_j = -S^{-1}[R_j, R_j] V_j with V_j = W_j L_j^{-1}
             parallel_chunks(m0, chunk0(), threads(), [&](Index b, Index e, int) {
                 for (Index j = b; j < e; ++j) {
@@ -916,8 +939,18 @@ public:
                     }
                 }
             });
+            if (iterative) parallel_chunks(m0, chunk0(), threads(), [&](Index b, Index e, int) { // with M in place of S
+                for (Index j = b; j < e; ++j) {
+                    const Index rj = rptr[j + 1] - rptr[j]; const int* rr = rrow.data() + rptr[j];
+                    for (Index r = 0; r < rj;) {
+                        const int f = cfac[rr[r]], K = P.fac[f].K; const double* iv = Di.data() + dpos[f] + (rr[r] - P.fac[f].off) * K;
+                        for (int m = 0; m < K0; ++m) { const double* v = V_(j) + m * rj; for (int a = 0; a < K; ++a) { double y = 0; for (int c = 0; c < K; ++c) y += iv[a + c * K] * v[r + c]; H20[rptr[j] * K0 + m * rj + r + a] = -y; } }
+                        r += K;
+                    }
+                }
+            });
             std::vector<std::vector<double>> work(threads());
-            parallel_chunks(q2, chunk2(), threads(), [&](Index b, Index e, int th) {
+            if (!iterative) parallel_chunks(q2, chunk2(), threads(), [&](Index b, Index e, int th) {
                 auto& x = work[th]; if (sparse && x.empty()) x.assign(q2, 0.0);
                 for (Index c = b; c < e; ++c) {
                     const double* col;
@@ -1002,7 +1035,14 @@ public:
         const int *b = Sinv_sp.innerIndexPtr() + Sinv_sp.outerIndexPtr()[c], *e = Sinv_sp.innerIndexPtr() + Sinv_sp.outerIndexPtr()[c + 1];
         return static_cast<int>(std::lower_bound(b, e, r) - Sinv_sp.innerIndexPtr());
     }
-    double sinv(Index r, Index c) const { return sparse ? Sinv_sp.valuePtr()[locate(static_cast<int>(r), static_cast<int>(c))] : Sinv(r, c); }
+    double sinv(Index r, Index c) const {
+        if (iterative) {
+            const int f = cfac[r]; if (cfac[c] != f) return 0;
+            const Index off = P.fac[f].off, K = P.fac[f].K, l = (r - off) / K;
+            return (c - off) / K == l ? Di[dpos[f] + l * K * K + (r - off) % K + ((c - off) % K) * K] : 0;
+        }
+        return sparse ? Sinv_sp.valuePtr()[locate(static_cast<int>(r), static_cast<int>(c))] : Sinv(r, c);
+    }
 
     // r = H_uu^{-1} t_i restricted to the coefficients of row i; returns t_i' r.
     // `pre`, if given, already holds H00 t_i for factor 0.
@@ -1027,6 +1067,14 @@ public:
                 r[o + a] = x;
             }
             o += g.K;
+        }
+        if (iterative) {
+            const Index N = XP.cols(); double tx[1024], ty[1024];
+            for (Index k = 0; k < N; ++k) tx[k] = ty[k] = 0;
+            for (int f = 0; f < F; ++f) { const Factor& g = P.fac[f]; const double* t = g.T.data() + i * g.K; const Index at = coef(f, i);
+                for (int a = 0; a < g.K; ++a) { const double *x = XP.data() + (at + a) * N, *y = YP.data() + (at + a) * N; for (Index k = 0; k < N; ++k) { tx[k] += t[a] * x[k]; ty[k] += t[a] * y[k]; } } }
+            o = 0;
+            for (int f = 0; f < F; ++f) { const Index at = coef(f, i); for (int a = 0; a < P.fac[f].K; ++a) { const double *x = XP.data() + (at + a) * N, *y = YP.data() + (at + a) * N; double v = 0; for (Index k = 0; k < N; ++k) v += x[k] * ty[k] + y[k] * tx[k]; r[o++] += v / (2.0 * N); } }
         }
         double h = 0; o = 0;
         for (int f = 0; f < F; ++f) { const double* t = P.fac[f].T.data() + i * P.fac[f].K; for (int a = 0; a < P.fac[f].K; ++a) h += t[a] * r[o++]; }
@@ -1118,6 +1166,7 @@ public:
         double val = find_mode(tol);
         if (!std::isfinite(val) || (guard > 0 && F > 0 && smallest_pivot() < guard)) return kInf;
         val += 0.5 * logdet_u - P.constant;
+        if (iterative) { if (!run_probes()) return kInf; val += 0.5 * probe_ld.mean(); }
         if (border) val += 0.5 * logdet_c - P.logdet_x - 0.9189385332046727 * P.p;
         else if (P.beta_prec > 0) val += 0.5 * P.beta_prec * (P.beta_pen.array() * beta.array().square()).sum();
         // remaining quadratic decrease in p
@@ -1226,6 +1275,7 @@ public:
     // every level of every factor lies in one cluster, the clusters are independent
     // and these are the gradients of their own likelihoods.
     Mat cluster_parts(const Vec& psi, const int* cl, int m) {
+        if (iterative) throw std::runtime_error("this calculation is not available with the iterative solver");
         Vec g; border = false; keep_rows = true; likelihood(psi, &g, 1e-16); keep_rows = false;
         int Kt = 0; Index G2 = 0; for (const auto& f : P.fac) { Kt += f.K; G2 += Index(f.K) * f.K; }
         Mat out = Mat::Zero(G2, m); std::vector<double> r(Kt + 1);
@@ -1274,6 +1324,7 @@ public:
     // order: factor 0, then the rest), so that columns N(0, I) become N(0, H^{-1}).
     void half_solve(RMat& R) {
         if (F == 0) return;
+        if (iterative) throw std::runtime_error("this calculation is not available with the iterative solver");
         const Index p = R.cols();
         if (q2 > 0) {
             if (sparse) {

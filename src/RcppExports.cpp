@@ -45,6 +45,18 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// engine_iterative_cpp
+bool engine_iterative_cpp(SEXP ptr, int probes);
+RcppExport SEXP _turboglmm_engine_iterative_cpp(SEXP ptrSEXP, SEXP probesSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< SEXP >::type ptr(ptrSEXP);
+    Rcpp::traits::input_parameter< int >::type probes(probesSEXP);
+    rcpp_result_gen = Rcpp::wrap(engine_iterative_cpp(ptr, probes));
+    return rcpp_result_gen;
+END_RCPP
+}
 // engine_work_cpp
 double engine_work_cpp(SEXP ptr);
 RcppExport SEXP _turboglmm_engine_work_cpp(SEXP ptrSEXP) {
@@ -291,6 +303,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_turboglmm_set_threads_cpp", (DL_FUNC) &_turboglmm_set_threads_cpp, 1},
     {"_turboglmm_openmp_info_cpp", (DL_FUNC) &_turboglmm_openmp_info_cpp, 0},
     {"_turboglmm_engine_new_cpp", (DL_FUNC) &_turboglmm_engine_new_cpp, 2},
+    {"_turboglmm_engine_iterative_cpp", (DL_FUNC) &_turboglmm_engine_iterative_cpp, 2},
     {"_turboglmm_engine_work_cpp", (DL_FUNC) &_turboglmm_engine_work_cpp, 1},
     {"_turboglmm_engine_rows_cpp", (DL_FUNC) &_turboglmm_engine_rows_cpp, 1},
     {"_turboglmm_engine_eval_cpp", (DL_FUNC) &_turboglmm_engine_eval_cpp, 5},

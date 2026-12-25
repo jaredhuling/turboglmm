@@ -112,7 +112,8 @@ test_that("infinite estimates are detected from flat directions of the likelihoo
 })
 test_that("crossed models that need too much memory stop before allocating it", {
     set.seed(8); n <- 6000; d <- data.frame(a = factor(sample(1500, n, TRUE)), b = factor(sample(1500, n, TRUE)), x = rnorm(n)); d$y <- rpois(n, 2)
-    old <- options(turboglmm.memory_gb = 0.001); on.exit(options(old)); expect_error(turboglmm(y ~ x + (1 | a) + (1 | b), d, poisson), "allowed")
+    old <- options(turboglmm.memory_gb = 0.001); on.exit(options(old)); expect_error(turboglmm(y ~ x + (1 | a) + (1 | b), d, poisson, control = turboglmm_control(solver = "direct")), "allowed")
+    expect_true(turboglmm(y ~ x + (1 | a) + (1 | b), d, poisson)$fit$iterative) # chosen automatically
     options(old); m <- turboglmm(y ~ x + (1 | a) + (1 | b), d, poisson, nAGQ = 1); expect_true(m$fit$converged)
     options(turboglmm.memory_gb = 0.05); s <- turboglmm(y ~ x + (1 | a) + (1 | b), d, poisson, nAGQ = 1); expect_equal(logLik(s), logLik(m), tolerance = 1e-8) # sparse or dense, the result is the same
 })
