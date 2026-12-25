@@ -1058,11 +1058,9 @@ public:
             for (int a = 0; a < g.K; ++a) {
                 double x = 0;
                 for (int m = 0; m < K0; ++m) { const double h = H2[m * rj + g.pos[i] + a]; x += h * t0[m]; r[m] += h * t[a]; }
-                int o2 = K0;
                 for (int f2 = 1; f2 < F; ++f2) {
                     const Factor& g2 = P.fac[f2]; const double* t2 = g2.T.data() + i * g2.K;
                     for (int b = 0; b < g2.K; ++b) x += sinv(g.off + Index(g.lev[i]) * g.K + a, g2.off + Index(g2.lev[i]) * g2.K + b) * t2[b];
-                    o2 += g2.K;
                 }
                 r[o + a] = x;
             }
@@ -1525,6 +1523,7 @@ public:
     // If `by_level` is given it receives the elements of the gradient with respect to
     // Lambda for every level (K0^2 x m0), and zrow, arow those for every row.
     Vec gh_node, gh_lw, zrow, arow[3];
+    Mat* post_mean = nullptr; std::vector<double>* post_cov = nullptr; // if set, agq() stores the conditional means (K x m) and covariances of u
     double agq(const Vec& psi, Vec* grad, Mat* by_level = nullptr) {
         ++neval;
         if (!psi.allFinite() || !set_parameters(psi)) return kInf;
@@ -1564,6 +1563,10 @@ public:
                 double mx = -kInf; for (Index g = 0; g < npt; ++g) if (lt[g] > mx) mx = lt[g];
                 double sm = 0; for (Index g = 0; g < npt; ++g) { lt[g] = lt[g] > -kInf ? std::exp(lt[g] - mx) : 0; sm += lt[g]; }
                 acc[0] += -(mx + std::log(sm)) + L.diagonal().array().log().sum();
+                if (post_mean) {
+                    const Vec w1 = lt / sm; const Vec mu = U * w1; post_mean->col(j) = mu;
+                    const Mat dev = U.colwise() - mu; Eigen::Map<Mat>(post_cov->data() + j * G2, K, K).noalias() = dev * w1.asDiagonal() * dev.transpose();
+                }
                 if (!grad) continue;
                 lt /= sm;
                 for (Index g = 0; g < npt; ++g) if (lt[g] == 0) { Sg.col(g).setZero(); for (int k = 0; k < 3; ++k) if (aux[k]) La[k].col(g).setZero(); }

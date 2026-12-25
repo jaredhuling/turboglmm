@@ -57,3 +57,9 @@ test_that("the default degrees of freedom depend on the model", {
     e <- droplevels(d[as.integer(d$id) <= 5, ]); e$g3 <- factor(c(1, 2, 3, 1, 2)[as.integer(e$id)]); h <- suppressWarnings(turboglmm(c ~ g3 + (1 | id), e, poisson))
     a <- turboglmm:::wald_terms(h); expect_equal(a[["Den Df"]], 2)
 })
+test_that("a forked process uses one thread", {
+    skip_on_cran(); skip_on_os("windows"); skip_if_not(turboglmm_threads()$openmp); old <- turboglmm_threads(); on.exit(turboglmm_threads(old$threads)); turboglmm_threads(2)
+    invisible(turboglmm(c ~ x + (1 | id), d, poisson)) # starts the threads of this process
+    r <- parallel::mclapply(1:2, function(i) { turboglmm_threads(2); c(turboglmm_threads()$threads, fixef(turboglmm(c ~ x + (1 | id), d, poisson, control = turboglmm_control(threads = 2)))) }, mc.cores = 2)
+    expect_equal(r[[1]][[1]], 1); expect_equal(r[[1]][-1], fixef(turboglmm(c ~ x + (1 | id), d, poisson)))
+})

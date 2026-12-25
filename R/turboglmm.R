@@ -48,8 +48,7 @@
 #' Random effects in `ziformula` and `dispformula` are independent of those in
 #' the main formula, even when they have the same grouping factor. The output
 #' labels them with the part of the model and the grouping factor, for example
-#' `zi~id` and `disp~id`, and the predicted random effects are the modes of their
-#' distribution given the data.
+#' `zi~id` and `disp~id`.
 #'
 #' The Laplace approximation can be inaccurate for these models. When most counts
 #' of a group are zero, for example, the joint density of its random effects can
@@ -673,8 +672,9 @@ make_fit <- function(M, spec, frame, call, formula, REML, nAGQ, r, ptr, control,
     nat <- if (nt) natural_theta(M, pp$theta) else numeric()
     Vnat <- if (nt) { it <- p + seq_len(nt); J <- num_jacobian(function(t) natural_theta(M, t), pp$theta); J[!is.finite(J)] <- 0; lin_V(J, Vfull[it, it, drop = FALSE]) } else matrix(0, 0, 0)
     vn <- if (nt) natural_names(M) else character(); names(nat) <- vn; dimnames(Vnat) <- list(vn, vn)
-    # random effects on the raw scale, by term
-    re <- raw_ranef(M, st)
+    # random effects on the raw scale, by term: modes, or conditional means if quadrature was used
+    if (nAGQ > 1L) { mo <- moments(ptr, r$psi, M, nAGQ); st$condvar <- mo$condvar; st$eta <- mo$eta; st$eta_random <- mo$eta_random }
+    re <- raw_ranef(M, if (nAGQ > 1L) mo else st)
     inv <- order(M$perm)
     eta <- as.numeric(st$eta)[inv]
     er <- lapply(seq_along(M$data$parts), function(j) as.numeric(st$eta_random[inv, j])); names(er) <- names(M$data$parts)
@@ -753,6 +753,10 @@ raw_ranef <- function(M, st) {
 solver_code <- function(control) { i <- match(control$solver, c("auto", "direct", "iterative")); if (length(i) == 1L && !is.na(i)) i - 1L else 0L }
 is_iterative <- function(object) isTRUE(object$fit$iterative)
 no_iterative <- function(object, what) if (is_iterative(object)) stop(what, " is not available for fits by the iterative solver", call. = FALSE)
+
+# Conditional means and variances of the random effects by quadrature. These need more points
+# than the likelihood.
+moments <- function(ptr, psi, M, nAGQ) { gh <- gauss_hermite(max(nAGQ, c(25L, 15L, 11L)[M$factors[[1L]]$K])); engine_moments_cpp(ptr, psi, gh$node, log(gh$weight)) }
 
 # The compiled model object, rebuilt when the fit came from a saved file.
 engine_of <- function(object) {

@@ -57,6 +57,10 @@ engine_agq_value_cpp <- function(ptr, psi, node, lweight, gradient = FALSE) {
     .Call(`_turboglmm_engine_agq_value_cpp`, ptr, psi, node, lweight, gradient)
 }
 
+engine_moments_cpp <- function(ptr, psi, node, lweight) {
+    .Call(`_turboglmm_engine_moments_cpp`, ptr, psi, node, lweight)
+}
+
 engine_agq_fit_cpp <- function(ptr, psi, hess, node, lweight, maxit, tol, verbose, newton) {
     .Call(`_turboglmm_engine_agq_fit_cpp`, ptr, psi, hess, node, lweight, maxit, tol, verbose, newton)
 }

@@ -17,8 +17,8 @@ invisibly when \code{n} is given.
 Reports or sets the number of OpenMP threads used for fitting in the current session. The number of
 threads affects the computing time but not the results. The default is half of the physical cores, up to 8,
 subject to the environment variables \code{OMP_THREAD_LIMIT} and \code{OMP_NUM_THREADS}. A process
-created by forking, for example by \code{\link[parallel:mclapply]{parallel::mclapply()}}, uses 1 thread unless this function is called
-within it, so that several processes do not compete for the same cores. At most 2 threads are used during \verb{R CMD check}.
+created by forking, for example by \code{\link[parallel:mclapply]{parallel::mclapply()}}, always uses 1 thread, so that several processes do not
+compete for the same cores and because starting threads in such a process is not safe on all systems. At most 2 threads are used during \verb{R CMD check}.
 }
 \examples{
 turboglmm_threads()

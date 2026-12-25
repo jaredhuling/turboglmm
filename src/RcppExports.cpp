@@ -191,6 +191,20 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// engine_moments_cpp
+List engine_moments_cpp(SEXP ptr, Vec psi, Vec node, Vec lweight);
+RcppExport SEXP _turboglmm_engine_moments_cpp(SEXP ptrSEXP, SEXP psiSEXP, SEXP nodeSEXP, SEXP lweightSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< SEXP >::type ptr(ptrSEXP);
+    Rcpp::traits::input_parameter< Vec >::type psi(psiSEXP);
+    Rcpp::traits::input_parameter< Vec >::type node(nodeSEXP);
+    Rcpp::traits::input_parameter< Vec >::type lweight(lweightSEXP);
+    rcpp_result_gen = Rcpp::wrap(engine_moments_cpp(ptr, psi, node, lweight));
+    return rcpp_result_gen;
+END_RCPP
+}
 // engine_agq_fit_cpp
 List engine_agq_fit_cpp(SEXP ptr, Vec psi, Mat hess, Vec node, Vec lweight, int maxit, double tol, bool verbose, bool newton);
 RcppExport SEXP _turboglmm_engine_agq_fit_cpp(SEXP ptrSEXP, SEXP psiSEXP, SEXP hessSEXP, SEXP nodeSEXP, SEXP lweightSEXP, SEXP maxitSEXP, SEXP tolSEXP, SEXP verboseSEXP, SEXP newtonSEXP) {
@@ -314,6 +328,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_turboglmm_engine_soft_cpp", (DL_FUNC) &_turboglmm_engine_soft_cpp, 2},
     {"_turboglmm_engine_soft_value_cpp", (DL_FUNC) &_turboglmm_engine_soft_value_cpp, 2},
     {"_turboglmm_engine_agq_value_cpp", (DL_FUNC) &_turboglmm_engine_agq_value_cpp, 5},
+    {"_turboglmm_engine_moments_cpp", (DL_FUNC) &_turboglmm_engine_moments_cpp, 4},
     {"_turboglmm_engine_agq_fit_cpp", (DL_FUNC) &_turboglmm_engine_agq_fit_cpp, 9},
     {"_turboglmm_engine_scores_cpp", (DL_FUNC) &_turboglmm_engine_scores_cpp, 6},
     {"_turboglmm_engine_correction_cpp", (DL_FUNC) &_turboglmm_engine_correction_cpp, 3},

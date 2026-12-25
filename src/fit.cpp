@@ -1,24 +1,21 @@
 // [[Rcpp::depends(RcppEigen)]]
 #include <RcppEigen.h>
+#include <cstdio>
+#include <memory>
 #include "engine.h"
 #include "optimizer.h"
-#ifdef _WIN32
-#include <windows.h>
-#else
-#include <unistd.h>
-#endif
+double installed_memory(); // memory.cpp
 using namespace fgmm;
 using Rcpp::List; using Rcpp::Named; using Rcpp::as;
 
 // [[Rcpp::export]]
-int set_threads_cpp(int n) {
+int set_threads_cpp(int n) { // the first call, when the package is loaded, records the process
     const int prev = effective_threads();
 #ifdef _OPENMP
-    thread_setting() = n < 1 ? 1 : n;
+    if (thread_setting_process() == current_process()) thread_setting() = n < 1 ? 1 : n;
 #else
-    thread_setting() = 1;
+    (void) n; thread_setting() = 1;
 #endif
-    thread_setting_process() = current_process();
     return prev;
 }
 // [[Rcpp::export]]
@@ -34,13 +31,7 @@ Rcpp::IntegerVector openmp_info_cpp() {
 static double allowed_memory() {
     const SEXP o = Rf_GetOption1(Rf_install("turboglmm.memory_gb"));
     if (Rf_isNumeric(o) && Rf_length(o) == 1 && Rf_asReal(o) > 0) return Rf_asReal(o);
-    double b = 0;
-#ifdef _WIN32
-    MEMORYSTATUSEX s; s.dwLength = sizeof s;
-    if (GlobalMemoryStatusEx(&s)) b = double(s.ullTotalPhys);
-#else
-    b = double(sysconf(_SC_PHYS_PAGES)) * double(sysconf(_SC_PAGESIZE));
-#endif
+    const double b = installed_memory();
     return b > 0 ? 0.7 * b / 1e9 : 16;
 }
 
@@ -403,6 +394,27 @@ Rcpp::NumericVector engine_agq_value_cpp(SEXP ptr, Vec psi, Vec node, Vec lweigh
     Vec g; Rcpp::NumericVector out = Rcpp::NumericVector::create(E.objective(psi, gradient ? &g : nullptr));
     if (gradient) out.attr("gradient") = g;
     return out;
+}
+// Conditional means and covariance matrices of the random effects by quadrature, in the form
+// of the result of engine_state_cpp(). The mode u of the engine is not changed.
+// [[Rcpp::export]]
+List engine_moments_cpp(SEXP ptr, Vec psi, Vec node, Vec lweight) {
+    Engine& E = *Rcpp::XPtr<Engine>(ptr); const UseQuadrature q(E, node, lweight);
+    const int K = E.K0; Mat mean(K, E.m0); std::vector<double> cov(Index(E.m0) * K * K);
+    if (E.P.fs.multi) {
+        if (!E.place_nodes(psi)) Rcpp::stop("the conditional distribution of the random effects could not be evaluated");
+        mean = E.center;
+        for (Index j = 0; j < E.m0; ++j) { Eigen::Map<const Mat> L(E.root.data() + j * K * K, K, K); Eigen::Map<Mat>(cov.data() + j * K * K, K, K) = L * L.transpose(); }
+    } else {
+        struct Store { Engine& e; Store(Engine& x, Mat* m, std::vector<double>* c) : e(x) { e.post_mean = m; e.post_cov = c; } ~Store() { e.post_mean = nullptr; e.post_cov = nullptr; } } store(E, &mean, &cov);
+        if (!std::isfinite(E.agq(psi, nullptr))) Rcpp::stop("the conditional distribution of the random effects could not be evaluated");
+    }
+    const Mat L = E.P.fac[0].Lambda; Rcpp::NumericVector cv(Rcpp::Dimension(K, K, E.m0));
+    for (Index j = 0; j < E.m0; ++j) Eigen::Map<Mat>(cv.begin() + j * K * K, K, K) = L * Eigen::Map<const Mat>(cov.data() + j * K * K, K, K) * L.transpose();
+    const Vec m = Eigen::Map<const Vec>(mean.data(), mean.size()); Vec e, eta(E.P.nobs); Mat other(E.P.parts.size() ? E.P.nobs : 0, E.P.parts.size());
+    E.multiply(m, E.P.p ? &E.beta : nullptr, e); e += E.P.offset;
+    const int R = E.P.nrow; for (Index i = 0; i < E.P.nobs; ++i) { eta[i] = e[i * R]; for (Index d = 0; d < other.cols(); ++d) other(i, d) = e[i * R + d + 1]; }
+    return List::create(Named("u") = m, Named("condvar") = List::create(cv), Named("eta") = eta, Named("eta_random") = other, Named("Lambda") = List::create(Rcpp::wrap(L)));
 }
 // Fits by adaptive quadrature from psi. `hess` is a Hessian for the first
 // quasi-Newton steps. With `polish`, Newton steps on the Hessian of the quadrature

@@ -137,8 +137,7 @@ almost perfectly.
 Random effects in \code{ziformula} and \code{dispformula} are independent of those in
 the main formula, even when they have the same grouping factor. The output
 labels them with the part of the model and the grouping factor, for example
-\code{zi~id} and \code{disp~id}, and the predicted random effects are the modes of their
-distribution given the data.
+\code{zi~id} and \code{disp~id}.
 
 The Laplace approximation can be inaccurate for these models. When most counts
 of a group are zero, for example, the joint density of its random effects can

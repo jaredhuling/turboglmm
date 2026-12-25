@@ -47,8 +47,9 @@ inline long current_process() {
 #endif
 }
 inline int& thread_setting() { static int n = 1; return n; }
-// A process made by fork() inherits the setting but not this id, so it runs on
-// one thread until something in it sets the count again.
+// Set when the package is loaded. A process made by fork() inherits this id, which then differs
+// from its own, and always runs on one thread: the OpenMP runtime of GCC can wait forever when a
+// forked process starts threads after its parent has done so.
 inline long& thread_setting_process() { static long p = current_process(); return p; }
 inline int effective_threads() {
     return thread_setting_process() == current_process() ? thread_setting() : 1;

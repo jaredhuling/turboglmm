@@ -54,3 +54,16 @@ test_that("REML is the default for Gaussian models only, and is handled where it
     r <- turboglmm(yn ~ x + z + (1 | a) + (1 | b), d); expect_silent(t2 <- anova(a, r)); expect_equal(t2$Chisq[2], 2 * (r$loglik - a$loglik), tolerance = 1e-8) # same fixed effects: REML is valid
     expect_message(d1 <- drop1(a), "maximum likelihood"); expect_equal(d1$LRT[2], t1$Chisq[2], tolerance = 1e-5); expect_message(confint(a, "x", method = "profile"), "maximum likelihood")
 })
+test_that("quadrature fits report conditional means and variances of the random effects", {
+    set.seed(2); d <- data.frame(id = factor(rep(1:25, each = 4)), x = rnorm(100)); d$y <- rbinom(100, 1, plogis(-0.3 + 0.6 * d$x + rnorm(25, sd = 1.5)[d$id]))
+    f <- turboglmm(y ~ x + (1 | id), d, binomial, nAGQ = 25); u <- seq(-9, 9, length.out = 2001)
+    exact <- function(p) sapply(1:25, function(j) { # mean and variance by a fine grid
+        L <- -u^2 / 2; for (i in which(as.integer(d$id) == j)) L <- L + dbinom(d$y[i], 1, plogis(p[1] + p[2] * d$x[i] + exp(p[3]) * u), log = TRUE)
+        q <- exp(L - max(L)); q <- q / sum(q); m <- sum(q * u); c(exp(p[3]) * m, exp(2 * p[3]) * sum(q * (u - m)^2)) })
+    p <- c(fixef(f), f$varpar); e <- exact(p); expect_equal(ranef(f)$id[, 1], e[1, ], tolerance = 1e-7); expect_equal(unname(f$condvar$id[1, 1, ]), e[2, ], tolerance = 1e-7)
+    expect_equal(predict(f, d, type = "link"), predict(f, type = "link"), ignore_attr = TRUE)
+    # delta method with derivatives of the exact conditional mean, given the variance parameter
+    J <- sapply(1:2, function(k) { h <- replace(0 * p, k, 1e-4); (exact(p + h)[1, ] - exact(p - h)[1, ]) / 2e-4 }); D <- cbind(1, d$x) + J[as.integer(d$id), ]
+    v <- turboglmm:::newrow_variance(f, cbind(1, d$x), list(matrix(1, 100)), list(as.integer(d$id)), theta = FALSE); expect_equal(v, e[2, as.integer(d$id)] + rowSums((D %*% f$vcov[1:2, 1:2]) * D), tolerance = 1e-6)
+    l <- turboglmm(y ~ x + (1 | id), d, binomial, nAGQ = 1); expect_gt(max(abs(ranef(l)$id[, 1] - exact(c(fixef(l), l$varpar))[1, ])), 0.05) # modes
+})

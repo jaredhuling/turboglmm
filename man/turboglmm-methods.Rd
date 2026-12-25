@@ -62,6 +62,12 @@ The argument \code{component} specifies a part of the model: \code{"cond"} for t
 (logit scale), \code{"threshold"} for the thresholds of an ordinal model, and
 \code{"all"} for everything.
 
+For fits by quadrature, \code{ranef()} returns the conditional means of the random effects given the data, and \code{condVar} their
+conditional covariance matrices, both computed by quadrature. For fits by the Laplace approximation it returns the conditional modes, with
+covariance matrices from the curvature at the mode, as lme4 and glmmTMB do. The two agree for Gaussian models. For
+binary data and small counts the conditional distributions are skewed, and the means and modes then differ.
+Fitted values and residuals use the same predicted random effects.
+
 Random effects in the zero-inflation and dispersion models are labeled with the part of the model and the
 grouping factor, for example \code{zi~site} and \code{disp~site}.
 }

@@ -15,6 +15,12 @@ nlme::VarCorr
 #' (logit scale), `"threshold"` for the thresholds of an ordinal model, and
 #' `"all"` for everything.
 #'
+#' For fits by quadrature, `ranef()` returns the conditional means of the random effects given the data, and `condVar` their
+#' conditional covariance matrices, both computed by quadrature. For fits by the Laplace approximation it returns the conditional modes, with
+#' covariance matrices from the curvature at the mode, as lme4 and glmmTMB do. The two agree for Gaussian models. For
+#' binary data and small counts the conditional distributions are skewed, and the means and modes then differ.
+#' Fitted values and residuals use the same predicted random effects.
+#'
 #' Random effects in the zero-inflation and dispersion models are labeled with the part of the model and the
 #' grouping factor, for example `zi~site` and `disp~site`.
 #' @param object,x A fitted model.
@@ -389,25 +395,32 @@ newrow_variance <- function(object, Xb, Z, lev, theta = TRUE) {
             if (any(new)) extra[new] <- extra[new] + rowSums((Z[[i]][new, , drop = FALSE] %*% object$Sigma[[i]]) * Z[[i]][new, , drop = FALSE])
         }
     }
-    r <- engine_newrow_cpp(e$ptr, Zs, ls)
+    quad <- object$nAGQ > 1L # conditional covariances and the derivatives of the conditional means by quadrature
+    r <- if (quad) {
+        cv <- moments(e$ptr, c(it$beta, it$theta, it$aux), M, object$nAGQ)$condvar[[1L]]; z <- Zs[[1L]]; l <- ls[[1L]]; k <- which(l >= 0L); q <- numeric(n)
+        for (a in seq_len(ncol(z))) for (b in seq_len(ncol(z))) q[k] <- q[k] + z[k, a] * z[k, b] * cv[a, b, l[k] + 1L]
+        list(var = q, D = matrix(0, n, p))
+    } else engine_newrow_cpp(e$ptr, Zs, ls)
     v <- as.numeric(r$var) + extra
     if (p) {
         Xi <- (if (is.null(M$center)) Xb else sweep(Xb, 2L, M$center[M$ox$keep])) %*% M$ox$B # internal scale
         D <- Xi - r$D
     } else D <- matrix(0, n, 0L)
-    V <- it$V; rest <- seq_len(ncol(V) - p) + p
-    if (theta && length(rest) && !anyNA(V) && !object$REML) {
-        dT <- matrix(0, n, length(rest))
+    V <- it$V; rest <- seq_len(ncol(V) - p) + p; full <- theta && length(rest) && !anyNA(V) && !object$REML
+    if (full || quad) {
+        move <- c(if (quad) seq_len(p), if (full) rest); dT <- matrix(0, n, length(move))
         predictor <- function(psi) {
             engine_set_state_cpp(e$ptr, it$u, it$beta)
-            re <- raw_ranef(M, engine_state_cpp(e$ptr, psi, FALSE))$b; out <- numeric(n)
-            for (i in seq_along(M$terms)) { l <- lev[[i]]; l[l == 0L] <- NA; b <- re[[i]][l, , drop = FALSE]; b[is.na(b)] <- 0; out <- out + rowSums(Z[[i]] * b) }
+            re <- raw_ranef(M, if (quad) moments(e$ptr, psi, M, object$nAGQ) else engine_state_cpp(e$ptr, psi, FALSE))$b; out <- numeric(n)
+            for (i in seq_along(M$terms)) { if (term_part(M$terms[[i]]) != "cond") next; l <- lev[[i]]; l[l == 0L] <- NA; b <- re[[i]][l, , drop = FALSE]; b[is.na(b)] <- 0; out <- out + rowSums(Z[[i]] * b) }
             out
         }
         psi <- c(it$beta, it$theta, it$aux)
-        for (j in seq_along(rest)) { h <- 1e-4 * max(1, abs(psi[rest[j]])); a <- b <- psi; a[rest[j]] <- a[rest[j]] + h; b[rest[j]] <- b[rest[j]] - h; dT[, j] <- (predictor(a) - predictor(b)) / (2 * h) }
-        D <- cbind(D, dT)
-    } else V <- V[seq_len(p), seq_len(p), drop = FALSE]
+        for (j in seq_along(move)) { h <- 1e-4 * max(1, abs(psi[move[j]])); a <- b <- psi; a[move[j]] <- a[move[j]] + h; b[move[j]] <- b[move[j]] - h; dT[, j] <- (predictor(a) - predictor(b)) / (2 * h) }
+        if (quad && p) { D <- D + dT[, seq_len(p), drop = FALSE]; dT <- dT[, -seq_len(p), drop = FALSE] }
+        if (full) D <- cbind(D, dT)
+    }
+    if (!full) V <- V[seq_len(p), seq_len(p), drop = FALSE]
     v + rowSums((D %*% V) * D)
 }
 
