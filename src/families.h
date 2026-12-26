@@ -250,7 +250,8 @@ template <class T> inline T ordbeta_density(int link, int bounds, const Obs& o, 
     return l + ordinal_density(link, (bounds & 1) != 0, (bounds & 2) != 0, e, c2, c1);
 }
 
-inline double data_constant(int fam, const Obs& o) {
+inline double data_constant(int fam, const Obs& o, bool pseudo = false) {
+    if (pseudo && !frequency_weights(fam)) return o.wt * data_constant(fam, Obs{o.y, o.size, 1});
     double g[4], h[4], k[4];
     const double y = o.y;
     if (o.wt == 0) return 0;
@@ -277,6 +278,7 @@ struct FamilySpec {
     int ncat = 0;
     int bounds = 0;              // ordered beta: which of 0 (bit 0) and 1 (bit 1) occur
     bool multi = false;          // random effects in more than one linear predictor
+    bool pseudo = false;         // weights multiply the log likelihood in all families (survey weights)
     bool constant_weight() const { return fam == GAUSSIAN && link == IDENTITY && !zi && !multi; }
     int naux() const { return zi || fam == ORDBETA ? 3 : (shape || fam == ORDINAL) ? 2 : disp ? 1 : 0; }
 };
@@ -303,8 +305,9 @@ template <int NA> inline void put(const Jet<NA>& l, const EvalOut& o, Index i) {
 // Log likelihood of one observation, with zero inflation and frequency weights. An observation
 // with weight zero contributes nothing, including its share of the normalizing constant.
 template <int F, class T>
-inline T row_density(const FamilySpec& fs, const Obs& o, const T& e, const T& a0, const T& a1, const T& z) {
-    if (o.wt == 0) return Make<T>::cst(0);
+inline T row_density(const FamilySpec& fs, const Obs& ob, const T& e, const T& a0, const T& a1, const T& z) {
+    if (ob.wt == 0) return Make<T>::cst(0);
+    const Obs o{ob.y, ob.size, fs.pseudo && !frequency_weights(F) ? 1.0 : ob.wt};
     if constexpr (F == ORDBETA) return o.wt * ordbeta_density(fs.link, fs.bounds, o, e, a0, a1, z);
     bool possible = true;
     T l = log_density<F, T>(fs.link, o, e, a0, a1, possible);
@@ -313,7 +316,7 @@ inline T row_density(const FamilySpec& fs, const Obs& o, const T& e, const T& a0
         else if (o.y == 0) l = z + log1pexp(l + neg(z)); // log(exp(z) + density at 0)
         l = l + neg(log1pexp(z));
     } else if (!possible) l = bad(e);
-    if constexpr (frequency_weights(F)) l = o.wt * l;
+    if (frequency_weights(F) || fs.pseudo) l = ob.wt * l;
     return l;
 }
 

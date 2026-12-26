@@ -60,7 +60,7 @@ confint.turboglmm <- function(object, parm, level = 0.95, method = c("wald", "pr
     }
     if (method == "profile") {
         if (isTRUE(object$corrected)) stop("profile intervals are not available after correct_laplace()", call. = FALSE)
-        no_iterative(object, "method = \"profile\"")
+        no_survey(object, "method = \"profile\""); no_iterative(object, "method = \"profile\"")
         if (component != "cond") {
             if (isTRUE(object$spec$prior$soft)) object <- refit_ml(object)
             k <- if (is.null(parm)) seq_along(object$varpar) else if (is.numeric(parm)) parm else match(parm, names(object$varpar)); if (anyNA(k) || component == "all") k <- seq_along(object$varpar)
@@ -121,7 +121,7 @@ profile_interval <- function(object, v, level) {
 #' @return A matrix with one column per sample. Columns for refits that failed contain `NA`, and a warning reports their number.
 #' @export
 bootstrap <- function(object, statistic = function(f) fixef(f), nsim = 500L, cores = 1L, seed = NULL) {
-    if (!is.null(seed)) set.seed(seed)
+    no_survey(object, "the parametric bootstrap"); if (!is.null(seed)) set.seed(seed)
     s0 <- statistic(object)
     sims <- simulate.turboglmm(object, nsim)
     one <- function(i) tryCatch({ v <- as.numeric(suppressMessages(suppressWarnings(statistic(refit_response(object, sims[[i]], hessian = FALSE))))); if (length(v) == length(s0)) v else rep(NA_real_, length(s0)) }, error = function(e) rep(NA_real_, length(s0)))
@@ -162,6 +162,7 @@ NULL
 anova.turboglmm <- function(object, ...) {
     dots <- list(...); mods <- c(list(object), dots[vapply(dots, inherits, TRUE, "turboglmm")])
     if (length(mods) == 1L) return(wald_terms(object, if (is.null(dots$ddf)) "auto" else dots$ddf))
+    for (m in mods) no_survey(m, "a likelihood ratio test")
     nms <- vapply(as.list(substitute(list(object, ...)))[-1L][c(TRUE, vapply(dots, inherits, TRUE, "turboglmm"))], deparse1, "")
     if (length(unique(vapply(mods, `[[`, 1, "nused"))) > 1L) stop("the models were fitted to different numbers of observations", call. = FALSE)
     if (any(vapply(mods, function(m) isTRUE(m$corrected), TRUE))) {
@@ -287,7 +288,7 @@ drop1.turboglmm <- function(object, scope, test = c("Chisq", "none"), ...) {
 check_laplace <- function(object, draws = 200L, points = 15L) {
     if (!object$control$hessian) stop("check_laplace() needs a fit with hessian = TRUE", call. = FALSE)
     if (isTRUE(object$corrected)) stop("this fit has already been corrected; use check_laplace() on the original fit", call. = FALSE)
-    no_iterative(object, "check_laplace()")
+    no_iterative(object, "check_laplace()"); no_survey(object, "check_laplace()")
     object <- refit_ml(object, quiet = TRUE)
     object <- refit_points(object, 1L) # a fit that used quadrature is compared with its Laplace fit
     e <- engine_of(object); M <- e$model; it <- object$internal; psi <- it$psi
@@ -355,6 +356,7 @@ check_fit <- function(object) {
             else sprintf("The covariance matrix for '%s' has less than full rank: some combination of its %d coefficients has zero variance. The estimates of the fixed effects are valid. A simpler structure such as (x || %s) or cs() may describe the data as well.", names(object$Sigma)[i], k, names(object$Sigma)[i]))
     } else if (length(object$Sigma)) add("variance components", "ok", if (length(reduced_ranks(object))) "No covariance matrix has a lower rank than specified." else "All covariance matrices have full rank.")
     for (z in position_messages(object)) add("range", "note", z)
+    for (z in object$survey$checks$warnings) add("survey weights", "note", paste0(toupper(substr(z, 1L, 1L)), substring(z, 2L), "."))
     if (!is.null(s <- object$spec$correlation)) {
         R <- residual_correlation(object)
         if (singular_correlation(object)) add("residual correlation", "problem", sprintf("The correlation matrix %s is estimated as singular, where the likelihood has no maximum. This occurs when there are few groups with rows at all positions. Use a structure with fewer parameters, such as cs() or ar1().", s$label))
@@ -447,7 +449,7 @@ tidy.turboglmm <- function(x, effects = c("fixed", "ran_pars"), conf.int = FALSE
 }
 #' @exportS3Method generics::glance
 glance.turboglmm <- function(x, ...) {
-    d <- data.frame(nobs = x$nused, sigma = sigma.turboglmm(x), logLik = x$loglik, AIC = stats::AIC(x), BIC = stats::BIC(x), deviance = -2 * x$loglik, df.residual = x$nused - x$npar)
+    d <- if (inherits(x, "svyglmm")) data.frame(nobs = x$nused, sigma = sigma.turboglmm(x), df = x$robust$m - 1) else data.frame(nobs = x$nused, sigma = sigma.turboglmm(x), logLik = x$loglik, AIC = stats::AIC(x), BIC = stats::BIC(x), deviance = -2 * x$loglik, df.residual = x$nused - x$npar)
     if (requireNamespace("tibble", quietly = TRUE)) tibble::as_tibble(d) else d
 }
 

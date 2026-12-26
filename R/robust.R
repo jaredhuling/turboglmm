@@ -34,7 +34,7 @@
 #' summary(cluster_robust(fit))
 #' @export
 cluster_robust <- function(object, cluster = NULL) {
-    stopifnot(inherits(object, "turboglmm"))
+    stopifnot(inherits(object, "turboglmm")); no_survey(object, "cluster_robust()")
     no_iterative(object, "cluster_robust()")
     if (anyNA(object$internal$V)) stop("cluster_robust() needs a fit with hessian = TRUE", call. = FALSE)
     if (isTRUE(object$corrected)) stop("cluster_robust() is not available after correct_laplace()", call. = FALSE)
@@ -50,14 +50,18 @@ cluster_robust <- function(object, cluster = NULL) {
     m <- length(unique(f[used_rows(M$resp)])); if (m < 2L) stop("at least 2 clusters are needed", call. = FALSE) # without clusters whose weights are all zero
     R <- m / (m - 1) * crossprod(s %*% V)
     if (object$REML) R[-seq_len(p), -seq_len(p)] <- it$V[-seq_len(p), -seq_len(p)]
+    replace_vcov(object, R, list(cluster = label, m = m))
+}
+# Uses R as the covariance matrix of the internal parameters. `robust` describes the clusters; tests use robust$m - 1 degrees of freedom.
+replace_vcov <- function(object, R, robust) {
+    M <- engine_of(object)$model; it <- object$internal; p <- length(it$beta); nt <- length(it$theta)
     nm <- dimnames(object$vcov); object$vcov <- it$map %*% R %*% t(it$map); dimnames(object$vcov) <- nm
     if (nt && !object$REML) {
         J <- num_jacobian(function(t) natural_theta(M, t), it$theta); J[!is.finite(J)] <- 0; k <- p + seq_len(nt)
         nm <- dimnames(object$vcov_varpar); object$vcov_varpar <- J %*% R[k, k, drop = FALSE] %*% t(J); dimnames(object$vcov_varpar) <- nm
+        robust$theta <- R[k, k, drop = FALSE]; robust$cross <- it$map %*% R[, k, drop = FALSE] # for predict()
     }
-    object$robust <- list(cluster = label, m = m)
-    if (nt && !object$REML) { object$robust$theta <- R[k, k, drop = FALSE]; object$robust$cross <- it$map %*% R[, k, drop = FALSE] } # for predict()
-    object
+    object$robust <- robust; object
 }
 
 # Clusters of a fit: a factor, its label, and the number of levels.

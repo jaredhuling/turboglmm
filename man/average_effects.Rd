@@ -59,7 +59,8 @@ average_predictions(
 one value for each row, a \code{weightit} object from the WeightIt package, or a function that computes either from a data frame.
 See the section on balancing weights.}
 
-\item{average_weights}{Optional weights that define the population over which to average, one for each row.}
+\item{average_weights}{Optional weights that define the population over which to average, one for each row. For a model from \code{\link[=svyglmm]{svyglmm()}}, the default is the
+sampling weights.}
 
 \item{average_over}{\code{"observations"} counts each observation equally. \code{"clusters"} counts each cluster equally, whatever its
 size. The two differ if the effect is related to the size of the cluster.}

@@ -1,0 +1,295 @@
+---
+title: "Mixed models for survey data"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Mixed models for survey data}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.path = "survey-figs/", dev = "ragg_png", dpi = 110)
+source("figures.R"); library(turboglmm); suppressPackageStartupMessages(library(survey)); turboglmm_threads(1)
+study <- readRDS("../bench/results/survey.rds"); one <- study$one; nested <- study$nested
+bias <- function(design, n, method, term, d = 2) { r <- one[one$design == design & one$n %in% n & one$method == method & one$term == term, ]; sub("^-(0\\.0+)$", "\\1", formatC(mean(r$error), digits = d, format = "f")) }
+cover <- function(design, n, method, term) paste0(round(100 * mean(one$cover[one$design == design & one$n %in% n & one$method == method & one$term == term])), "%")
+```
+
+Many surveys select groups, such as schools or counties, and then individuals within the selected groups, and some groups and individuals are selected with a higher probability than others. The function `svyglmm()` fits a mixed model to such data. It uses the sampling weights at each stage of the design, and its standard errors use the strata and the primary sampling units. This vignette describes the estimator, the assumptions under which it estimates the parameters of the population model, and the situations in which it does not.
+
+| Setting | Recommendation |
+|:--|:--|
+| Selection depends only on variables in the model | Weights are not required, and `turboglmm()` typically gives smaller standard errors |
+| Selection of groups is related to the outcome, weights at each stage are available | `svyglmm()` with its default settings |
+| Selection within groups is related to the outcome | `svyglmm()` if many individuals are sampled from each group; in small groups the weights remove only a part of the bias |
+| A variable with a random slope determines the selection within groups, but the outcome does not | `svyglmm()` with `scaling = "by_slope"` for a categorical variable |
+| Only one overall weight per individual is available | `svyglmm()`, under the additional assumption that the fraction sampled from a group is unrelated to its random effects |
+| The question concerns averages in the population and not differences between groups | `survey::svyglm()` requires fewer assumptions |
+
+## A survey of students in schools
+
+We simulate a population of 1,200 schools in four regions. The outcome is whether a student passes an examination. The probability depends on family income and on tutoring, and both the average and the effect of tutoring differ between schools.
+
+```{r}
+set.seed(3)
+schools <- data.frame(school = 1:1200, region = rep(c("north", "east", "south", "west"), each = 300),
+                      quality = rnorm(1200, sd = 0.7), gain = rnorm(1200, 0.5, 0.5),
+                      size = sample(80:240, 1200, replace = TRUE))
+students <- schools[rep(1:1200, schools$size), ]
+students$income <- rnorm(nrow(students))
+students$tutoring <- rbinom(nrow(students), 1, 0.4)
+chance <- with(students, plogis(0.4 + 0.5 * income + gain * tutoring + quality))
+students$passed <- rbinom(nrow(students), 1, chance)
+```
+
+The survey selects about 40 schools in each region. Schools with low results are of particular interest, so they are selected with a higher probability. In each selected school 25 students are drawn at random. The sampling weight at each stage is the inverse of the selection probability.
+
+```{r}
+rate <- exp(-0.8 * schools$quality)
+schools$p_school <- 40 * rate / ave(rate, schools$region, FUN = sum)
+rows <- split(seq_len(nrow(students)), students$school)
+draw_survey <- function() {
+  sampled <- which(runif(1200) < schools$p_school)
+  pupils <- students[unlist(lapply(rows[sampled], sample, 25)), ]
+  pupils$w_school <- 1 / schools$p_school[pupils$school]
+  pupils$w_student <- pupils$size / 25
+  pupils
+}
+pupils <- draw_survey()
+```
+
+The design is declared with `svydesign()` from the *survey* package. The formula `ids` contains the sampling units of each stage, and `weights` contains one weight for each stage. The term `1` in `ids` stands for the individual observations.
+
+```{r}
+library(survey)
+design <- svydesign(ids = ~ school + 1, strata = ~ region,
+                    weights = ~ w_school + w_student, data = pupils)
+fit <- svyglmm(passed ~ income + tutoring + (1 + tutoring | school), design, family = binomial)
+summary(fit)
+```
+
+The last table shows the estimates with and without the weights. Without weights the intercept is lower, because schools with low results are overrepresented in the sample.
+
+Since the population is simulated, we can fit the same model to all `r count(nrow(students))` students and compare. A single survey is subject to sampling error, so we repeat the survey 200 times and average the estimates.
+
+```{r}
+model <- passed ~ income + tutoring + (1 + tutoring | school)
+population <- turboglmm(model, students, binomial)
+repeated <- replicate(200, {
+  d <- draw_survey()
+  design <- svydesign(ids = ~ school + 1, strata = ~ region,
+                      weights = ~ w_school + w_student, data = d)
+  weighted <- svyglmm(model, design, binomial)
+  limits <- confint(weighted)
+  covered <- limits[, 1] < fixef(population) & fixef(population) < limits[, 2]
+  cbind(weighted = fixef(weighted), unweighted = fixef(turboglmm(model, d, binomial)), covered)
+})
+round(cbind(population = fixef(population), apply(repeated, 1:2, mean)), 2)
+```
+
+The column `covered` contains the fraction of the surveys in which the 95% interval of `svyglmm()` includes the value for the population. In the first survey the weighted intercept is `r formatC((fixef(fit)[[1]] - fixef(population)[[1]]) / sqrt(vcov(fit)[1, 1]), digits = 1, format = "f")` standard errors above this value, and the average over the surveys agrees with it. The weights matter most for the intercept in this example. The selection of schools is related to their average result but not to the effects of income and tutoring, so the unweighted estimates of these two effects are affected little. A large difference between the two sets of estimates indicates that the selection is related to the outcome beyond the variables in the model, or that the model is not correct. In both cases the difference should be understood before either set of estimates is reported.
+
+The coefficients describe the association within schools, as in any mixed model. The function `average_effects()` averages predicted probabilities over the students and the random effects, and uses the sampling weights so that the average refers to the population of students.
+
+```{r}
+average_effects(fit, "tutoring")
+```
+
+## Weighted likelihood
+
+Let $y_{ij}$ be the outcome of individual $i$ in group $j$, with covariates $x_{ij}$, and let $b_j$ be the random effects of the group, which follow a normal distribution with density $\varphi(b;\Sigma)$. Group $j$ is selected with probability $\pi_j$, and individual $i$ is selected with probability $\pi_{i\mid j}$ if the group is. The weights are $w_j=1/\pi_j$ and $w_{i\mid j}=1/\pi_{i\mid j}$. The estimates maximize
+
+$$
+\ell_w=\sum_j w_j\,\log\int \exp\Big\{\sum_i w^*_{i\mid j}\,\log f(y_{ij}\mid x_{ij},b)\Big\}\,\varphi(b;\Sigma)\,db ,
+$$
+
+where the sums are over the sample and $w^*_{i\mid j}$ is a rescaled version of $w_{i\mid j}$. This estimator was studied by Asparouhov (2006) and Rabe-Hesketh and Skrondal (2006), among others. A weight of 2 for a group has the same effect as a second group with the same data. A weight of 2 for an individual has the same effect as a second individual in the group with the same outcome and covariates.
+
+This formula explains why the two weights are kept separate in the design. The product $w_jw_{i\mid j}$ is sufficient for a model without random effects. In a mixed model the weight of an individual is inside the integral and the weight of a group is outside of it, so the two have different effects.
+
+The weights of the groups lead to an estimator that is justified under general conditions. Let $\ell_j$ be the log likelihood of group $j$. The expected value of $\sum_j w_j\ell_j$ over the selection of the groups is the sum of $\ell_j$ over all groups in the population, because each group is included with probability $\pi_j$ and then multiplied by $1/\pi_j$. This holds even if the selection of the groups depends on their random effects.
+
+The weights of the individuals do not have this property. The logarithm of the integral is not a linear function of $w^*_{i\mid j}$, so its expected value over the selection of the individuals differs from the log likelihood of the complete group. The difference is small if many individuals are sampled from each group. In small groups it depends on the scale of the weights and on the reason for the unequal selection. The following two sections describe these two issues.
+
+## Scale of the weights within groups
+
+In a model without random effects, multiplication of all weights by a constant does not change the estimates. In a mixed model it does, because the sum of the weights in a group determines how much information the likelihood attributes to that group.
+
+A normal outcome with a random intercept shows the consequence. Let $\tau^2$ be the variance of the random intercept and $\sigma^2$ that of the residuals. Suppose that $n$ individuals are drawn at random from each group and that each has the weight $k$. If the weights are not rescaled, the estimated variance of the random intercept converges to
+
+$$
+\tau^2+\sigma^2\,\frac{k-1}{kn-1}
+$$
+
+as the number of groups increases. With $n=5$, $k=20$, and $\sigma^2=1$, the variance is too large by 0.19, although the selection of the individuals is completely random. The likelihood treats the data as 100 independent individuals per group. The mean residual of 5 individuals varies more than that of 100, and this additional variation is attributed to differences between groups.
+
+By default `svyglmm()` avoids this error by using weights whose sum is the effective sample size,
+
+$$
+w^*_{i\mid j}=w_{i\mid j}\,\frac{\sum_k w_{k\mid j}}{\sum_k w_{k\mid j}^2},\qquad \sum_i w^*_{i\mid j}=\frac{(\sum_i w_{i\mid j})^2}{\sum_i w_{i\mid j}^2}=n^{\text{eff}}_j .
+$$
+
+The reason for this choice is that a weighted mean of independent residuals has variance $\sigma^2/n^{\text{eff}}_j$, whereas the weighted likelihood assumes the variance $\sigma^2/\sum_iw^*_{i\mid j}$. The two are equal for this scale and for no other. If the outcome is normal, the only random effect is an intercept, and the selection of individuals is unrelated to the outcome given the covariates, the expected gradient of the weighted likelihood at the true parameters is then zero for groups of any size. For other outcomes the result holds approximately. The scale is that of method 1 of Pfeffermann et al. (1998). It follows from the formula that weights that are equal within each group are replaced by 1.
+
+The argument `scaling` provides three alternatives. With `"size"` the weights in a group sum to the number of sampled individuals, which is the other of the two scales that Carle (2009) compares. With `"by_slope"` they are scaled separately for each level of a categorical variable that has a random slope, which is described below. With `"none"` they are not rescaled, and this option is provided mainly for comparisons.
+
+## Selection related to the outcome
+
+We assessed the estimator in a simulation study with a binary outcome. Each of 500 data sets contains about 100 schools from a population of 1,500, and schools with a high random intercept are selected more often. The figure shows three kinds of selection within schools. In the first, the probabilities are unrelated to the outcome. In the second, students who pass are selected three times as often as others. In the third, schools are selected with probability proportional to their size, larger schools have better results, and the same number of students is taken from each.
+
+```{r bias, echo = FALSE, fig.width = 7.4, fig.height = 4.9, out.width = "100%", fig.cap = "", fig.alt = "Average error of the intercept and of the standard deviation of the random intercept against the number of students per school, for four estimators and three kinds of selection"}
+labels <- c(effective = "svyglmm, weights at both stages", size = "svyglmm, scaling = \"size\"", "one weight" = "svyglmm, one overall weight", unweighted = "turboglmm, unweighted")
+s <- one[one$design != "slope" & one$method %in% names(labels) & one$term %in% c("(Intercept)", "sd1"), ]
+a <- aggregate(s["error"], s[c("design", "n", "method", "term")], mean)
+a$method <- factor(labels[a$method], labels); a$design <- factor(c(unrelated = "Unrelated to the outcome", response = "Related to the outcome", size = "Proportional to school size")[a$design], c("Unrelated to the outcome", "Related to the outcome", "Proportional to school size"))
+a$term <- factor(ifelse(a$term == "sd1", "Between-school SD", "Intercept"), c("Intercept", "Between-school SD"))
+ggplot(a[order(a$method, decreasing = TRUE), ], aes(n, error, color = method, shape = method, linetype = method)) + geom_hline(yintercept = 0, color = "gray50", linewidth = 0.3) + geom_line(linewidth = 0.7) + geom_point(size = 2) +
+  facet_grid(term ~ design, scales = "free_y") + scale_x_log10("Students per school", breaks = c(5, 10, 20, 50)) + ylab("Average error of the estimate") +
+  scale_color_manual(values = c("#d1491b", "#d1491b", "#3f7fc4", "gray45")) + scale_linetype_manual(values = c("solid", "22", "solid", "solid")) + scale_shape_manual(values = c(16, 1, 17, 15)) + paper + theme(panel.spacing = unit(12, "pt")) + guides(color = guide_legend(nrow = 2))
+```
+
+If the selection within schools is unrelated to the outcome, `svyglmm()` has an average error of at most `r formatC(max(abs(tapply(one$error[one$design == "unrelated" & one$method == "effective"], one[one$design == "unrelated" & one$method == "effective", c("n", "term")], mean))), digits = 2, format = "f")` in each parameter, also with 5 students per school. The alternative `scaling = "size"` overestimates the standard deviation by `r bias("unrelated", 5, "size", "sd1")` in that case, and weights that are not rescaled overestimate it by `r bias("unrelated", 5, "none", "sd1")` (not shown).
+
+If the selection within schools is related to the outcome, the weights remove most of the error of the unweighted analysis but not all of it. The intercept has an average error of `r bias("response", 5, "effective", "(Intercept)")` with 5 students per school, `r bias("response", 20, "effective", "(Intercept)")` with 20, and `r bias("response", 50, "effective", "(Intercept)")` with 50. The 95% intervals for the intercept contained the true value in `r cover("response", 5, "effective", "(Intercept)")`, `r cover("response", 20, "effective", "(Intercept)")`, and `r cover("response", 50, "effective", "(Intercept)")` of the data sets. No choice of the scale removes this error. The coefficients of the covariates are much less affected: their average error was at most `r formatC(max(abs(tapply(one$error[one$design == "response" & one$method == "effective" & one$term %in% c("x", "z") & one$n >= 10], one[one$design == "response" & one$method == "effective" & one$term %in% c("x", "z") & one$n >= 10, c("n", "term")], mean, na.rm = TRUE))), digits = 2, format = "f")` with 10 or more students.
+
+For this reason `svyglmm()` tests whether the weights within groups are related to the residuals. A warning is given if the relation is strong and the groups have fewer than 50 observations on average. As an example, let students with low grades in the previous year be selected more often. These grades are related to the result, and the model does not contain them.
+
+```{r}
+draw_unequal <- function(rate, n) {
+  out <- do.call(rbind, lapply(rows[unique(pupils$school)], function(i) {
+    p <- pmin(1, n * rate[i] / sum(rate[i]))
+    cbind(students[i, ], w_student = 1 / p)[runif(length(i)) < p, ]
+  }))
+  out$w_school <- 1 / schools$p_school[out$school]
+  svydesign(ids = ~ school + 1, strata = ~ region,
+            weights = ~ w_school + w_student, data = out)
+}
+low_grade <- rbinom(nrow(students), 1, ifelse(students$passed == 1, 0.2, 0.6))
+related_design <- draw_unequal(ifelse(low_grade == 1, 4, 1), 12)
+related <- svyglmm(passed ~ income + tutoring + (1 | school), related_design, binomial)
+```
+
+One remedy is to include the variables that determine the selection in the model, here the grades of the previous year. The selection within schools is then unrelated to the outcome given the covariates. The coefficients have a different interpretation in this case, because they are adjusted for these variables.
+
+## Random slopes
+
+A random slope requires more of the weights than a random intercept does. Let $Z_j$ be the matrix of the variables with random effects in group $j$ and $W_j$ the diagonal matrix of the scaled weights. For a normal outcome, the weighted least squares estimate of the effects of one group has the variance $\sigma^2G_j^{-1}K_jG_j^{-1}$ around the true effects, with $G_j=Z_j^\top W_jZ_j$ and $K_j=Z_j^\top W_j^2Z_j$. The weighted likelihood assumes the variance $\sigma^2G_j^{-1}$. The two agree if $K_j=G_j$, and for a random intercept this equation holds with the default scale. With a random slope the equation has several components, and one scale per group cannot satisfy all of them in general.
+
+If the weights are unrelated to the variable with the random slope, the equation holds approximately and the default remains suitable. The difficulty arises if this variable determines the selection. In the example, suppose that students with tutoring are selected five times as often as others.
+
+```{r}
+oversampled <- draw_unequal(ifelse(students$tutoring == 1, 5, 1), 20)
+slopes <- svyglmm(passed ~ income + tutoring + (1 + tutoring | school), oversampled, binomial)
+```
+
+`svyglmm()` predicts the error from the difference between the two variances and gives a warning if it is large. In this situation the weights can be scaled separately for students with and without tutoring, so that the equation holds for each of the two. The function `compare_scaling()` fits the model with each available scale. The column for the population is added here for reference.
+
+```{r}
+scales <- compare_scaling(slopes)
+Sigma <- population$Sigma$school
+natural <- c(fixef(population), sqrt(diag(Sigma)), cov2cor(Sigma)[1, 2])
+round(cbind(scales, population = natural), 2)
+```
+
+```{r, include = FALSE}
+sl <- function(m, t, n = 10) bias("slope", n, m, t)
+```
+
+In 500 simulated data sets with this kind of selection and 10 students per school, the default overestimated the standard deviations of the random intercept and the random slope by `r sl("effective", "sd1")` and `r sl("effective", "sd2")`. With `scaling = "by_slope"` the average errors were `r sl("by_slope", "sd1")` and `r sl("by_slope", "sd2")`. The option `"by_slope"` is not the default because it can reduce or remove the differences between weights that correct for a selection related to the outcome. If the selection depends only on the variable with the random slope, all weights within groups become 1, which is appropriate because a selection that depends on a covariate of the model does not require weights.
+
+A further problem can occur with a random slope and is not visible in the data. If more individuals are sampled from groups in which the effect of a variable is large, the fixed effect of that variable is biased for each scale, since the weights are equal within groups and are rescaled to 1. The number of individuals sampled from a group should therefore not depend on anything that is related to the effect of interest in that group.
+
+## Data with one overall weight
+
+Public data files often contain only the product $w_{ij}=w_jw_{i\mid j}$, because the separate weights could reveal the identity of a group. The design then has one weight.
+
+```{r}
+overall <- svydesign(ids = ~ school, strata = ~ region,
+                     weights = ~ I(w_school * w_student), data = pupils)
+svyglmm(passed ~ income + tutoring + (1 + tutoring | school), overall, binomial)
+```
+
+The scaled weights within groups can still be computed, because the scale removes the factor $w_j$ that all individuals of a group share. The weight of the group is lost, and `svyglmm()` replaces it with the mean of the overall weights in the group. The sum of $w_{i\mid j}$ over the sampled individuals estimates the size $N_j$ of the group, so that
+
+$$
+\frac1{n_j}\sum_i w_{ij}=w_j\,\frac{\hat N_j}{n_j} .
+$$
+
+The mean is proportional to $w_j$ if the same fraction is sampled from each group. If the fraction differs between groups, it must be unrelated to their random effects.
+
+This assumption is violated in a common design, in which schools are selected with probability proportional to size and a fixed number of students is taken from each. All overall weights are then equal, although large schools are overrepresented. If size is related to the outcome, the error is as large as without weights, as the right panels of the figure show. The data contain no indication of the problem, so the documentation of the survey should be consulted. If the size of the groups is known, two remedies are available. The size can be included in the model, or the separate weights can be recovered, since $w_{i\mid j}=N_j/n_j$ if individuals are drawn at random within groups.
+
+In the middle panels the analysis with one weight has a smaller error for the intercept than the analysis with both. We do not interpret this as an advantage. Two errors of opposite sign offset each other partly in this design, and with 50 students per school the error of the analysis with one weight is the larger one.
+
+## Repeated measurements
+
+In a longitudinal survey the groups are persons, and the observations are repeated measurements. All measurements of a selected person are typically included, so there is no selection within groups, and the weight of the person is the only weight required. The assumption of the previous section holds in this case because the sampled fraction is 1 for each person. For persons selected within counties, the design and the model are
+
+```{r, eval = FALSE}
+design <- svydesign(ids = ~ county, strata = ~ state, weights = ~ person_weight, data = measurements)
+svyglmm(y ~ time + age + (1 + time | person), design)
+```
+
+The random effects describe differences between persons, and the counties enter the standard errors only. If persons leave the study, the missing measurements are treated as in any mixed model. Weights that differ between measurements of the same person, for example to adjust for dropout, are used as weights within groups.
+
+## Three or more levels
+
+Models can have several nested grouping factors, such as students in schools in districts, with a weight at each stage.
+
+```{r, eval = FALSE}
+design <- svydesign(ids = ~ district + school + 1, strata = ~ region,
+                    weights = ~ w_district + w_school + w_student, data = pupils)
+svyglmm(passed ~ income + (1 | district) + (1 | school), design, family = binomial)
+```
+
+```{r, include = FALSE}
+ne <- function(rel, term, what = "error", fam = "binomial") { r <- nested[nested$family == fam & nested$related == rel & nested$method == "effective" & nested$term == term, what]; if (what == "error") formatC(mean(r), digits = 2, format = "f") else paste0(round(100 * mean(r)), "%") }
+```
+
+The weighted likelihood has one integral for each level, and the weights of the schools within a district are inside the integral over the effects of the district. The properties described above therefore apply to the schools within a district as they do to the students within a school. In a simulation with 60 districts and about 6 schools in each, the average error of the intercept was `r ne(FALSE, "(Intercept)")` if the selection of the schools was unrelated to their random effects and `r ne(TRUE, "(Intercept)")` if it was related. The integrals are computed with the Laplace approximation in models with more than one grouping factor. If the number of observations per group is small and the outcome is binary, the variances can then be underestimated, as described in `vignette("accuracy")`.
+
+The grouping factors must be nested, and each group of the model must belong to one primary sampling unit. Crossed random effects are not available, because the weighted likelihood does not separate into independent contributions of the sampling units.
+
+## Standard errors and tests
+
+The usual standard errors of a mixed model are not valid with sampling weights, because a weight of 10 does not provide the information of 10 observations. `svyglmm()` uses the estimator
+
+$$
+\hat V=H^{-1}\Big\{\sum_h\frac{m_h}{m_h-1}\sum_{c=1}^{m_h}(s_{hc}-\bar s_h)(s_{hc}-\bar s_h)^\top\Big\}H^{-1},
+$$
+
+where $H$ is the negative Hessian of $\ell_w$, $s_{hc}$ is the contribution of primary sampling unit $c$ of stratum $h$ to the gradient, and $m_h$ is the number of these units in the stratum. This is the method that the *survey* package uses for other models. It allows for correlation of any form within primary sampling units. The primary sampling units are treated as if they had been drawn with replacement. If a large fraction of them is sampled, the standard errors are typically somewhat too large. Finite population corrections in the design are not used, because the parameters are those of the model that generated the population.
+
+Tests and intervals use the $t$ distribution, and the degrees of freedom are the number of primary sampling units minus the number of strata, as in the *survey* package. In the simulations with a selection unrelated to the outcome within schools, the 95% intervals contained the true coefficients in `r paste(range(round(100 * tapply(one$cover[one$design == "unrelated" & one$method == "effective" & !is.na(one$cover)], one[one$design == "unrelated" & one$method == "effective" & !is.na(one$cover), c("n", "term")], mean, na.rm = TRUE)), na.rm = TRUE), collapse = " to ")`% of the data sets with about 100 schools. With few primary sampling units the intervals can be too short.
+
+The weighted likelihood is not the likelihood of the sample. Likelihood ratio tests, AIC, and profile intervals are therefore not available, and the corresponding functions return an error. Wald tests are available through `test_effects()` and `anova()`.
+
+## Assumptions
+
+The estimates refer to the parameters of the mixed model that holds in the population. They are consistent as the number of sampled groups increases if the following conditions hold.
+
+1. The model is correct for the population, including the normal distribution of the random effects. If it is not, the estimates describe the best approximation in the sense of the weighted likelihood, and with rescaled weights this approximation depends on the scale.
+2. Each group and each individual has a positive selection probability, and the weights are the inverses of these probabilities.
+3. The selection of individuals within groups is unrelated to the outcome given the covariates, or many individuals are sampled from each group. The selection of the groups themselves may depend on their random effects.
+4. The number of individuals sampled from a group is unrelated to its random effects given the covariates.
+5. If only an overall weight is available, the fraction sampled from a group is unrelated to its random effects.
+
+Conditions 3 and 4 are important in particular for surveys with few individuals per group. The first part of condition 3 is assessed by the test described above, whereas conditions 4 and 5 cannot be verified with the sample alone.
+
+## Limitations
+
+Replicate weights and designs calibrated with `calibrate()` or `postStratify()` are not supported. A calibrated weight is not the product of one weight per stage. Such a weight can be supplied as one overall weight, but the standard errors do not account for the calibration.
+
+An alternative method maximizes a weighted sum of the likelihoods of all pairs of individuals within groups (Yi, Rao, and Li, 2016). It does not require many individuals per group if the selection is related to the outcome. It requires the probability that both individuals of a pair are selected. This method is not available in *turboglmm* and is implemented for linear mixed models in the R package *svylme*.
+
+## References
+
+Asparouhov, T. (2006). General multi-level modeling with sampling weights. *Communications in Statistics: Theory and Methods*, 35(3), 439-460.
+
+Carle, A. C. (2009). Fitting multilevel models in complex survey data with design weights: Recommendations. *BMC Medical Research Methodology*, 9, 49.
+
+Pfeffermann, D., Skinner, C. J., Holmes, D. J., Goldstein, H., and Rasbash, J. (1998). Weighting for unequal selection probabilities in multilevel models. *Journal of the Royal Statistical Society, Series B*, 60(1), 23-40.
+
+Rabe-Hesketh, S., and Skrondal, A. (2006). Multilevel modelling of complex survey data. *Journal of the Royal Statistical Society, Series A*, 169(4), 805-827.
+
+Yi, G. Y., Rao, J. N. K., and Li, H. (2016). A weighted composite likelihood approach for analysis of survey data under two-level models. *Statistica Sinica*, 26, 569-587.

@@ -163,6 +163,7 @@
 #'   inverse Gaussian, t, and Tweedie families. For the other families they are
 #'   frequency weights. Rows with a weight of zero do not affect the estimates and are not counted by `nobs()`,
 #'   but they have fitted values.
+#'   Sampling weights of a survey require [svyglmm()].
 #' @param offset Offset for the linear predictor. Terms of the form `offset()` in the
 #'   formula are also available.
 #' @param subset,na.action,contrasts As in [stats::glm()].
@@ -295,7 +296,8 @@ build_model <- function(spec, frame) {
             stop(sprintf("the grouping factor '%s' has a level for every observation, so its variance cannot be separated from the residual variance", t$name), call. = FALSE)
     }
     E <- engine_data(resp, off, fx$X, dp$X, if (is.null(zi)) NULL else zi$X, terms, spec$family, spec$prior,
-                     if (!is.null(spec$correlation)) function(lev) make_correlation(spec$correlation, frame, terms, lev))
+                     if (!is.null(spec$correlation)) function(lev) make_correlation(spec$correlation, frame, terms, lev), nested = !is.null(spec$survey))
+    if (!is.null(spec$survey)) E <- add_survey_weights(E, spec$survey)
     if (!is.null(spec$correlation) && any(resp$wt == 0)) stop("weights of zero cannot be used with 'correlation'; leave out these rows", call. = FALSE)
     c(E, list(resp = resp, offset = off, fx = fx, zi = zi, dp = dp, terms = terms, smooths = smooths))
 }
@@ -899,8 +901,9 @@ raw_ranef <- function(M, st) {
         t <- M$terms[[i]]; f <- M$tpos[[i]][1L]; col <- M$zpos[i]; fc <- M$factors[[f]]
         if (is_position(t)) { np <- np + 1L; b[[i]] <- matrix(st$position_b[[np]], ncol = 1L, dimnames = list(t$unit_names, t$names)); v[[i]] <- array(st$position_v[[np]], c(1L, 1L, length(t$unit_names)), list(t$names, t$names, t$unit_names)); next }
         U <- matrix(st$u[starts[f] + seq_len(fc$m * fc$K)], fc$m, fc$K, byrow = TRUE)
-        bi <- U[, seq_len(ncol(st$Lambda[[f]])), drop = FALSE] %*% t(st$Lambda[[f]]); idx <- col + seq_len(t$k)
         cv <- st$condvar[[f]]
+        if (!is.null(M$data$omega)) { o <- M$data$omega[starts[f] + (seq_len(fc$m) - 1L) * fc$K + 1L]; U <- U / sqrt(o); cv <- cv / rep(o, each = prod(dim(cv)[1:2])) } # see `omega` in engine.h
+        bi <- U[, seq_len(ncol(st$Lambda[[f]])), drop = FALSE] %*% t(st$Lambda[[f]]); idx <- col + seq_len(t$k)
         if (t$known) {
             bm <- matrix(bi[1L, idx], ncol = 1L, dimnames = list(t$levels, "(Intercept)"))
             vv <- array(diag(matrix(cv[idx, idx, 1L], t$k)), c(1L, 1L, t$k))

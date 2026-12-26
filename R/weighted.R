@@ -6,7 +6,7 @@
 weighted_table <- function(object, variable, values, compare, by, weights, target, over, se, cluster, cores, level, cluster_means = TRUE) {
     if (isTRUE(object$spec$prior$soft)) stop("balancing weights are not available for a fit with the penalty for separation", call. = FALSE)
     if (object$family$family == "cumulative") stop("balancing weights are not available for ordinal models", call. = FALSE)
-    no_iterative(object, "'balancing_weights'"); object <- refit_ml(object); R <- engine_of(object)$model$resp
+    no_survey(object, "'balancing_weights'"); no_iterative(object, "'balancing_weights'"); object <- refit_ml(object); R <- engine_of(object)$model$resp
     if (any(R$size != 1) || any(R$wt != 1)) stop("balancing weights need one row per subject and a model without 'weights'", call. = FALSE)
     data <- model_data(object); full <- original_data(object); if (is.null(full)) full <- data; n <- nrow(data); if (!variable %in% names(data)) stop("'variable' must be the name of one variable in the data", call. = FALSE)
     x <- data[[variable]]; if (is.null(values)) values <- if (is.factor(x)) levels(droplevels(x)) else sort(unique(x))

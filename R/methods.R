@@ -501,6 +501,7 @@ simulate.turboglmm <- function(object, nsim = 1L, seed = NULL, re.form = NA, ...
 #' @return A fitted model.
 #' @export
 refit_response <- function(object, newresp, hessian = object$control$hessian) {
+    no_survey(object, "refit_response()")
     frame <- object$frame
     frame[[1L]] <- newresp
     M <- engine_of(object)$model
@@ -529,7 +530,7 @@ print.turboglmm <- function(x, digits = max(3L, getOption("digits") - 3L), ...) 
 print_header <- function(x, tests = NULL) {
     linear <- exact_gaussian(x); mixed <- length(x$Sigma) > 0L
     meth <- paste0(if (linear) (if (mixed) "Linear mixed model" else "Linear model") else if (mixed) "Generalized linear mixed model" else "Generalized linear model", " fit by ",
-                   if (x$REML && (mixed || linear)) "REML" else "maximum likelihood",
+                   if (!is.null(x$survey)) "weighted maximum likelihood" else if (x$REML && (mixed || linear)) "REML" else "maximum likelihood",
                    if (mixed && !linear) paste0(" (", if (x$nAGQ > 1L) sprintf("Adaptive Gauss-Hermite Quadrature, nAGQ = %d", x$nAGQ) else if (isTRUE(x$corrected)) "second-order Laplace Approximation" else "Laplace Approximation", ")"),
                    if (!is.null(tests)) paste0(". ", tests), " ['turboglmm']")
     cat(strwrap(meth, exdent = 2L), sep = "\n")
@@ -539,6 +540,7 @@ print_header <- function(x, tests = NULL) {
     if (length(all.vars(x$spec$dispformula)) || any(x$component == "disp")) cat("Dispersion: ", deparse1(x$spec$dispformula), "\n", sep = "")
     if (!is.null(d <- x$call$data) && nchar(d <- deparse1(d)) < 60L) cat("   Data: ", d, "\n", sep = "")
     if (!is.null(w <- x$call$weights)) cat("Weights: ", deparse1(w), "\n", sep = "")
+    if (!is.null(x$survey)) return(print_design(x))
     cat("\n")
     if (linear && x$REML) cat("REML criterion at convergence: ", format(round(-2 * x$loglik, 1L), nsmall = 1L), "\n", sep = "")
     else { v <- c(AIC = stats::AIC(x), BIC = stats::BIC(x), logLik = x$loglik, "-2*log(L)" = -2 * x$loglik); print(noquote(c(formatC(v, format = "f", digits = 1L), df.resid = format(x$nused - x$npar))), right = TRUE) }
@@ -566,7 +568,7 @@ print_aux <- function(x, digits) {
     if (!length(x$Sigma) && nm == "gaussian" && length(d) == 1L) cat("\nResidual standard deviation: ", format(exp(d[[1L]] / 2), digits = digits), "\n", sep = "")
 }
 print_notes <- function(x) {
-    if (!is.null(x$robust)) cat(sprintf("\nStandard errors are robust, from %d clusters (%s).\n", x$robust$m, x$robust$cluster))
+    if (!is.null(x$survey)) print_survey_notes(x) else if (!is.null(x$robust)) cat(sprintf("\nStandard errors are robust, from %d clusters (%s).\n", x$robust$m, x$robust$cluster))
     if (is_iterative(x)) cat(sprintf("\nNote: fitted with the iterative solver and %d random vectors. The Monte Carlo error is at most %.3f standard errors for each estimate and %.2g for the log likelihood.\n", x$fit$probes, x$fit$mc_ratio, x$fit$mc_loglik))
     if (isTRUE(x$spec$prior$soft)) cat("\nNote: fitted with the penalty for separation; see turboglmm_prior().\n")
     if (any(x$singular)) cat("\nNote: a variance is estimated as zero, or a correlation as one, for: ", paste(unique(names(x$Sigma)[x$singular]), collapse = ", "), ". See check_fit().\n", sep = "")
@@ -638,7 +640,7 @@ coef.summary.turboglmm <- function(object, ...) if (length(object$coefficients) 
 #' @export
 print.summary.turboglmm <- function(x, digits = max(3L, getOption("digits") - 3L), signif.stars = getOption("show.signif.stars"), correlation = NULL, ...) {
     o <- x$object
-    print_header(o, if (length(o$coefficients) && (length(o$Sigma) || !is.null(o$spec$correlation))) switch(x$ddf, satterthwaite = "t-tests use Satterthwaite's method", "kenward-roger" = "t-tests and standard errors use the method of Kenward and Roger", "between-within" = "t-tests use between-within degrees of freedom", clusters = "t-tests use cluster-robust standard errors"))
+    print_header(o, if (length(o$coefficients) && (length(o$Sigma) || !is.null(o$spec$correlation))) switch(x$ddf, satterthwaite = "t-tests use Satterthwaite's method", "kenward-roger" = "t-tests and standard errors use the method of Kenward and Roger", "between-within" = "t-tests use between-within degrees of freedom", clusters = if (is.null(o$survey)) "t-tests use cluster-robust standard errors" else "t-tests use design-based standard errors"))
     if (!is.null(x$residuals)) { cat("\nScaled residuals:\n"); print(structure(zapsmall(stats::quantile(x$residuals, na.rm = TRUE), digits + 1L), names = c("Min", "1Q", "Median", "3Q", "Max")), digits = digits) }
     print_random(o, digits)
     ttl <- c(cond = "Fixed effects", zi = "Zero-inflation model (logit scale)", disp = "Dispersion model (log scale)", threshold = if (o$family$family == "ordbeta") "Cutpoints for 0 (lower) and 1 (upper)" else "Thresholds")
@@ -648,6 +650,7 @@ print.summary.turboglmm <- function(x, digits = max(3L, getOption("digits") - 3L
         else stats::printCoefmat(x$coefficients[[k]], digits = digits, signif.stars = signif.stars, has.Pvalue = TRUE, P.values = TRUE, cs.ind = 1:2, tst.ind = ncol(x$coefficients[[k]]) - 1L)
     }
     print_aux(o, digits)
+    if (!is.null(o$survey)) { print_unweighted(o, digits); if (is.null(correlation)) correlation <- FALSE }
     p <- sum(!is.na(o$coefficients)); if (is.null(correlation)) correlation <- p <= 10L
     if (correlation && p > 1L && !anyNA(V <- vcov_ddf(o, x$ddf))) {
         R <- stats::cov2cor(V); R <- matrix(format(round(R, 3L), nsmall = 3L), p); R[!lower.tri(R)] <- ""

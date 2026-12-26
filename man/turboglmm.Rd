@@ -45,7 +45,8 @@ available for all families with a dispersion parameter except the Tweedie family
 for a binomial proportion and divide the dispersion for the Gaussian, Gamma,
 inverse Gaussian, t, and Tweedie families. For the other families they are
 frequency weights. Rows with a weight of zero do not affect the estimates and are not counted by \code{nobs()},
-but they have fitted values.}
+but they have fitted values.
+Sampling weights of a survey require \code{\link[=svyglmm]{svyglmm()}}.}
 
 \item{offset}{Offset for the linear predictor. Terms of the form \code{offset()} in the
 formula are also available.}

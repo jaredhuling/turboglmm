@@ -105,6 +105,18 @@ struct Problem {
     double soft = 0;             // factor of the penalty in soft_penalty(), 0 for none
     double constant = 0;
     double extra_rows = 0;       // rows removed by compress_gaussian()
+    // Survey weights. With one grouping factor, `cw` holds the weight of each level, which
+    // multiplies the log of its integral in agq(); `wt` holds the weights within levels.
+    // With nested factors, ordered from the innermost to the outermost, `wt` holds the products
+    // of the weights of an observation at all stages, and `omega` the product of the weights of a level and
+    // of the levels that contain it, for each random effect. The columns of Z are divided by the square
+    // roots of omega. With u = sqrt(omega) v, the sum of the weighted log densities
+    //   sum_i wt_i l_i - sum_b omega_b |v_b|^2 / 2
+    // then has the form that find_mode() maximizes, and the Laplace approximation of the nested integrals
+    // differs only in the log determinant, sum_b omega_b log|D_b| for the pivots D_b of the
+    // block Cholesky decomposition of H. Its derivative is tr(M dH) with
+    // M = L^{-T} Omega L^{-1}, which replaces H^{-1} = L^{-T} L^{-1} in selected_inverse().
+    Vec cw, omega;
     int nthread = 1;
 };
 
@@ -338,6 +350,7 @@ public:
                 cj[k] = j; cpos[k] = static_cast<int>(r - rptr[j]);
             }
             if (P.solver == 2 && !P.fs.multi) iterative = true;
+            else if (P.omega.size() && F > 2) check_dense(); // the pivots must keep the order of the factors
             else if (P.solver == 1 || P.fs.multi) choose_storage();
             else {
                 try { choose_storage(); } catch (const std::runtime_error&) { iterative = true; }
@@ -351,7 +364,7 @@ public:
         u = Vec::Zero(q); beta = Vec::Zero(P.p);
         eta.resize(n); s.resize(n); w.resize(n); dw.resize(n);
         for (Index i = 0; i < P.y.size(); ++i) if (P.fs.fam != ORDINAL)
-            P.constant += data_constant(P.fs.fam, Obs{P.y[i], P.size[i], P.wt[i]});
+            P.constant += (P.cw.size() ? P.cw[P.fac[0].lev[i]] : 1) * data_constant(P.fs.fam, Obs{P.y[i], P.size[i], P.wt[i]}, P.fs.pseudo);
     }
 
     // Dense storage of S unless a sparse factor is clearly cheaper.
@@ -482,6 +495,7 @@ public:
                 for (Index j = b; j < e; ++j) if (!level_block(j, wt, ld[j])) ok = false;
             });
             if (!ok) return false;
+            if (P.omega.size()) for (int j = 0; j < m0; ++j) ld[j] *= P.omega[Index(j) * K0];
             logdet_u = ld.sum();
             if (q2 > 0) {
                 if (!schur(wt)) return false;
@@ -645,7 +659,7 @@ public:
                 for (Index c = b; c < e; ++c) schur_column(c, wt, S.data() + c * q2);
             });
             if (!dense_cholesky(S, threads())) return false;
-            const double ld = 2 * S.diagonal().array().log().sum();
+            const double ld = 2 * (P.omega.size() ? P.omega.tail(q2).dot(S.diagonal().array().log().matrix()) : S.diagonal().array().log().sum());
             if (!std::isfinite(ld)) return false;
             logdet_u += ld;
             return true;
@@ -665,11 +679,14 @@ public:
         if (sllt.info() != Eigen::Success) return false;
         const SpMat& L = sllt.matrixL().nestedExpression();
         double ld = 0;
-        for (Index c = 0; c < q2; ++c) ld += 2 * std::log(L.valuePtr()[L.outerIndexPtr()[c]]);
+        for (Index c = 0; c < q2; ++c) ld += 2 * pivot_weight(c) * std::log(L.valuePtr()[L.outerIndexPtr()[c]]);
         if (!std::isfinite(ld)) return false;
         logdet_u += ld;
         return true;
     }
+
+    // Weight of column c of the sparse factor of S.
+    double pivot_weight(Index c) const { return P.omega.size() ? P.omega[q0 + perm_(sllt.permutationPinv().indices(), static_cast<int>(c))] : 1; }
 
     // R <- H_uu^{-1} R, for a row-major q x p matrix.
     void solve_u(RMat& R) {
@@ -966,11 +983,13 @@ public:
         return kInf;
     }
 
-    // Selected inverse: blocks of H^{-1} for coefficients that share a row.
+    // Selected inverse: blocks of H^{-1}, or of M with the weights omega, for coefficients that share a row.
     void selected_inverse() {
         if (F == 0) return;
         if (q2 > 0) {
-            if (iterative) estimated_part(); else if (sparse) sparse_inverse(); else dense_inverse(S, Sinv, threads());
+            if (iterative) estimated_part(); else if (sparse) sparse_inverse(); else if (P.omega.size()) {
+                Mat Li = Mat::Identity(q2, q2); S.triangularView<Eigen::Lower>().solveInPlace(Li); Sinv.noalias() = Li.transpose() * P.omega.tail(q2).asDiagonal() * Li;
+            } else dense_inverse(S, Sinv, threads());
             // H20_j = -S^{-1}[R_j, R_j] V_j with V_j = W_j L_j^{-1}
             parallel_chunks(m0, chunk0(), threads(), [&](Index b, Index e, int) {
                 for (Index j = b; j < e; ++j) {
@@ -1021,6 +1040,7 @@ public:
                 if (K0 == 1) H(0, 0) = 1 / (L(0, 0) * L(0, 0));
                 else if (wide()) { dense_inverse(L, Li, threads()); H = Li; }
                 else { Li.setIdentity(); L.triangularView<Eigen::Lower>().solveInPlace(Li); H.noalias() = Li.transpose() * Li; }
+                if (P.omega.size()) H *= P.omega[j * K0];
                 const Index rj = rptr[j + 1] - rptr[j];
                 for (int c = 0; rj && c < K0; ++c) for (int r = 0; r < K0; ++r) {
                     const double *v = V_(j) + r * rj, *h = H20.data() + rptr[j] * K0 + c * rj;
@@ -1049,7 +1069,7 @@ public:
                 for (int m = op[c] + 1; m < op[c + 1]; ++m) { const int r = ip[m]; const double z = Zx[m]; add += z * lj[r]; y[r] += z * lc; }
                 y[c] += add;
             }
-            double diag = 1 / d;
+            double diag = pivot_weight(j) / d;
             for (int k = op[j] + 1; k < op[j + 1]; ++k) { const double z = -y[ip[k]] / d; Zx[k] = z; diag -= z * lx[k]; }
             Zx[op[j]] = diag / d;
             for (int k = op[j] + 1; k < op[j + 1]; ++k) {
@@ -1537,7 +1557,8 @@ public:
         const Vec tot = parallel_sum(m0, chunk0(), 1 + G2, node_threads(XN.cols()), [&](Index b, Index en, int, double* acc) {
             Mat U, x, Q, G(Kz, K); Vec lt; typedef Poly<4, 1> T1;
             for (Index j = b; j < en; ++j) {
-                acc[0] -= level_terms(j, base, XN, lw, U, lt, x);
+                const double cwj = P.cw.size() ? P.cw[j] : 1;
+                acc[0] -= cwj * level_terms(j, base, XN, lw, U, lt, x);
                 if (!std::isfinite(acc[0])) continue;
                 if (lt.maxCoeff() > std::max(0.8, 0.5 * (1 + most[j]))) { acc[0] = kInf; continue; }
                 if (!grad) continue;
@@ -1556,6 +1577,7 @@ public:
                     const double* z = P.fac[0].Z.data() + ((o0 + i) * R + d) * Kz;
                     for (int c = 0; c < K; ++c) for (int r = 0; r < Kz; ++r) G(r, c) += z[r] * Q(i * D + d, c);
                 }
+                if (P.cw.size()) { G *= cwj; zrow.segment(o0 * R, nj * D) *= cwj; for (int k = 0; k < 3; ++k) if (a[k].size()) arow[k].segment(o0, nj) *= cwj; }
                 Eigen::Map<Mat>(acc + 1, Kz, K) += G;
                 if (by_level) by_level->col(j) = Eigen::Map<const Vec>(G.data(), G2);
             }
@@ -1621,7 +1643,8 @@ public:
                 }
                 double mx = -kInf; for (Index g = 0; g < npt; ++g) if (lt[g] > mx) mx = lt[g];
                 double sm = 0; for (Index g = 0; g < npt; ++g) { lt[g] = lt[g] > -kInf ? std::exp(lt[g] - mx) : 0; sm += lt[g]; }
-                acc[0] += -(mx + std::log(sm)) + L.diagonal().array().log().sum();
+                const double cwj = P.cw.size() ? P.cw[j] : 1;
+                acc[0] += cwj * (-(mx + std::log(sm)) + L.diagonal().array().log().sum());
                 if (post_mean) {
                     const Vec w1 = lt / sm; const Vec mu = U * w1; post_mean->col(j) = mu;
                     const Mat dev = U.colwise() - mu; Eigen::Map<Mat>(post_cov->data() + j * G2, K, K).noalias() = dev * w1.asDiagonal() * dev.transpose();
@@ -1652,6 +1675,7 @@ public:
                 At.noalias() += dj * uh.transpose(); At.noalias() += sm0 * qv.transpose();
                 At.noalias() -= Sg * (lt.asDiagonal() * U.transpose());
                 G.noalias() = Z.transpose() * At;
+                if (P.cw.size()) { G *= cwj; zrow.segment(r0, nj) *= cwj; for (int k = 0; k < 3; ++k) if (aux[k]) arow[k].segment(r0, nj) *= cwj; }
                 Eigen::Map<Mat>(acc + 1, Kz, K) += G;
                 if (by_level) by_level->col(j) = Eigen::Map<const Vec>(G.data(), Gz);
             }

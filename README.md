@@ -129,6 +129,7 @@ The following vignettes provide further guidance.
 | `vignette("turboglmm")` | Introduction: tests with few groups, effects on the probability scale, crossed random effects, smooth terms |
 | `vignette("coming-from-lme4")` | Corresponding calls in *lme4* and *glmmTMB*, and the reasons that results can differ |
 | `vignette("treatment-effects")` | Treatment effects, with balancing weights for treatments that were not randomized |
+| `vignette("survey-weights")` | Mixed models for survey data: the weighted likelihood, its assumptions, and when it is not accurate |
 | `vignette("troubleshooting")` | Messages about a fit, their causes, and remedies |
 | `vignette("speed")` | Computing time and memory in comparison with *glmmTMB* and *lme4*, and settings for large data |
 | `vignette("accuracy")` | How often the maximum is found, the accuracy of the approximations, and error rates of tests |
@@ -148,6 +149,7 @@ The following vignettes provide further guidance.
 | Tests of terms and contrasts | `test_effects()`: Wald tests with small-sample degrees of freedom (Satterthwaite or Kenward-Roger for Gaussian models, between-within for others), likelihood ratio, score, and parametric bootstrap tests, and a sign-flip score test that does not require the variances and correlations to be correct |
 | Effect sizes | `average_effects()`: risk differences, risk ratios, odds ratios, and slopes for a population, with standard errors |
 | Treatments that were not randomized | `average_effects()` with `balancing_weights`, an augmented inverse probability weighted (AIPW) estimator, which requires that either the model or the weights are correct and adjusts for unmeasured differences between clusters when treatment varies within them |
+| Survey data | `svyglmm()`: sampling weights at each stage of a design from `survey::svydesign()`, for nested random intercepts and slopes, with standard errors that use the strata and the primary sampling units |
 | Tests of random effects | `test_random()`, with a reference distribution that accounts for the boundary at zero |
 | Intervals and standard errors | Wald, profile likelihood (including standard deviations and correlations), and bootstrap intervals; cluster-robust standard errors |
 | Predictions and assessment | Conditional and marginal predictions with standard errors, simulation, quantile residuals, and diagnostic plots |

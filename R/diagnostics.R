@@ -41,6 +41,7 @@ NULL
 #' @importFrom stats influence
 #' @export
 influence.turboglmm <- function(model, group = NULL, cores = 1L, ...) {
+    no_survey(model, "influence()")
     if (isTRUE(model$corrected)) stop("influence() is not available after correct_laplace()", call. = FALSE)
     b <- model$coefficients; b <- b[!is.na(b)]; if (!length(b)) stop("the model has no fixed effects", call. = FALSE)
     g <- cluster_ids(model, group, independent = FALSE); id <- as.integer(g$f); m <- g$m
@@ -94,7 +95,7 @@ dfbetas.turboglmm_influence <- function(model, ...) sweep(dfbeta.turboglmm_influ
 #' @importFrom stats hatvalues
 #' @export
 hatvalues.turboglmm <- function(model, ...) {
-    no_iterative(model, "hatvalues()"); no_correlation(model, "hatvalues()")
+    no_survey(model, "hatvalues()"); no_iterative(model, "hatvalues()"); no_correlation(model, "hatvalues()")
     if (several_predictors(model)) stop("leverages are not available for models with random effects in the zero-inflation or dispersion model", call. = FALSE)
     M <- engine_of(model)$model; n <- model$nobs; i <- row_info(model); bn <- names(model$coefficients)[!is.na(model$coefficients)]
     X <- M$fx$X[, bn, drop = FALSE]

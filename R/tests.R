@@ -63,12 +63,12 @@ test_effects <- function(object, terms = NULL, contrast = NULL, null = 0, method
     stopifnot(inherits(object, "turboglmm")); method <- match.arg(method); ddf <- match.arg(ddf, ddf_choices)
     if (isTRUE(object$corrected) && method != "wald") stop("after correct_laplace() only method = \"wald\" is available", call. = FALSE)
     h <- hypotheses_of(object, terms, contrast, null, joint)
-    if (method != "wald") object <- refit_ml(object)
+    if (method != "wald") { no_survey(object, sprintf("method = \"%s\"", method)); object <- refit_ml(object) }
     if (method == "flip") { no_iterative(object, "method = \"flip\""); cl <- cluster_ids(object, cluster) }
     out <- lapply(h, function(k) switch(method, wald = wald_test(object, k, ddf, all(vapply(h, function(z) nrow(z$L) == 1L, TRUE))), lr = lr_test(object, k), score = score_test(object, k),
         flip = with_seed(seed, flip_test(object, k, cl, nsim)), bootstrap = with_seed(seed, boot_test(object, k, nsim, cores))))
     tab <- do.call(rbind, out); rownames(tab) <- make.unique(names(h))
-    structure(tab, method = switch(method, wald = paste0("Wald test", if (!is.null(object$robust)) " with cluster-robust standard errors"), lr = "Likelihood ratio test", score = "Score test",
+    structure(tab, method = switch(method, wald = paste0("Wald test", if (!is.null(object$survey)) " with design-based standard errors" else if (!is.null(object$robust)) " with cluster-robust standard errors"), lr = "Likelihood ratio test", score = "Score test",
                                    flip = sprintf("Sign-flip score test, %d clusters (%s)", cl$m, cl$label), bootstrap = sprintf("Likelihood ratio test with parametric bootstrap, %d samples", nsim)),
               hypotheses = lapply(h, `[[`, "text"), class = c("turboglmm_test", "data.frame"))
 }
@@ -228,7 +228,7 @@ boot_test <- function(object, h, nsim, cores) {
 #' test_random(turboglmm(y ~ x + (1 + x | id), d))
 #' @export
 test_random <- function(object, method = c("mixture", "bootstrap"), nsim = 999L, cores = 1L, seed = 1L) {
-    stopifnot(inherits(object, "turboglmm")); method <- match.arg(method); bars <- object$spec$bars
+    stopifnot(inherits(object, "turboglmm")); no_survey(object, "test_random()"); method <- match.arg(method); bars <- object$spec$bars
     if (isTRUE(object$corrected)) stop("test_random() is not available after correct_laplace()", call. = FALSE)
     if (isTRUE(object$spec$prior$soft)) object <- refit_ml(object)
     use <- which(vapply(bars, function(b) term_part(b) == "cond", TRUE)); if (!length(use)) stop("the main formula has no random effects", call. = FALSE)

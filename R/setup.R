@@ -261,7 +261,7 @@ check_support <- function(resp, name, zi) {
 
 # ---- everything the compiled engine needs -----------------------------------
 
-engine_data <- function(resp, offset, X, Xdisp, Xzi, terms, family, prior, correlation = NULL) {
+engine_data <- function(resp, offset, X, Xdisp, Xzi, terms, family, prior, correlation = NULL, nested = FALSE) {
     name <- family$family; tab <- family_table[[name]]
     ordinal <- name == "cumulative"
     n <- length(resp$y); use <- used_rows(resp)
@@ -287,7 +287,7 @@ engine_data <- function(resp, offset, X, Xdisp, Xzi, terms, family, prior, corre
         # eliminate first the factor that leaves the cheapest remaining problem
         m <- vapply(factors, `[[`, 1L, "m"); K <- vapply(factors, `[[`, 1L, "K")
         cost <- m * K^3 + (sum(m * K) - m * K)^3 + 5 * n * (sum(K) - K)^2
-        ord <- c(which.min(cost), setdiff(order(-m * K), which.min(cost)))
+        ord <- if (nested) order(-m) else c(which.min(cost), setdiff(order(-m * K), which.min(cost))) # with survey weights, from the innermost factor to the outermost
         factors <- factors[ord]
         perm <- order(factors[[1L]]$lev)
     } else perm <- seq_len(n)

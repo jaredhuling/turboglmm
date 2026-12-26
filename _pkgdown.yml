@@ -14,6 +14,7 @@ articles:
   contents:
   - coming-from-lme4
   - treatment-effects
+  - survey-weights
   - troubleshooting
 - title: Computing time and accuracy
   navbar: Computing time and accuracy
@@ -28,6 +29,11 @@ reference:
   - turboglmm_families
   - turboglmm_many
   - refit_response
+- title: Survey data
+  desc: Sampling weights at each stage of a design from the survey package, with design-based standard errors.
+  contents:
+  - svyglmm
+  - compare_scaling
 - title: Estimates and predictions
   contents:
   - summary.turboglmm

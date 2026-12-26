@@ -62,6 +62,8 @@ SEXP engine_new_cpp(List data, bool compress = false) {
     P.beta_prec = as<double>(data["beta_prec"]); P.beta_pen = as<Vec>(data["beta_pen"]);
     P.cov_shape = as<double>(data["cov_shape"]);
     if (data.containsElementNamed("soft")) P.soft = as<double>(data["soft"]);
+    if (data.containsElementNamed("cw")) { P.cw = as<Vec>(data["cw"]); P.fs.pseudo = true; }
+    if (data.containsElementNamed("omega")) { P.omega = as<Vec>(data["omega"]); P.fs.pseudo = true; }
     List fac = data["factors"]; std::vector<std::vector<int>> part;
     if (data.containsElementNamed("parts")) P.parts = as<std::vector<int>>(data["parts"]);
     for (int f = 0; f < fac.size(); ++f) {
@@ -89,6 +91,11 @@ SEXP engine_new_cpp(List data, bool compress = false) {
             E->pt.push_back(std::move(q));
         }
     }
+    if (P.omega.size()) { // see `omega` in engine.h
+        Index at = 0;
+        for (Factor& h : P.fac) { for (Index i = 0; i < P.n; ++i) h.Z.row(i) /= std::sqrt(P.omega[at + Index(h.lev[i]) * h.K]); at += Index(h.m) * h.K; }
+        if (P.omega.size() != at) Rcpp::stop("wrong number of weights");
+    }
     // Threads only pay off when one pass over the data is not trivial.
     double work = 0; for (auto& f : P.fac) work += double(P.n) * f.K * f.K;
     work += double(P.n) * (4 + P.p);
@@ -96,7 +103,7 @@ SEXP engine_new_cpp(List data, bool compress = false) {
     if (data.containsElementNamed("correlation")) {
         List c = data["correlation"];
         E->init_correlation(as<int>(c["type"]), as<int>(c["k"]), as<std::vector<int>>(c["ptr"]), as<Mat>(c["pos"]), as<std::vector<int>>(c["pattern"]));
-    } else if (compress) compress_gaussian(P, P.nthread);
+    } else if (compress && !P.fs.pseudo) compress_gaussian(P, P.nthread);
     E->init();
     return Rcpp::XPtr<Engine>(E.release(), true);
 }
@@ -498,7 +505,7 @@ Mat engine_scores_cpp(SEXP ptr, Vec psi, Vec node, Vec lweight, Rcpp::IntegerVec
     if (Index(cl.size()) != E.P.nobs) Rcpp::stop("'cluster' has the wrong length");
     for (int c : cl) if (c < 0 || c >= m) Rcpp::stop("'cluster' is out of range");
     Mat G;
-    if (node.size() > 1) {
+    if (node.size() > 1 || E.P.cw.size()) {
         if (E.F != 1) Rcpp::stop("quadrature needs one grouping factor");
         const UseQuadrature q(E, node, lweight); Vec g; Mat L; if (E.P.fs.multi) E.agq_frozen(psi, &g, &L); else E.agq(psi, &g, &L);
         G = Mat::Zero(L.rows(), m); for (Index j = 0; j < E.m0; ++j) G.col(cl[E.ptr0[j] / E.P.nrow]) += L.col(j);

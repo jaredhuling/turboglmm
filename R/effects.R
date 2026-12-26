@@ -50,7 +50,8 @@
 #' @param balancing_weights Optional weights that balance the covariates between treatment groups, for a treatment that was not randomized: a numeric vector with
 #'   one value for each row, a `weightit` object from the WeightIt package, or a function that computes either from a data frame.
 #'   See the section on balancing weights.
-#' @param average_weights Optional weights that define the population over which to average, one for each row.
+#' @param average_weights Optional weights that define the population over which to average, one for each row. For a model from [svyglmm()], the default is the
+#'   sampling weights.
 #' @param average_over `"observations"` counts each observation equally. `"clusters"` counts each cluster equally, whatever its
 #'   size. The two differ if the effect is related to the size of the cluster.
 #' @param se With `balancing_weights`, the method for standard errors. `"jackknife"` repeats the calculation without each cluster in turn, and `"robust"` uses
@@ -90,6 +91,7 @@ average_any <- function(object, variable, values, compare, by, newdata, w, targe
     dots <- list(...)
     if ("weights" %in% names(dots)) stop("use 'balancing_weights' for weights that balance the treatment groups, such as inverse probability weights, or 'average_weights' for weights that define the population to average over", call. = FALSE)
     if (length(dots)) stop("unused argument: ", paste(names(dots), collapse = ", "), call. = FALSE)
+    if (inherits(object, "svyglmm") && is.null(target) && is.null(newdata)) target <- weights(object) # the population that the sample represents
     if (is.null(w)) {
         if (over == "clusters") { if (!is.null(newdata)) stop("average_over = \"clusters\" is not available with 'newdata'", call. = FALSE); f <- cluster_ids(object, cluster)$f; target <- (if (is.null(target)) 1 else target) / tabulate(as.integer(f))[as.integer(f)] }
         return(average_table(object, variable, values, compare, by, newdata, target, marginal, level))
@@ -167,7 +169,7 @@ model_data <- function(object) {
 }
 # All variables of the data given to turboglmm(), for the rows used in the fit; NULL if they cannot be found.
 original_data <- function(object) {
-    d <- tryCatch(as.data.frame(eval(object$call$data, environment(object$formula))), error = function(e) NULL); i <- match(rownames(object$frame), rownames(d))
+    d <- if (inherits(object, "svyglmm")) object$survey$design$variables else tryCatch(as.data.frame(eval(object$call$data, environment(object$formula))), error = function(e) NULL); i <- match(rownames(object$frame), rownames(d))
     if (is.null(d) || !ncol(d) || anyNA(i)) NULL else d[i, , drop = FALSE]
 }
 # Smallest degrees of freedom among the coefficients that involve the variable.
