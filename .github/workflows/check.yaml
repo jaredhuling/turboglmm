@@ -51,6 +51,13 @@ jobs:
         with:
           dependencies: ${{ matrix.config.deps || '"all"' }}
           extra-packages: any::rcmdcheck, any::testthat
+      # Many Macs with R have no Fortran compiler. The package needs none, so the check builds it
+      # with R's Fortran libraries replaced by one that does not exist. Linking to them would fail.
+      - name: Make the Fortran libraries unavailable
+        if: runner.os != 'Windows'
+        run: |
+          mkdir -p ~/.R
+          echo 'FLIBS = -lfortran_not_installed' >> ~/.R/Makevars
       - uses: r-lib/actions/check-r-package@v2
         with:
           args: ${{ matrix.config.args || 'c("--no-manual", "--as-cran")' }}
