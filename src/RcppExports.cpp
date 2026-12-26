@@ -346,14 +346,15 @@ BEGIN_RCPP
 END_RCPP
 }
 // cov_npar_cpp
-int cov_npar_cpp(int type, int k);
-RcppExport SEXP _turboglmm_cov_npar_cpp(SEXP typeSEXP, SEXP kSEXP) {
+int cov_npar_cpp(int type, int k, Mat extra);
+RcppExport SEXP _turboglmm_cov_npar_cpp(SEXP typeSEXP, SEXP kSEXP, SEXP extraSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
     Rcpp::traits::input_parameter< int >::type type(typeSEXP);
     Rcpp::traits::input_parameter< int >::type k(kSEXP);
-    rcpp_result_gen = Rcpp::wrap(cov_npar_cpp(type, k));
+    Rcpp::traits::input_parameter< Mat >::type extra(extraSEXP);
+    rcpp_result_gen = Rcpp::wrap(cov_npar_cpp(type, k, extra));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -424,14 +425,16 @@ static const R_CallMethodDef CallEntries[] = {
     {"_turboglmm_engine_newrow_cpp", (DL_FUNC) &_turboglmm_engine_newrow_cpp, 3},
     {"_turboglmm_family_eval_cpp", (DL_FUNC) &_turboglmm_family_eval_cpp, 9},
     {"_turboglmm_cov_build_cpp", (DL_FUNC) &_turboglmm_cov_build_cpp, 5},
-    {"_turboglmm_cov_npar_cpp", (DL_FUNC) &_turboglmm_cov_npar_cpp, 2},
+    {"_turboglmm_cov_npar_cpp", (DL_FUNC) &_turboglmm_cov_npar_cpp, 3},
     {"_turboglmm_kernel_cpp", (DL_FUNC) &_turboglmm_kernel_cpp, 2},
     {"_turboglmm_nearest_cpp", (DL_FUNC) &_turboglmm_nearest_cpp, 1},
     {"_turboglmm_kr_matrices_cpp", (DL_FUNC) &_turboglmm_kr_matrices_cpp, 7},
     {NULL, NULL, 0}
 };
 
+void turboglmm_force_symbols(DllInfo* dll);
 RcppExport void R_init_turboglmm(DllInfo *dll) {
     R_registerRoutines(dll, NULL, CallEntries, NULL, NULL);
     R_useDynamicSymbols(dll, FALSE);
+    turboglmm_force_symbols(dll);
 }

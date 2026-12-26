@@ -2,7 +2,8 @@
 #define TURBOGLMM_COVSTRUCT_H
 // Covariance structures. A random-effects term with k coefficients per level has
 // covariance Lambda Lambda', where the lower triangular k x k matrix Lambda is a
-// smooth function of unconstrained parameters.
+// smooth function of unconstrained parameters. For a reduced-rank term (RR), Lambda is k x d with d < k
+// and zeros above the diagonal, so the k coefficients of a level depend on d random effects.
 //
 // Standard deviations of us, diag, homdiag and of the structures with one common
 // standard deviation are signed: Lambda and -Lambda give the same model, so a
@@ -16,13 +17,15 @@
 
 namespace fgmm {
 
-enum Cov { US = 0, DIAG, HOMDIAG, CS, HOMCS, AR1, HETAR1, TOEP, HOMTOEP, EXPO, GAUS, FIXED, POSITION };
+enum Cov { US = 0, DIAG, HOMDIAG, CS, HOMCS, AR1, HETAR1, TOEP, HOMTOEP, EXPO, GAUS, FIXED, POSITION, RR };
 
 struct CovTerm {
     int type = US, k = 1;
     int factor = 0, col = 0;  // position inside the factor block
+    int zcol = 0;             // first column of the design; differs from col after a reduced-rank term
     int start = 0;            // first parameter in theta
-    Eigen::MatrixXd extra;    // distances (EXPO, GAUS) or fixed Cholesky factor (FIXED)
+    Eigen::MatrixXd extra;    // distances (EXPO, GAUS), fixed Cholesky factor (FIXED), or the rank (RR)
+    int rank() const { return type == RR ? static_cast<int>(extra(0, 0)) : k; } // columns of Lambda
 
     int npar() const {
         switch (type) {
@@ -34,6 +37,7 @@ struct CovTerm {
         case TOEP: return k + (k - 1);
         case HOMTOEP: return 1 + (k - 1);
         case EXPO: case GAUS: case POSITION: return 2; // for POSITION see position.h
+        case RR: { const int d = rank(); return k * d - d * (d - 1) / 2; }
         }
         return 0;
     }
@@ -41,10 +45,10 @@ struct CovTerm {
 
     template <class S> bool build(const S* th, Eigen::Matrix<S, Eigen::Dynamic, Eigen::Dynamic>& L) const {
         typedef Eigen::Matrix<S, Eigen::Dynamic, Eigen::Dynamic> Mat;
-        L = Mat::Zero(k, k);
-        if (type == US) {
+        const int d = rank(); L = Mat::Zero(k, d);
+        if (type == US || type == RR) {
             int m = 0;
-            for (int c = 0; c < k; ++c) for (int r = c; r < k; ++r) L(r, c) = th[m++];
+            for (int c = 0; c < d; ++c) for (int r = c; r < k; ++r) L(r, c) = th[m++];
             return true;
         }
         if (type == DIAG) { for (int c = 0; c < k; ++c) L(c, c) = th[c]; return true; }
@@ -109,9 +113,9 @@ struct CovTerm {
     // Adds sum_{rc} G(r, c) dLambda(r, c) / d theta_m to grad[m].
     void chain(const double* th, const Eigen::MatrixXd& G, double* grad) const {
         if (type == POSITION) return;
-        if (type == US) {
+        if (type == US || type == RR) {
             int m = 0;
-            for (int c = 0; c < k; ++c) for (int r = c; r < k; ++r) grad[m++] += G(r, c);
+            for (int c = 0; c < rank(); ++c) for (int r = c; r < k; ++r) grad[m++] += G(r, c);
             return;
         }
         if (type == DIAG) { for (int c = 0; c < k; ++c) grad[c] += G(c, c); return; }

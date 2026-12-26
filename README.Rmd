@@ -77,6 +77,7 @@ The following vignettes provide further guidance.
 | Response distributions | Gaussian, t, binomial, beta-binomial, beta, ordered beta for proportions that include 0 and 1, Poisson, negative binomial (two forms), zero-truncated counts, Gamma, lognormal, inverse Gaussian, Tweedie, and ordinal |
 | Random effects | Nested, crossed, and multivariate, with unstructured, diagonal, compound symmetric, autoregressive, and Toeplitz covariance matrices, or a known covariance between levels (`cov`) |
 | Processes in time and space | For all response distributions, random effects at irregular times or spatial coordinates with exponential, squared-exponential, or Matérn correlation, such as `exp(time \| id)` and `mat(x + y \| 1)`, with predictions at new times and locations |
+| Many correlated coefficients | Reduced-rank covariance matrices such as `rr(0 + species \| site, d = 2)`, for the joint analysis of many species, items, or outcomes, with loadings and scores from `latent_factors()` |
 | Correlated residuals | For Gaussian models, `correlation` with autoregressive, exponential, squared-exponential, Matérn, compound symmetric, Toeplitz, and unstructured correlation, for repeated measures, irregular times, and spatial coordinates |
 | Excess zeros and unequal dispersion | Separate models for the zero-inflation probability (`ziformula`) and the dispersion (`dispformula`), each with fixed and random effects |
 | Nonlinear covariate effects | The smooth terms `s()` and `t2()` of *mgcv* |

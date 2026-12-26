@@ -1,6 +1,8 @@
 cov_codes <- c(us = 0L, diag = 1L, homdiag = 2L, cs = 3L, homcs = 4L, ar1 = 5L, hetar1 = 6L,
-               toep = 7L, homtoep = 8L, exp = 9L, gau = 10L, fixed = 11L, position = 12L)
-re_specials <- c("us", "diag", "homdiag", "cs", "homcs", "ar1", "hetar1", "toep", "homtoep", "exp", "gau", "mat")
+               toep = 7L, homtoep = 8L, exp = 9L, gau = 10L, fixed = 11L, position = 12L, rr = 13L)
+re_specials <- c("us", "diag", "homdiag", "cs", "homcs", "ar1", "hetar1", "toep", "homtoep", "exp", "gau", "mat", "rr")
+# Columns of the design of a term, and internal random effects per level. They differ for reduced-rank terms.
+term_rank <- function(t) if (identical(t$type, "rr")) t$rank else t$k
 
 # ---- formula handling -------------------------------------------------------
 
@@ -19,9 +21,16 @@ parse_formula <- function(formula) {
         if (isTRUE(eval(args$hom)) && type %in% c("cs", "ar1", "toep", "diag")) type <- paste0("hom", type)
         if (identical(eval(args$hom), FALSE) && type == "ar1") type <- "hetar1"
         type <- sub("^homar1$", "ar1", type)
-        list(lhs = b[[2L]], group = b[[3L]], type = type, nu = eval(args$nu, environment(formula)), name = if (is.numeric(b[[3L]])) "all" else deparse1(b[[3L]]), label = deparse1(b[[2L]]), env = environment(formula))
+        list(lhs = b[[2L]], group = b[[3L]], type = type, nu = eval(args$nu, environment(formula)), rank = if (type == "rr") rank_argument(args, environment(formula)), name = if (is.numeric(b[[3L]])) "all" else deparse1(b[[3L]]), label = deparse1(b[[2L]]), env = environment(formula))
     })
     list(fixed = fixed, bars = bars)
+}
+
+# The rank in rr(0 + species | site, d = 2) or rr(0 + species | site, 2).
+rank_argument <- function(args, env) {
+    d <- if (!is.null(args$d)) args$d else if (length(args) && (is.null(names(args)) || !nzchar(names(args)[1L]))) args[[1L]] else 2
+    d <- eval(d, env); if (!is.numeric(d) || length(d) != 1L || is.na(d) || d < 1 || d != round(d)) stop("the rank 'd' of rr() must be a positive whole number", call. = FALSE)
+    as.integer(d)
 }
 
 # Terms with a constant as the group, such as exp(x + y | 1), are dropped without a message by
@@ -134,6 +143,12 @@ make_terms <- function(bars, data, cov = NULL) {
         if (k == 0L) stop(sprintf("the random-effects term (%s | %s) has no coefficients", b$label, b$name), call. = FALSE)
         extra <- matrix(0, 0L, 0L)
         names_k <- colnames(Z)
+        if (type == "rr") {
+            if (b$rank > k) stop(sprintf("rr(%s | %s) has %d coefficient%s, so its rank 'd' can be at most %d", b$label, b$name, k, if (k > 1L) "s" else "", k), call. = FALSE)
+            if (b$rank >= nlevels(g)) stop(sprintf("the rank of rr(%s | %s) must be smaller than the number of levels of '%s', which is %d", b$label, b$name, b$name, nlevels(g)), call. = FALSE)
+            if (any(colSums(Z != 0) == 0)) stop(sprintf("some coefficients of rr(%s | %s) do not occur in the data: %s", b$label, b$name, paste(names_k[colSums(Z != 0) == 0], collapse = ", ")), call. = FALSE)
+            if (k > 1L) extra <- matrix(as.numeric(b$rank))
+        }
         if (k == 1L) type <- "us"
         if (type %in% c("exp", "gau")) {
             pos <- suppressWarnings(as.numeric(sub("^.*?(-?[0-9.]+([eE][-+]?[0-9]+)?)$", "\\1", names_k)))
@@ -165,7 +180,8 @@ make_terms <- function(bars, data, cov = NULL) {
                      stop(sprintf("the columns of the random-effects term (%s | %s) are linearly dependent, so their covariance cannot be estimated; remove one of: %s",
                                   b$label, b$name, paste(names_k, collapse = ", ")), call. = FALSE)
                  backsolve(qr.R(q), diag(sqrt(nrow(Z)), k)) / rms
-             } else diag(1 / sqrt(mean(rms^2)), k)
+             } else if (type == "rr") diag(sqrt(colSums(Z != 0) / pmax(colSums(Z^2), 1e-300)), k) # scale of the nonzero elements
+             else diag(1 / sqrt(mean(rms^2)), k)
         out[[i]] <- c(b, list(k = k, names = names_k, xlev = m$xlev, tt = m$tt, known = FALSE, extra = extra, A = A, Z = Z, f = g, levels = levels_g))
         out[[i]]$type <- type; out[[i]]$fname <- b$name
     }
@@ -264,7 +280,7 @@ engine_data <- function(resp, offset, X, Xdisp, Xzi, terms, family, prior, corre
     ukeys <- unique(keys)
     factors <- lapply(ukeys, function(k) {
         idx <- which(keys == k); idx <- idx[order(vapply(terms[idx], is_position, TRUE))] # position terms last
-        list(terms = idx, lev = as.integer(terms[[idx[1L]]]$f), m = nlevels(terms[[idx[1L]]]$f), K = sum(vapply(terms[idx], `[[`, 1L, "k")))
+        list(terms = idx, lev = as.integer(terms[[idx[1L]]]$f), m = nlevels(terms[[idx[1L]]]$f), K = sum(vapply(terms[idx], term_rank, 1L)))
     })
     ord <- integer()
     if (length(factors)) {
@@ -278,15 +294,15 @@ engine_data <- function(resp, offset, X, Xdisp, Xzi, terms, family, prior, corre
     # correlated residuals also need the rows of a group together, in the order of their positions
     rescor <- if (is.null(correlation)) NULL else correlation(if (length(factors)) factors[[1L]]$lev else rep(1L, n))
     if (!is.null(rescor)) { perm <- rescor$order; rescor$order <- NULL }
-    tpos <- vector("list", length(terms))
+    tpos <- vector("list", length(terms)); zpos <- integer(length(terms)) # columns before the term, among the internal random effects and in the design
     fac <- lapply(seq_along(factors), function(f) {
-        col <- 0L; Zs <- list(); part <- integer()
+        col <- zcol <- 0L; Zs <- list(); part <- integer()
         for (i in factors[[f]]$terms) {
             t <- terms[[i]]
             Zs[[length(Zs) + 1L]] <- (if (t$known || is_position(t)) raw_design(t) else t$Z %*% t$A)[perm, , drop = FALSE]
-            tpos[[i]] <<- c(f, col); col <- col + t$k; part <- c(part, rep(match(term_part(t), parts, 0L), t$k))
+            tpos[[i]] <<- c(f, col); zpos[i] <<- zcol; col <- col + term_rank(t); zcol <- zcol + t$k; part <- c(part, rep(match(term_part(t), parts, 0L), t$k))
         }
-        list(m = factors[[f]]$m, Z = unname(do.call(cbind, Zs)), lev = factors[[f]]$lev[perm] - 1L, part = part)
+        list(m = factors[[f]]$m, K = as.integer(factors[[f]]$K), Z = unname(do.call(cbind, Zs)), lev = factors[[f]]$lev[perm] - 1L, part = part)
     })
     zi <- !is.null(oz)
     disp <- isTRUE(tab$disp)
@@ -300,12 +316,12 @@ engine_data <- function(resp, offset, X, Xdisp, Xzi, terms, family, prior, corre
                  beta_prec = prior$beta_prec, beta_pen = rep(if (pen) 1 else 0, ncol(ox$B)), cov_shape = prior$cov_shape,
                  factors = fac, parts = c(disp = 0L, zi = 2L)[parts],
                  terms = lapply(seq_along(terms), function(i) c(if (is_position(terms[[i]])) { e <- terms[[i]]$engine; e$pos <- as.integer(e$pos[perm]); e$pattern <- as.integer(e$pattern); e }, list(type = cov_codes[[if (is_position(terms[[i]])) "position" else terms[[i]]$type]], k = terms[[i]]$k,
-                                factor = tpos[[i]][1L] - 1L, col = as.integer(tpos[[i]][2L]), extra = unname(terms[[i]]$extra)))))
+                                factor = tpos[[i]][1L] - 1L, col = as.integer(tpos[[i]][2L]), zcol = zpos[i], extra = unname(terms[[i]]$extra)))))
     # the intercept direction is not penalized
     if (pen && "(Intercept)" %in% colnames(X)[ox$keep]) data$beta_pen[match("(Intercept)", colnames(X)[ox$keep])] <- 0
-    npar <- vapply(data$terms, function(t) cov_npar_cpp(t$type, t$k), 1L)
+    npar <- vapply(data$terms, function(t) cov_npar_cpp(t$type, t$k, t$extra), 1L)
     if (!is.null(rescor)) data$correlation <- rescor$data
-    list(data = data, perm = perm, ox = ox, od = od, oz = oz, center = center, tpos = tpos, npar = npar,
+    list(data = data, perm = perm, ox = ox, od = od, oz = oz, center = center, tpos = tpos, zpos = zpos, npar = npar,
          tstart = cumsum(c(0L, npar))[seq_along(npar)], factors = factors, xnames = colnames(X), rescor = rescor)
 }
 
@@ -323,7 +339,7 @@ engine_data <- function(resp, offset, X, Xdisp, Xzi, terms, family, prior, corre
 rotate_terms <- function(M, rotation) {
     if (is.null(M$rotation)) M$rotation <- vector("list", length(M$terms))
     for (i in seq_along(rotation)) if (!is.null(rotation[[i]])) {
-        Q <- rotation[[i]]; f <- M$tpos[[i]][1L]; cols <- M$tpos[[i]][2L] + seq_len(ncol(Q))
+        Q <- rotation[[i]]; f <- M$tpos[[i]][1L]; cols <- M$zpos[i] + seq_len(ncol(Q))
         M$terms[[i]]$A <- M$terms[[i]]$A %*% Q
         M$data$factors[[f]]$Z[, cols] <- M$data$factors[[f]]$Z[, cols, drop = FALSE] %*% Q
         # the stored rotation is the total one, relative to a newly built model
@@ -463,6 +479,7 @@ start_values <- function(resp, offset, E, family) {
     theta <- unlist(lapply(seq_along(d$terms), function(i) {
         t <- d$terms[[i]]; sd0 <- tsd[i]; k <- t$k; np <- E$npar[i]
         if (t$type == 0L) { L <- diag(sd0, k); L[lower.tri(L, TRUE)] }
+        else if (t$type == cov_codes[["rr"]]) generic_loadings(k, t$extra[1L], sd0)
         else if (t$type %in% c(1L)) rep(sd0, k)
         else if (t$type %in% c(3L, 6L, 7L)) c(rep(log(sd0), k), rep(if (t$type == 3L) 0.3 else 0.2, np - k))
         else c(sd0, rep(if (t$type == cov_codes[["position"]] && t$kernel >= 0L) 0 else 0.2, np - 1L))
@@ -472,7 +489,7 @@ start_values <- function(resp, offset, E, family) {
         t <- d$terms[[i]]; sd0 <- tsd[i]; m <- d$factors[[E$tpos[[i]][1L]]]$m; np <- E$npar[i]
         eff <- if (t$type == cov_codes[["position"]]) max(length(E$terms[[i]]$unit_level) / 4, 2) else max(m, 2) * if (t$k > 1 && t$type >= 2L) t$k else 1
         base <- 1 / eff
-        if (t$type <= 1L) rep(sd0^2 * base, np) else if (t$type %in% c(3L, 6L, 7L)) rep(base, np) else c(sd0^2 * base, rep(base, np - 1L))
+        if (t$type == cov_codes[["rr"]]) rep(sd0^2 / max(m, 2), np) else if (t$type <= 1L) rep(sd0^2 * base, np) else if (t$type %in% c(3L, 6L, 7L)) rep(base, np) else c(sd0^2 * base, rep(base, np - 1L))
     }))
     list(beta = beta, theta = as.numeric(theta), aux = aux, prec = c(as.numeric(prec), rep(if (length(aux)) 4 / n else 1, length(aux))))
 }

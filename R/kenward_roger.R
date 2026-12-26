@@ -42,11 +42,12 @@ kr_components <- function(object, rows) {
 # Covariance matrix S of a random-effects term: its elements for us() and diag(), and otherwise D C(r) D with one variance or
 # with standard deviations D, where r contains correlations or the logarithm of a range.
 kr_structure <- function(M, i, theta) {
-    t <- M$terms[[i]]; k <- t$k; S <- unname(term_cov(M, theta)[[i]]); type <- t$type
+    t <- M$terms[[i]]; k <- t$k; S <- unname(term_cov(M, theta)[[i]]); type <- if (is_reduced(t) && t$rank >= k) "us" else t$type
     if (type %in% c("us", "diag")) {
         at <- if (type == "us") which(lower.tri(S, TRUE)) else seq_len(k) * (k + 1L) - k
         return(list(psi = S[at], unit = rep(1, length(at)), linear = seq_along(at), flat = TRUE, value = function(p) { B <- matrix(0, k, k); B[at] <- p; list(S = B + t(B) - diag(diag(B), k)) }))
     }
+    if (type == "rr") { at <- M$tstart[i] + seq_len(M$npar[i]); return(list(psi = theta[at], unit = rep(max(abs(theta[at]), 1e-8), length(at)), linear = integer(), flat = FALSE, value = function(p) list(S = unname(term_cov(M, replace(theta, at, p))[[i]])))) }
     unit_cov <- function(par) { x <- theta; h <- M$npar[i] - length(par); x[M$tstart[i] + seq_len(M$npar[i])] <- c(if (h == 1L) 1 else rep(0, h), par); unname(term_cov(M, x)[[i]]) } # standard deviations of one
     hom <- type %in% c("homdiag", "homcs", "ar1", "homtoep", "exp", "gau"); th <- theta[M$tstart[i] + seq_len(M$npar[i])]; own <- th[-seq_len(if (hom) 1L else k)]
     E <- unit_cov(own); d <- sqrt(diag(E)); lag <- abs(row(S) - col(S)) # d differs from one only through the scaling of the columns of Z

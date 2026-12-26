@@ -32,4 +32,9 @@ A test of whether a variance is zero requires care, because zero is on the bound
 space and the p-value from the chi-squared distribution is then too large. For a single variance
 in otherwise independent random effects, half of the p-value is appropriate. A note is
 printed when this situation occurs.
+
+If the larger of two models has a reduced-rank term \code{rr()} that the smaller model does not have, or has with a different rank, the
+likelihood ratio statistic does not have a chi-squared distribution. In a simulation with 100 groups, the chi-squared test of rank 0
+against rank 1 at the 5\% level rejected in 6.5\% of the samples with 4 coefficients and in 36\% with 20. The table therefore contains
+no p-value for this comparison. The function \code{\link[=test_random]{test_random()}} with \code{method = "bootstrap"} provides one.
 }

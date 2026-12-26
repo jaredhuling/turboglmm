@@ -144,6 +144,11 @@ bootstrap <- function(object, statistic = function(f) fixef(f), nsim = 500L, cor
 #' space and the p-value from the chi-squared distribution is then too large. For a single variance
 #' in otherwise independent random effects, half of the p-value is appropriate. A note is
 #' printed when this situation occurs.
+#'
+#' If the larger of two models has a reduced-rank term `rr()` that the smaller model does not have, or has with a different rank, the
+#' likelihood ratio statistic does not have a chi-squared distribution. In a simulation with 100 groups, the chi-squared test of rank 0
+#' against rank 1 at the 5% level rejected in 6.5% of the samples with 4 coefficients and in 36% with 20. The table therefore contains
+#' no p-value for this comparison. The function [test_random()] with `method = "bootstrap"` provides one.
 #' @param object,... Fitted models. With one model, `anova()` also accepts `ddf`, the degrees of freedom of the F tests, as in [summary.turboglmm()].
 #' @param scope Terms to consider, as in [stats::drop1()].
 #' @param test Test to report.
@@ -183,12 +188,13 @@ anova.turboglmm <- function(object, ...) {
     o <- order(vapply(mods, `[[`, 1, "npar")); mods <- mods[o]
     np <- vapply(mods, `[[`, 1, "npar"); ll <- vapply(mods, `[[`, 1, "loglik")
     chi <- c(NA, pmax(0, 2 * diff(ll))); df <- c(NA, diff(np))
-    nt <- vapply(mods, function(m) length(m$varpar), 1L)
+    nt <- vapply(mods, function(m) length(m$varpar), 1L); rk <- lapply(mods, reduced_ranks); irregular <- c(FALSE, vapply(seq_along(mods)[-1L], function(i) length(rk[[i]]) > 0L && !identical(rk[[i]], rk[[i - 1L]]), TRUE))
     tab <- data.frame(npar = np, AIC = vapply(mods, stats::AIC, 0), BIC = vapply(mods, stats::BIC, 0), logLik = ll, Chisq = chi, Df = df,
-                      "Pr(>Chisq)" = ifelse(df > 0, stats::pchisq(chi, df, lower.tail = FALSE), NA), check.names = FALSE, row.names = make.unique(nms[o]))
+                      "Pr(>Chisq)" = ifelse(df > 0 & !irregular, stats::pchisq(chi, df, lower.tail = FALSE), NA), check.names = FALSE, row.names = make.unique(nms[o]))
     head <- c("Likelihood ratio tests\n", paste0(rownames(tab), ": ", vapply(mods, function(m) deparse1(m$formula), ""), collapse = "\n"),
               if (any(it <- vapply(mods, is_iterative, TRUE))) sprintf("\nNote: log likelihoods from the iterative solver are estimates; the Monte Carlo standard error of Chisq is at most %.2g", max(chisq_error(mods))),
-              if (any(diff(nt) != 0)) "\nNote: a test that sets a variance to zero is conservative (see ?anova.turboglmm)")
+              if (any(irregular)) "\nNote: the chi-squared distribution does not apply to the rank of a reduced-rank term; see test_random(method = \"bootstrap\")",
+              if (any(diff(nt)[!irregular[-1L]] != 0)) "\nNote: a test that sets a variance to zero is conservative (see ?anova.turboglmm)")
     structure(tab, heading = head, class = c("anova", "data.frame"))
 }
 
@@ -345,8 +351,9 @@ check_fit <- function(object) {
         k <- nrow(object$Sigma[[i]])
         if (object$smooth[i]) { add("smooth terms", "note", sprintf("%s has a variance of zero: the estimated curve is the simplest one that the basis allows, usually a straight line.", names(object$Sigma)[i])); next }
         add("variance components", "note", if (k == 1L) sprintf("The variance of (%s) is estimated as zero. The estimates are valid, and the term can be removed without changing the fit.", names(object$Sigma)[i])
+            else if (is_reduced(engine_of(object)$model$terms[[i]])) sprintf("The estimated covariance matrix for '%s' has a lower rank than the specified d = %d. The estimates of the fixed effects are valid, and a smaller d gives nearly the same fit.", names(object$Sigma)[i], engine_of(object)$model$terms[[i]]$rank)
             else sprintf("The covariance matrix for '%s' has less than full rank: some combination of its %d coefficients has zero variance. The estimates of the fixed effects are valid. A simpler structure such as (x || %s) or cs() may describe the data as well.", names(object$Sigma)[i], k, names(object$Sigma)[i]))
-    } else if (length(object$Sigma)) add("variance components", "ok", "All covariance matrices have full rank.")
+    } else if (length(object$Sigma)) add("variance components", "ok", if (length(reduced_ranks(object))) "No covariance matrix has a lower rank than specified." else "All covariance matrices have full rank.")
     for (z in position_messages(object)) add("range", "note", z)
     if (!is.null(s <- object$spec$correlation)) {
         R <- residual_correlation(object)

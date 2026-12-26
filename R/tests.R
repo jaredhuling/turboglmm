@@ -210,6 +210,9 @@ boot_test <- function(object, h, nsim, cores) {
 #' the other variances are positive. For a term that removes several coefficients at once, such as the indicators of a factor, no simple mixture is available, and the
 #' conservative chi-squared distribution is used, which the output marks.
 #'
+#' For a reduced-rank term `rr()` of rank d, the test compares the model with one of rank d - 1, or with a model without the term if d = 1. The likelihood ratio
+#' statistic then has no simple reference distribution, so the p-value is available only with `method = "bootstrap"`.
+#'
 #' With `method = "bootstrap"`, the statistic is compared with its values in data simulated from the smaller model. It applies in
 #' each of these cases and does not require a large number of groups, but it takes longer.
 #' @param object A model fitted by [turboglmm()].
@@ -234,20 +237,25 @@ test_random <- function(object, method = c("mixture", "bootstrap"), nsim = 999L,
         b <- bars[[i]]; tt <- stats::terms(stats::as.formula(call("~", b$lhs))); lab <- attr(tt, "term.labels"); int <- attr(tt, "intercept") == 1L
         process <- which(vapply(M$terms, is_position, TRUE) & vapply(M$terms, function(t) identical(t$type, b$type) && identical(t$label, b$label) && identical(t$name, b$name), TRUE))
         if (length(process)) { lab <- character(); int <- FALSE } # the whole process is removed
+        factors <- if (identical(b$type, "rr")) M$terms[[which(vapply(M$terms, function(t) is_reduced(t) && identical(t$label, b$label) && identical(t$name, b$name) && term_part(t) == "cond", TRUE))[1L]]]
+        if (length(factors)) { lab <- character(); int <- FALSE } # the rank is reduced by one
         for (l in if (length(lab)) lab else "") {
             left <- setdiff(lab, l); new <- bars
-            if (length(left) || (int && nzchar(l))) { new[[i]]$lhs <- stats::reformulate(if (length(left)) left else "1", intercept = int)[[2L]]; new[[i]]$label <- deparse1(new[[i]]$lhs) } else new[[i]] <- NULL
+            if (length(factors) && b$rank > 1L) new[[i]]$rank <- b$rank - 1L
+            else if (length(left) || (int && nzchar(l))) { new[[i]]$lhs <- stats::reformulate(if (length(left)) left else "1", intercept = int)[[2L]]; new[[i]]$label <- deparse1(new[[i]]$lhs) } else new[[i]] <- NULL
             sp <- object$spec; sp$bars <- new; k0 <- sum(vapply(M$terms, function(t) if (t$known || is_position(t)) 1 else t$k, 1))
             small <- suppressMessages(suppressWarnings(fit_model(build_model(sp, object$frame), sp, object$frame, object$call, object$formula, object$REML, if (length(new)) object$nAGQ else 1L, NULL, ctl)))
             x <- max(0, 2 * (object$loglik - small$loglik)); np <- object$npar - small$npar; S <- engine_of(small)$model$terms; one <- k0 - sum(vapply(S, function(t) if (t$known || is_position(t)) 1 else t$k, 1)) == 1
             simple <- one && (M$terms[[i]]$known || M$terms[[i]]$type %in% c("us", "diag"))
             p <- if (method == "bootstrap") { s <- with_seed(seed, boot_lr(small, object, nsim, cores)); (1 + sum(s >= x)) / (1 + length(s)) }
+                 else if (length(factors)) NA_real_
                  else if (simple) mean(c(if (np == 1L) as.numeric(x <= 0) else stats::pchisq(x, np - 1L, lower.tail = FALSE), stats::pchisq(x, np, lower.tail = FALSE)))
                  else stats::pchisq(x, np, lower.tail = FALSE)
-            rows[[if (length(process)) position_label(M$terms[[process[1L]]]) else sprintf("%s | %s", if (nzchar(l)) l else "1", b$name)]] <- data.frame(statistic = x, npar = np, reference = if (method == "bootstrap") "bootstrap" else if (simple) sprintf("mixture %d:%d", np - 1L, np) else sprintf("chi-squared %d (conservative)", np), p.value = p)
+            rows[[if (length(process)) position_label(M$terms[[process[1L]]]) else if (length(factors)) sprintf("rr(%s, d = %d)", sub("^rr\\((.*)\\)$", "\\1", paste(b$label, "|", b$name)), b$rank) else sprintf("%s | %s", if (nzchar(l)) l else "1", b$name)]] <- data.frame(statistic = x, npar = np, reference = if (method == "bootstrap") "bootstrap" else if (length(factors)) "none; use bootstrap" else if (simple) sprintf("mixture %d:%d", np - 1L, np) else sprintf("chi-squared %d (conservative)", np), p.value = p)
         }
     }
     nm <- names(rows); tab <- do.call(rbind, unname(rows)); rownames(tab) <- nm
+    if (anyNA(tab$p.value) && method == "mixture") message("the rank of a reduced-rank term has no simple reference distribution; use method = \"bootstrap\" for a p-value")
     structure(tab, method = paste0("Likelihood ratio tests of random effects", if (method == "bootstrap") sprintf(", parametric bootstrap with %d samples", nsim)),
-              hypotheses = lapply(nm, function(k) paste0("the variance of ", if (grepl("(", k, fixed = TRUE) && endsWith(k, ")")) k else paste0("(", k, ")"), " is zero")), class = c("turboglmm_test", "data.frame"))
+              hypotheses = lapply(nm, function(k) if (startsWith(k, "rr(")) sprintf("the rank of %s is smaller by one", k) else paste0("the variance of ", if (grepl("(", k, fixed = TRUE) && endsWith(k, ")")) k else paste0("(", k, ")"), " is zero")), class = c("turboglmm_test", "data.frame"))
 }

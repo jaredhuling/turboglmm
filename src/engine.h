@@ -62,13 +62,15 @@ const int kBig = 12; // block size above which matrix products replace scalar lo
 
 struct Factor {
     int m = 0, K = 0, Kc = 0;    // Kc: columns with a covariance matrix common to all levels; see position.h
+    int Kz = 0, Kzc = 0;         // columns of Z, and those that belong to the Kc columns; Kz > K with reduced-rank terms
     Index off = 0;               // offset of the coefficients among factors 1, 2, ...
     std::vector<int> lev;        // level of each row
-    RMat Z;                      // n x K
+    RMat Z;                      // n x Kz
     std::vector<double> T;       // n x K, row-major, Z Lambda
     std::vector<int> pos;        // position of the level inside R_j (factors 1, ...)
     std::vector<int> optr, obs;  // rows by level (factors 1, ...)
-    Mat Lambda;                  // K x K, the identity in the columns after Kc
+    Mat Lambda;                  // Kz x K, the identity in the columns after Kc
+    std::vector<int> lo, hi;     // rows of the nonzero elements of each column of Lambda
 };
 
 // Random effects in several linear predictors. Let predictor 0 be eta and let parts[d - 1]
@@ -117,7 +119,7 @@ inline void compress_gaussian(Problem& P, int nthread) {
     const int F = static_cast<int>(P.fac.size());
     if (F == 0 || P.positions || P.fs.multi || !P.fs.constant_weight() || P.Ad.cols() != 1 || P.n < 2) return;
     if ((P.Ad.col(0).array() != P.Ad(0, 0)).any() || !(P.wt.minCoeff() > 0)) return;
-    int k = P.p + 1; for (const auto& f : P.fac) k += f.K;
+    int k = P.p + 1; for (const auto& f : P.fac) k += f.Kz;
     std::vector<int> ord(P.n);
     for (Index i = 0; i < P.n; ++i) ord[i] = static_cast<int>(i);
     const auto same = [&](int x, int y) { for (const auto& f : P.fac) if (f.lev[x] != f.lev[y]) return false; return true; };
@@ -137,7 +139,7 @@ inline void compress_gaussian(Problem& P, int nthread) {
     Problem Q = P;
     Q.n = Q.nobs = n2; Q.y.resize(n2); Q.size = Vec::Ones(n2); Q.wt = Vec::Ones(n2); Q.offset = Vec::Zero(n2);
     Q.X.resize(n2, P.p); Q.Ad = Mat::Constant(n2, 1, P.Ad(0, 0));
-    for (auto& f : Q.fac) { f.lev.assign(n2, 0); f.Z.resize(n2, f.K); }
+    for (auto& f : Q.fac) { f.lev.assign(n2, 0); f.Z.resize(n2, f.Kz); }
     parallel_chunks(m, std::max<Index>(1, m / 256), nthread, [&](Index b, Index e, int) {
         std::vector<double> buf;
         for (Index j = b; j < e; ++j) {
@@ -145,7 +147,7 @@ inline void compress_gaussian(Problem& P, int nthread) {
             buf.resize(c * k);
             for (Index i = 0; i < c; ++i) {
                 const int o = ord[cell[j] + i]; const double w = std::sqrt(P.wt[o]); int col = 0;
-                for (const auto& f : P.fac) for (int a = 0; a < f.K; ++a) buf[i + c * col++] = w * f.Z(o, a);
+                for (const auto& f : P.fac) for (int a = 0; a < f.Kz; ++a) buf[i + c * col++] = w * f.Z(o, a);
                 for (int a = 0; a < P.p; ++a) buf[i + c * col++] = w * P.X(o, a);
                 buf[i + c * col] = w * (P.y[o] - P.offset[o]);
             }
@@ -164,7 +166,7 @@ inline void compress_gaussian(Problem& P, int nthread) {
             }
             for (Index i = 0; i < r; ++i) {
                 const Index t = out[j] + i; int col = 0;
-                for (int f = 0; f < F; ++f) { Q.fac[f].lev[t] = P.fac[f].lev[ord[cell[j]]]; for (int a = 0; a < Q.fac[f].K; ++a) Q.fac[f].Z(t, a) = buf[i + c * col++]; }
+                for (int f = 0; f < F; ++f) { Q.fac[f].lev[t] = P.fac[f].lev[ord[cell[j]]]; for (int a = 0; a < Q.fac[f].Kz; ++a) Q.fac[f].Z(t, a) = buf[i + c * col++]; }
                 for (int a = 0; a < P.p; ++a) Q.X(t, a) = buf[i + c * col++];
                 Q.y[t] = buf[i + c * col];
             }
@@ -188,10 +190,10 @@ inline void expand_rows(Problem& P, const std::vector<std::vector<int>>& part) {
     for (Index i = 0; i < P.nobs; ++i) for (int r = 0; r < P.nrow; ++r) if (has[r][0]) { X.row(i * P.nrow + r) = P.X.row(i); off[i * P.nrow + r] = P.offset[i]; }
     P.X.swap(X); P.offset.swap(off);
     for (size_t f = 0; f < P.fac.size(); ++f) {
-        Factor& g = P.fac[f]; RMat Z = RMat::Zero(N, g.K); std::vector<int> lev(N);
+        Factor& g = P.fac[f]; RMat Z = RMat::Zero(N, g.Kz); std::vector<int> lev(N);
         for (Index i = 0; i < P.nobs; ++i) for (int r = 0; r < P.nrow; ++r) {
             lev[i * P.nrow + r] = g.lev[i];
-            for (int c = 0; c < g.K; ++c) if (has[r][part[f][c]]) Z(i * P.nrow + r, c) = g.Z(i, c);
+            for (int c = 0; c < g.Kz; ++c) if (has[r][part[f][c]]) Z(i * P.nrow + r, c) = g.Z(i, c);
         }
         g.Z.swap(Z); g.lev.swap(lev);
     }
@@ -294,7 +296,8 @@ public:
         q2 = 0;
         for (int f = 1; f < F; ++f) { P.fac[f].off = q2; q2 += Index(P.fac[f].m) * P.fac[f].K; }
         q = q0 + q2;
-        for (auto& f : P.fac) { f.T.resize(n * f.K); f.Lambda = Mat::Zero(f.K, f.K); }
+        for (auto& f : P.fac) { f.T.resize(n * f.K); f.Lambda = Mat::Zero(f.Kz, f.K); f.lo.assign(f.K, 0); f.hi.assign(f.K, 0); }
+        for (const auto& t : P.terms) if (t.type != POSITION) for (int c = 0; c < t.rank(); ++c) { Factor& f = P.fac[t.factor]; f.lo[t.col + c] = t.zcol + c; f.hi[t.col + c] = t.zcol + t.k; }
         cfac.resize(q2);
         for (int f = 1; f < F; ++f) {
             Factor& g = P.fac[f];
@@ -413,12 +416,12 @@ public:
     void set_lambda() {
         for (int f = 0; f < F; ++f) {
             Factor& g = P.fac[f];
-            const int K = g.K, Kc = g.Kc;
+            const int K = g.K, Kc = g.Kc, Kz = g.Kz;
             if (Kc) parallel_chunks(P.n, 8192, threads(), [&](Index b, Index e, int) {
-                if (K == 1) { const double l = g.Lambda(0, 0); for (Index i = b; i < e; ++i) g.T[i] = l * g.Z(i, 0); }
+                if (Kz == 1) { const double l = g.Lambda(0, 0); for (Index i = b; i < e; ++i) g.T[i] = l * g.Z(i, 0); }
                 else for (Index i = b; i < e; ++i) {
-                    double* t = g.T.data() + i * K; const double* z = g.Z.data() + i * K;
-                    for (int c = 0; c < Kc; ++c) { double x = 0; for (int r = c; r < Kc; ++r) x += z[r] * g.Lambda(r, c); t[c] = x; }
+                    double* t = g.T.data() + i * K; const double* z = g.Z.data() + i * Kz;
+                    for (int c = 0; c < Kc; ++c) { double x = 0; for (int r = g.lo[c]; r < g.hi[c]; ++r) x += z[r] * g.Lambda(r, c); t[c] = x; }
                 }
             });
         }
@@ -848,7 +851,7 @@ public:
         for (const auto& t : P.terms) {
             Mat L;
             if (!t.build(th + t.start, L) || !L.allFinite()) return false;
-            P.fac[t.factor].Lambda.block(t.col, t.col, t.k, t.k) = L;
+            P.fac[t.factor].Lambda.block(t.zcol, t.col, t.k, t.rank()) = L;
         }
         if (pt.size() && !position_parameters(th)) return false;
         o += P.ntheta;
@@ -891,8 +894,8 @@ public:
     // which is zero up to max_sd, gives such a fit a well defined end.
     double wall() const {
         double x = 0;
-        if (P.fs.multi) for (int f = 0; f < F; ++f) for (int c = 0; c < P.fac[f].K; ++c) if (P.part[f][c] > 0) { const double e = P.fac[f].Lambda.row(c).norm() - P.max_sd; if (e > 0) x += e * e; }
-        if (P.fs.multi) for (const auto& q : pt) if (P.part[q.factor][q.col] > 0) { const double e = std::fabs(q.sd) - P.max_sd; if (e > 0) x += e * e; }
+        if (P.fs.multi) for (int f = 0; f < F; ++f) for (int c = 0; c < P.fac[f].Kzc; ++c) if (P.part[f][c] > 0) { const double e = P.fac[f].Lambda.row(c).norm() - P.max_sd; if (e > 0) x += e * e; }
+        if (P.fs.multi) for (const auto& q : pt) if (P.part[q.factor][q.zcol] > 0) { const double e = std::fabs(q.sd) - P.max_sd; if (e > 0) x += e * e; }
         for (const auto& q : pt) x += range_wall(q);
         return x;
     }
@@ -1173,8 +1176,8 @@ public:
                 continue;
             }
             const bool hom = t.type == 2 || t.type == 4 || t.type == 5 || t.type == 8 || t.type == 9 || t.type == 10;
-            const double c = P.soft / (hom ? t.k : 1); Mat G = Mat::Zero(t.k, t.k);
-            const auto L = P.fac[t.factor].Lambda.block(t.col, t.col, t.k, t.k);
+            const double c = P.soft / (hom ? t.k : 1); Mat G = Mat::Zero(t.k, t.rank());
+            const auto L = P.fac[t.factor].Lambda.block(t.zcol, t.col, t.k, t.rank());
             for (int a = 0; a < t.k; ++a) {
                 // For structured matrices the standard deviation is the norm of the row.
                 const double sd = t.type == 0 ? std::fabs(L(a, a)) : L.row(a).norm(), x = std::log(sd);
@@ -1233,9 +1236,9 @@ public:
         evaluate_rows(eta, 3);
         selected_inverse();
         const int p = P.p; int Kt = 0; Index G2 = 0;
-        for (const auto& g : P.fac) { Kt += g.K; G2 += Index(g.Kc) * g.Kc; } // G2: elements of Lambda, without the columns of position terms
+        for (const auto& g : P.fac) { Kt += g.K; G2 += Index(g.Kzc) * g.Kc; } // G2: elements of Lambda, without the columns of position terms
         if (pt.size()) { position_derivatives(); for (auto& q : pt) q.RX.resize(P.n, q.k); }
-        const int Kc0 = F > 0 ? P.fac[0].Kc : 0; const Index G0 = Index(Kc0) * Kc0;
+        const int Kc0 = F > 0 ? P.fac[0].Kc : 0, Kz0 = F > 0 ? P.fac[0].Kzc : 0, Zs0 = F > 0 ? P.fac[0].Kz : 0; const Index G0 = Index(Kc0) * Kz0;
         Vec h(P.n);
         const bool big = F > 0 && K0 > kBig;
         RMat R0;
@@ -1264,16 +1267,16 @@ public:
                 h[i] = hi;
                 int o = 0; double* G = acc;
                 for (int f = 0; f < F; ++f) {
-                    const int K = P.fac[f].K, Kc = P.fac[f].Kc; const double* z = P.fac[f].Z.data() + i * K;
+                    const int K = P.fac[f].K, Kc = P.fac[f].Kc, Kr = P.fac[f].Kzc; const double* z = P.fac[f].Z.data() + i * P.fac[f].Kz;
                     for (auto& q : pt) if (q.factor == f) for (int c = 0; c < q.k; ++c) q.RX(i, c) = w[i] * r[o + q.col + c];
                     if (f == 0 && big) for (int c = 0; c < K; ++c) R0(i, c) = w[i] * r[c];
-                    else for (int c = 0; c < Kc; ++c) { const double x = w[i] * r[o + c]; for (int a = 0; a < Kc; ++a) G[a + c * Kc] += x * z[a]; }
-                    o += K; G += Kc * Kc;
+                    else for (int c = 0; c < Kc; ++c) { const double x = w[i] * r[o + c]; for (int a = 0; a < Kr; ++a) G[a + c * Kr] += x * z[a]; }
+                    o += K; G += Kr * Kc;
                 }
             }
         });
         if (big && Kc0) Gsum.head(G0) += parallel_sum(P.n, 1024, G0, threads(), [&](Index b, Index e, int, double* acc) {
-            Eigen::Map<Mat>(acc, Kc0, Kc0).noalias() += P.fac[0].Z.block(b, 0, e - b, Kc0).transpose() * R0.block(b, 0, e - b, Kc0);
+            Eigen::Map<Mat>(acc, Kz0, Kc0).noalias() += P.fac[0].Z.block(b, 0, e - b, Kz0).transpose() * R0.block(b, 0, e - b, Kc0);
         });
         Vec cvec, gu(q), v, vb, ev, z, ax[3]; RMat hz; const bool multi = P.fs.multi;
         if (multi) third(h, cvec, ax, hz); else cvec = 0.5 * h.cwiseProduct(dw);
@@ -1289,23 +1292,23 @@ public:
         } else { v = Vec::Zero(q); ev = Vec::Zero(P.n); z = Vec::Zero(P.n); }
         const Vec zs = z - s;
         if (Kc0) Gsum.head(G0) += parallel_sum(m0, 1, G0, threads(), [&](Index b, Index e, int, double* acc) {
-            Vec x(Kc0), y(Kc0);
+            Vec x(Kz0), y(Kz0);
             for (Index j = b; j < e; ++j) {
                 x.setZero(); y.setZero();
-                for (int i = ptr0[j]; i < ptr0[j + 1]; ++i) { const double* zi = P.fac[0].Z.data() + Index(i) * K0; for (int a = 0; a < Kc0; ++a) { x[a] += zs[i] * zi[a]; y[a] += s[i] * zi[a]; } }
+                for (int i = ptr0[j]; i < ptr0[j + 1]; ++i) { const double* zi = P.fac[0].Z.data() + Index(i) * Zs0; for (int a = 0; a < Kz0; ++a) { x[a] += zs[i] * zi[a]; y[a] += s[i] * zi[a]; } }
                 const double *ul = u.data() + j * K0, *vl = v.data() + j * K0;
-                for (int c = 0; c < Kc0; ++c) for (int a = 0; a < Kc0; ++a) acc[a + c * Kc0] += x[a] * ul[c] + y[a] * vl[c];
+                for (int c = 0; c < Kc0; ++c) for (int a = 0; a < Kz0; ++a) acc[a + c * Kz0] += x[a] * ul[c] + y[a] * vl[c];
             }
         });
         if (F > 1) Gsum += parallel_sum(P.n, 1024, G2, threads(), [&](Index b, Index e, int, double* acc) {
             acc += G0;
             for (int f = 1; f < F; ++f) {
-                const int K = P.fac[f].K, Kc = P.fac[f].Kc;
+                const int Kc = P.fac[f].Kc, Kr = P.fac[f].Kzc;
                 for (Index i = b; i < e; ++i) {
-                    const double *zi = P.fac[f].Z.data() + i * K, *ul = u.data() + coef(f, i), *vl = v.data() + coef(f, i);
-                    for (int c = 0; c < Kc; ++c) { const double x = zs[i] * ul[c] + s[i] * vl[c]; for (int a = 0; a < Kc; ++a) acc[a + c * Kc] += x * zi[a]; }
+                    const double *zi = P.fac[f].Z.data() + i * P.fac[f].Kz, *ul = u.data() + coef(f, i), *vl = v.data() + coef(f, i);
+                    for (int c = 0; c < Kc; ++c) { const double x = zs[i] * ul[c] + s[i] * vl[c]; for (int a = 0; a < Kr; ++a) acc[a + c * Kr] += x * zi[a]; }
                 }
-                acc += Kc * Kc;
+                acc += Kr * Kc;
             }
         });
         if (multi) { for (int k = 0; k < 3; ++k) if (this->a[k].size()) for (Index i = 0; i < P.nobs; ++i) for (int d = 0; d < P.D; ++d) ax[k][i] += ev[i * P.nrow + d] * hz(i, d + 4 * k); }
@@ -1316,7 +1319,7 @@ public:
             Mat g = position_gradient(q, zs, v);
             if (P.cov_shape > 0) g(0, 0) -= P.cov_shape / q.sd;
             double dw; range_wall(q, &dw); g(1, 0) += dw;
-            if (multi && P.part[q.factor][q.col] > 0 && std::fabs(q.sd) > P.max_sd) g(0, 0) += 2 * (std::fabs(q.sd) - P.max_sd) * (q.sd > 0 ? 1 : -1);
+            if (multi && P.part[q.factor][q.zcol] > 0 && std::fabs(q.sd) > P.max_sd) g(0, 0) += 2 * (std::fabs(q.sd) - P.max_sd) * (q.sd > 0 ? 1 : -1);
             grad.segment(o0 + q.start, 2) += g.col(0);
         }
         if (rc.on) { const Mat g = correlation_gradient(); grad.segment(o0 + P.ntheta, nd()) = g.col(0).head(nd()); grad.segment(o0 + rc.start, rc.npar()) = g.col(0).tail(rc.npar()); }
@@ -1330,15 +1333,15 @@ public:
     Mat cluster_parts(const Vec& psi, const int* cl, int m) {
         if (iterative) throw std::runtime_error("this calculation is not available with the iterative solver");
         Vec g; border = false; keep_rows = true; likelihood(psi, &g, 1e-16); keep_rows = false;
-        int Kt = 0; Index G2 = 0; for (const auto& f : P.fac) { Kt += f.K; G2 += Index(f.Kc) * f.Kc; }
+        int Kt = 0; Index G2 = 0; for (const auto& f : P.fac) { Kt += f.K; G2 += Index(f.Kzc) * f.Kc; }
         Mat out = Mat::Zero(G2, m); std::vector<double> r(Kt + 1);
         if (F > 0) for (Index i = 0; i < P.n; ++i) {
             row_inverse(i, r.data(), nullptr);
             double* G = out.col(cl[i / P.nrow]).data(); int o = 0;
             for (int f = 0; f < F; ++f) {
-                const int K = P.fac[f].K, Kc = P.fac[f].Kc; const double *z = P.fac[f].Z.data() + i * K, *ul = u.data() + coef(f, i), *vl = vkeep.data() + coef(f, i);
-                for (int c = 0; c < Kc; ++c) { const double x = w[i] * r[o + c] + zrow[i] * ul[c] + s[i] * vl[c]; for (int a = 0; a < Kc; ++a) G[a + c * Kc] += x * z[a]; }
-                o += K; G += Kc * Kc;
+                const int K = P.fac[f].K, Kc = P.fac[f].Kc, Kr = P.fac[f].Kzc; const double *z = P.fac[f].Z.data() + i * P.fac[f].Kz, *ul = u.data() + coef(f, i), *vl = vkeep.data() + coef(f, i);
+                for (int c = 0; c < Kc; ++c) { const double x = w[i] * r[o + c] + zrow[i] * ul[c] + s[i] * vl[c]; for (int a = 0; a < Kr; ++a) G[a + c * Kr] += x * z[a]; }
+                o += K; G += Kr * Kc;
             }
         }
         return out;
@@ -1355,11 +1358,11 @@ public:
         const double* G = Gsum.data();
         std::vector<Mat> Gf(F);
         for (int f = 0; f < F; ++f) {
-            const int K = P.fac[f].K, Kc = P.fac[f].Kc; if (!Kc) continue; Gf[f] = Mat::Zero(K, K); Gf[f].topLeftCorner(Kc, Kc) = Eigen::Map<const Mat>(G, Kc, Kc); G += Kc * Kc;
+            const int Kc = P.fac[f].Kc, Kr = P.fac[f].Kzc; if (!Kc) continue; Gf[f] = Eigen::Map<const Mat>(G, Kr, Kc); G += Kr * Kc;
             if (P.cov_shape > 0) for (int a = 0; a < Kc; ++a) Gf[f](a, a) -= P.cov_shape / P.fac[f].Lambda(a, a);
-            if (P.fs.multi) for (int c = 0; c < K; ++c) if (P.part[f][c] > 0) { const double r = P.fac[f].Lambda.row(c).norm(); if (r > P.max_sd) Gf[f].row(c) += 2 * (r - P.max_sd) / r * P.fac[f].Lambda.row(c); }
+            if (P.fs.multi) for (int c = 0; c < Kr; ++c) if (P.part[f][c] > 0) { const double r = P.fac[f].Lambda.row(c).norm(); if (r > P.max_sd) Gf[f].row(c) += 2 * (r - P.max_sd) / r * P.fac[f].Lambda.row(c).head(Kc); }
         }
-        for (const auto& t : P.terms) if (t.type != POSITION) t.chain(psi.data() + o0 + t.start, Gf[t.factor].block(t.col, t.col, t.k, t.k), grad.data() + o0 + t.start);
+        for (const auto& t : P.terms) if (t.type != POSITION) t.chain(psi.data() + o0 + t.start, Gf[t.factor].block(t.zcol, t.col, t.k, t.rank()), grad.data() + o0 + t.start);
         int o = o0 + P.ntheta;
         if (P.fs.fam == ORDINAL) {
             Vec gc = Vec::Zero(nc());
@@ -1525,14 +1528,14 @@ public:
         ++neval;
         if (!placed && !place_nodes(psi)) return kInf;
         if (!psi.allFinite() || !set_parameters(psi)) return kInf;
-        const int K = K0, D = P.D, R = P.nrow; const Index G2 = Index(K) * K;
+        const int K = K0, D = P.D, R = P.nrow, Kz = P.fac[0].Kz; const Index G2 = Index(Kz) * K;
         Vec base = P.offset; if (P.p) base.noalias() += P.X * beta;
         Mat XN; Vec lw; nodes(XN, lw);
         int var[4]; variables(var, true);
         if (grad) { zrow.setZero(P.n); for (int k = 0; k < 3; ++k) if (a[k].size()) arow[k].setZero(P.nobs); }
         if (by_level) by_level->setZero(G2, m0);
         const Vec tot = parallel_sum(m0, chunk0(), 1 + G2, node_threads(XN.cols()), [&](Index b, Index en, int, double* acc) {
-            Mat U, x, Q, G(K, K); Vec lt; typedef Poly<4, 1> T1;
+            Mat U, x, Q, G(Kz, K); Vec lt; typedef Poly<4, 1> T1;
             for (Index j = b; j < en; ++j) {
                 acc[0] -= level_terms(j, base, XN, lw, U, lt, x);
                 if (!std::isfinite(acc[0])) continue;
@@ -1550,10 +1553,10 @@ public:
                 }
                 G.setZero();
                 for (Index i = 0; i < nj; ++i) for (int d = 0; d < D; ++d) {
-                    const double* z = P.fac[0].Z.data() + ((o0 + i) * R + d) * K;
-                    for (int c = 0; c < K; ++c) for (int r = 0; r < K; ++r) G(r, c) += z[r] * Q(i * D + d, c);
+                    const double* z = P.fac[0].Z.data() + ((o0 + i) * R + d) * Kz;
+                    for (int c = 0; c < K; ++c) for (int r = 0; r < Kz; ++r) G(r, c) += z[r] * Q(i * D + d, c);
                 }
-                Eigen::Map<Mat>(acc + 1, K, K) += G;
+                Eigen::Map<Mat>(acc + 1, Kz, K) += G;
                 if (by_level) by_level->col(j) = Eigen::Map<const Vec>(G.data(), G2);
             }
         });
@@ -1577,7 +1580,7 @@ public:
     // the symmetric part of Phi(I + N L^{-T}). One node gives N = 0 and Abar = A^{-1} / 2,
     // the Laplace gradient. The mode moves by A du = d(T's) at fixed u.
     // If `by_level` is given it receives the elements of the gradient with respect to
-    // Lambda for every level (K0^2 x m0), and zrow, arow those for every row.
+    // Lambda for every level (Kz K0 x m0), and zrow, arow those for every row.
     Vec gh_node, gh_lw, zrow, arow[3];
     Mat* post_mean = nullptr; std::vector<double>* post_cov = nullptr; // if set, agq() stores the conditional means (K x m) and covariances of u
     double agq(const Vec& psi, Vec* grad, Mat* by_level = nullptr) {
@@ -1585,7 +1588,7 @@ public:
         if (!psi.allFinite() || !set_parameters(psi)) return kInf;
         if (!std::isfinite(find_mode(1e-18))) return kInf;
         if (grad) evaluate_rows(eta, 3);
-        const int nq = static_cast<int>(gh_node.size()), K = K0;
+        const int nq = static_cast<int>(gh_node.size()), K = K0, Kz = P.fac[0].Kz;
         Index npt = 1; for (int d = 0; d < K; ++d) npt *= nq;
         Mat XN(K, npt); Vec lw(npt);
         for (Index g = 0; g < npt; ++g) {
@@ -1596,10 +1599,10 @@ public:
         bool aux[3]; int naux = 0; for (int k = 0; k < 3; ++k) { aux[k] = a[k].size() > 0; naux += aux[k]; }
         const int order = !grad ? 0 : naux ? 3 : 2;
         if (grad) { zrow.resize(P.n); for (int k = 0; k < 3; ++k) if (aux[k]) arow[k].resize(P.n); }
-        if (by_level) by_level->resize(Index(K) * K, m0);
-        const Index G2 = Index(K) * K;
-        const Vec tot = parallel_sum(m0, chunk0(), 1 + G2, threads(), [&](Index b, Index en, int, double* acc) {
-            Vec e, lt(npt), uh(K), qv(K); Mat U(K, npt), Sg, Wg, Dg, La[3], Sa, Wa, R(K, npt), G(K, K), M(K, K), Ab(K, K); RMat At;
+        const Index G2 = Index(K) * K, Gz = Index(Kz) * K;
+        if (by_level) by_level->resize(Gz, m0);
+        const Vec tot = parallel_sum(m0, chunk0(), 1 + Gz, threads(), [&](Index b, Index en, int, double* acc) {
+            Vec e, lt(npt), uh(K), qv(K); Mat U(K, npt), Sg, Wg, Dg, La[3], Sa, Wa, R(K, npt), G(Kz, K), M(K, K), Ab(K, K); RMat At;
             for (Index j = b; j < en; ++j) {
                 const Index r0 = ptr0[j], nj = ptr0[j + 1] - r0;
                 Eigen::Map<const Mat> L(A.data() + j * G2, K, K);
@@ -1644,19 +1647,19 @@ public:
                 zrow.segment(r0, nj) = dj; zrow.segment(r0, nj).noalias() -= Sg * lt;
                 for (int k = 0; k < 3; ++k) if (aux[k])
                     { arow[k].segment(r0, nj) = hj.cwiseProduct(wa[k].segment(r0, nj)) + ej.cwiseProduct(sa[k].segment(r0, nj)); arow[k].segment(r0, nj).noalias() -= La[k] * lt; }
-                Eigen::Map<const RMat> Z(P.fac[0].Z.data() + r0 * K, nj, K);
+                Eigen::Map<const RMat> Z(P.fac[0].Z.data() + r0 * Kz, nj, Kz);
                 At = 2 * (wm.asDiagonal() * At);
                 At.noalias() += dj * uh.transpose(); At.noalias() += sm0 * qv.transpose();
                 At.noalias() -= Sg * (lt.asDiagonal() * U.transpose());
                 G.noalias() = Z.transpose() * At;
-                Eigen::Map<Mat>(acc + 1, K, K) += G;
-                if (by_level) by_level->col(j) = Eigen::Map<const Vec>(G.data(), G2);
+                Eigen::Map<Mat>(acc + 1, Kz, K) += G;
+                if (by_level) by_level->col(j) = Eigen::Map<const Vec>(G.data(), Gz);
             }
         });
         double out = tot[0] - P.constant;
         if (P.beta_prec > 0) out += 0.5 * P.beta_prec * (P.beta_pen.array() * beta.array().square()).sum();
         if (P.cov_shape > 0) out -= P.cov_shape * P.fac[0].Lambda.diagonal().array().abs().log().sum();
-        if (grad) { grad->setZero(npar()); assemble(psi, *grad, nbeta_outer(), zrow, tot.segment(1, G2), arow); }
+        if (grad) { grad->setZero(npar()); assemble(psi, *grad, nbeta_outer(), zrow, tot.segment(1, Gz), arow); }
         return std::isfinite(out) ? out : kInf;
     }
 };

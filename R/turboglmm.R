@@ -18,6 +18,8 @@
 #'   \item{`toep()`, `homtoep()`}{Toeplitz, with separate or common variances}
 #'   \item{`exp()`, `gau()`}{exponential or squared-exponential decay with the distance between
 #'     positions, for example `exp(0 + factor(time) | id)` with numeric levels}
+#'   \item{`rr()`}{a covariance matrix of reduced rank d, for example `rr(0 + species | site, d = 2)`; see the section on
+#'     reduced-rank random effects}
 #' }
 #' If the left-hand side of `exp()`, `gau()`, `mat()`, or `ar1()` contains numeric variables, as in `exp(time | id)`, these are
 #' positions in time or space; see the section on processes below.
@@ -95,6 +97,24 @@
 #'
 #' The computing time increases with the cube of the number of positions in a level, so many levels with a few positions each are
 #' fast, and one process with more than a few thousand positions is slow.
+#' @section Reduced-rank random effects:
+#' An unstructured covariance matrix of k coefficients has k(k + 1)/2 parameters, which is too many when k is large, as for the
+#' abundances of 30 species at each site. The term `rr(0 + species | site, d = 2)` describes the k coefficients of a site by d
+#' independent latent variables, \eqn{b = \Lambda u}{b = L u} with \eqn{u \sim N(0, I)}{u ~ N(0, I)} and a k by d matrix of loadings. The
+#' covariance matrix \eqn{\Lambda \Lambda'}{L L'} has rank d and kd - d(d - 1)/2 parameters. The default is d = 2. These models are also
+#' known as factor-analytic models, generalized linear latent variable models, or model-based ordination, and [latent_factors()]
+#' returns the loadings and the scores of the levels.
+#'
+#' The coefficients of a level have no variation in addition to the latent variables. If such variation is plausible, a second term can be added, for example
+#' `rr(0 + species | site, d = 2) + diag(0 + species | site)` for data with several rows for each species and site.
+#'
+#' The limits for `nAGQ` apply to d and not to k, so quadrature is available for up to 3 latent variables. The rank can be chosen by [AIC()] or
+#' by [test_random()] with `method = "bootstrap"`. The p-value from the chi-squared distribution is too small in this case, and [anova()] therefore does not report it.
+#'
+#' The likelihood can have several maxima, in particular when d is smaller than the number of latent variables that
+#' generated the data. The model is therefore fitted from up to three starting values that are computed from the data.
+#' For binary responses, the Laplace approximation can be inaccurate or have a maximum at very large loadings, so quadrature is preferable. It is selected by default where it
+#' is available and changes the estimates.
 #' @section Correlated residuals:
 #' For Gaussian models with the identity link, the argument `correlation` specifies the correlation of the residuals
 #' within groups of rows. Rows in different groups have independent residuals. The formula has the form
@@ -153,7 +173,7 @@
 #'   for models with different fixed effects, refit the model and report this in a message.
 #' @param nAGQ Number of quadrature points per random effect, or `"auto"`. The value 1 is
 #'   the Laplace approximation, as in lme4 and glmmTMB. Larger values require a single
-#'   grouping factor with at most 3 coefficients per level. The default, `"auto"`, starts
+#'   grouping factor with at most 3 coefficients per level, or 3 latent variables of `rr()`. The default, `"auto"`, starts
 #'   with the Laplace approximation and increases the number of points (4, 7, 10, ...)
 #'   until a further increase would change no parameter by more than 0.05 standard errors.
 #'   The Laplace approximation is retained for models with several grouping factors or
@@ -318,10 +338,22 @@ fit_model <- function(M, spec, frame, call, formula, REML, nAGQ, start, control)
     if (!is.null(start)) s <- warm_start(start, s, M)
     try_fit <- function(theta, aux, beta, skip = FALSE, newton = 15L)
         engine_fit_cpp(ptr, c(theta, aux), beta, s$prec, REML && length(beta) > 0L, control$hessian, control$maxit, control$tol, control$verbose, skip, newton)
+    if (reduced <- any(vapply(M$data$terms, function(t) t$type == cov_codes[["rr"]], TRUE))) {
+        if (spec$prior$cov_shape > 0) stop("the prior 'cov_shape' is not available with rr()", call. = FALSE)
+        L <- if (!isTRUE(s$warm)) reduced_starts(M, s, spec$family)
+        q <- pivot_terms(M, s, lapply(L, function(x) if (length(x)) x[[1L]])); M <- q$M; ptr <- engine_new_cpp(M$data, exact)
+        others <- lapply(seq_len(max(1L, lengths(L)))[-1L], function(j) set_loadings(M, s, lapply(L, function(x) if (length(x)) x[[min(j, length(x))]]))); s <- q$s
+    }
     rotatable <- any(vapply(M$data$terms, function(t) t$type == cov_codes[["us"]] && t$k > 1L, TRUE))
     ranges <- if (positions) range_starts(M, ptr, s, name)
     r <- if (length(ranges) && attr(ranges, "large")) list(ok = FALSE) else try_fit(s$theta, s$aux, s$beta, newton = if (rotatable) 6L else 15L) # a fit with a large process is expensive
     tries <- 1L
+    # The likelihood of a reduced-rank model can have several maxima. With a nonlinear link, those of the Laplace approximation
+    # at very large loadings are spurious and do not compete with moderate ones.
+    if (reduced) for (theta in others) {
+        r2 <- try_fit(theta, s$aux, s$beta); tries <- tries + 1L; large <- function(z) spec$family$link != "identity" && largest_sd(ptr, z, REML && ncol(M$ox$B) > 0L) > 10
+        if (isTRUE(r2$ok) && (!isTRUE(r$ok) || large(r) && !large(r2) || large(r2) <= large(r) && r2$value < r$value - 1e-6 && (isTRUE(r2$converged) || !isTRUE(r$converged)))) r <- r2
+    }
     # With random effects, strong correlation over a long range and a random intercept describe
     # similar data, and the likelihood can have a maximum for each description.
     if (!is.null(M$rescor) && M$rescor$type %in% c("ar1", "exp", "gau", "mat") && length(M$terms)) {
@@ -358,6 +390,7 @@ fit_model <- function(M, spec, frame, call, formula, REML, nAGQ, start, control)
     # With random effects in several predictors the Laplace approximation can fail
     # (see smallest_pivot() in engine.h) where quadrature does not.
     rescue <- several && isTRUE(r$ok) && (auto || nAGQ > 1L)
+    if (reduced && auto && isTRUE(r$ok) && (!isTRUE(r$converged) || largest_sd(ptr, r, FALSE) > 5)) { rescue <- TRUE; r$converged <- FALSE; r$psi <- c(s$beta, s$theta, s$aux) }
     while (!rescue && (!isTRUE(r$ok) || !isTRUE(r$converged)) && tries <= control$restarts) {
         a <- alt[[(tries - 1L) %% length(alt) + 1L]]
         beta <- if (a[2L] == 1) s$beta * 0.5 else s$beta
@@ -395,7 +428,7 @@ fit_model <- function(M, spec, frame, call, formula, REML, nAGQ, start, control)
         last <- c(31L, 31L, 10L)[M$factors[[1L]]$K]; polished <- TRUE; saddle <- FALSE; first <- if (!several) 4L else if (M$factors[[1L]]$K == 3L) 7L else 10L
         if (!isTRUE(r$converged)) { # the Laplace stage failed: start from its result and from moderate values
             try_agq <- function(r, newton) tryCatch(agq_fit(r, first, newton), error = function(e) NULL)
-            two <- Filter(Negate(is.null), list(try_agq(r, FALSE), try_agq(list(psi = c(s$beta, moderate_theta(M, 0.5), s$aux), converged = FALSE), FALSE))); tries <- tries + 1L
+            two <- Filter(Negate(is.null), list(try_agq(r, FALSE), try_agq(list(psi = c(s$beta, if (reduced) others[[length(others)]] else moderate_theta(M, 0.5), s$aux), converged = FALSE), FALSE))); tries <- tries + 1L
             r2 <- if (length(two)) try_agq(two[[which.min(vapply(two, `[[`, 0, "value"))]], TRUE); if (!is.null(r2) && all(is.finite(r2$psi))) { r <- r2; nAGQ <- first; first <- first + 1L } }
         settled <- function(k) { check <- agq_shift(ptr, r$psi, r$hessian, k); saddle <<- check$saddle; agq_change <<- max(abs(check$shift)); !is.finite(agq_change) || (agq_change < 0.05 && !check$saddle) }
         ladder <- if (!several) seq(first, last, by = 3L) else if (M$factors[[1L]]$K == 3L) c(7L, 10L, 13L) else c(10L, 15L, 21L, 31L)
@@ -506,6 +539,7 @@ moderate_theta <- function(M, sd0) {
     c(as.numeric(unlist(lapply(seq_along(M$data$terms), function(i) {
         t <- M$data$terms[[i]]; k <- t$k; np <- M$npar[i]
         if (t$type == 0L) { L <- diag(sd0, k); L[lower.tri(L, TRUE)] }
+        else if (t$type == cov_codes[["rr"]]) generic_loadings(k, t$extra[1L], sd0)
         else if (t$type == 1L) rep(sd0, k)
         else if (t$type %in% c(3L, 6L, 7L)) c(rep(log(sd0), k), rep(0.1, np - k))
         else c(sd0, rep(if (t$type == cov_codes[["position"]] && t$kernel >= 0L) 0 else 0.1, np - 1L))
@@ -540,6 +574,11 @@ warm_start <- function(start, s, M) {
             if (is.null(R)) next
             L <- chol_psd(R %*% start$Sigma[[i]] %*% t(R)); it$theta[M$tstart[i] + seq_len(M$npar[i])] <- L[lower.tri(L, TRUE)]
         }
+        for (i in which(vapply(M$terms, is_reduced, TRUE))) if (M$terms[[i]]$k > 1L && ncol(start$Sigma[[i]]) == M$terms[[i]]$k) {
+            R <- solve(M$terms[[i]]$A); e <- eigen(R %*% start$Sigma[[i]] %*% t(R), symmetric = TRUE); d <- M$terms[[i]]$rank
+            L <- to_trapezoid(e$vectors[, seq_len(d), drop = FALSE] %*% diag(sqrt(pmax(e$values[seq_len(d)], 0)), d)); it$theta[M$tstart[i] + seq_len(M$npar[i])] <- L[trapezoid(nrow(L), d)]
+        }
+        s$warm <- TRUE
     }
     if (length(it$theta) == length(s$theta)) s$theta <- ifelse(abs(it$theta) < 1e-3, sign(it$theta + 1e-300) * 1e-2, it$theta)
     if (length(it$aux) == length(s$aux) && identical(names(start$aux$cuts), if (isTRUE(M$data$family$bounds > 0L)) c("lower", "upper")[bitwAnd(M$data$family$bounds, 1:2) > 0L] else names(start$aux$cuts))) s$aux <- it$aux
@@ -689,7 +728,7 @@ natural_theta <- function(M, theta) {
         type <- M$terms[[i]]$type
         if (type %in% c("homdiag", "homcs", "ar1", "homtoep", "exp", "gau")) lsd <- lsd[1L]
         k <- length(sd)
-        z <- if (k > 1L && !type %in% c("diag", "homdiag")) {
+        z <- if (k > 1L && !type %in% c("diag", "homdiag", "rr")) {
             R <- S[[i]] / tcrossprod(sd)
             cr <- if (type %in% c("cs", "homcs", "ar1", "hetar1", "exp", "gau")) R[2L, 1L] else if (type %in% c("toep", "homtoep")) R[-1L, 1L] else R[lower.tri(R)]
             atanh(pmin(pmax(cr, -1 + 1e-12), 1 - 1e-12))
@@ -703,7 +742,7 @@ natural_names <- function(M) c(unlist(lapply(M$terms, function(t) {
     if (is_position(t)) return(paste0(c("sd(", if (t$type == "ar1") "cor(" else "range("), nm, "|", t$name, ")"))
     hom <- t$type %in% c("homdiag", "homcs", "ar1", "homtoep", "exp", "gau")
     s <- if (hom) paste0("sd(", t$name, ")") else paste0("sd(", nm, "|", t$name, ")")
-    r <- if (k > 1L && !t$type %in% c("diag", "homdiag")) {
+    r <- if (k > 1L && !t$type %in% c("diag", "homdiag", "rr")) {
         if (t$type %in% c("cs", "homcs", "ar1", "hetar1", "exp", "gau")) paste0("cor(", t$name, ")")
         else if (t$type %in% c("toep", "homtoep")) paste0("cor(lag ", seq_len(k - 1L), "|", t$name, ")")
         else { ij <- which(lower.tri(diag(k)), arr.ind = TRUE); paste0("cor(", nm[ij[, 2L]], ",", nm[ij[, 1L]], "|", t$name, ")") }
@@ -797,7 +836,7 @@ make_fit <- function(M, spec, frame, call, formula, REML, nAGQ, r, ptr, control,
     nat <- if (nt) natural_theta(M, pp$theta) else numeric()
     Vnat <- if (nt) { it <- p + seq_len(nt); J <- num_jacobian(function(t) natural_theta(M, t), pp$theta); J[!is.finite(J)] <- 0; lin_V(J, Vfull[it, it, drop = FALSE]) } else matrix(0, 0, 0)
     vn <- if (nt) natural_names(M) else character(); names(nat) <- vn; dimnames(Vnat) <- list(vn, vn)
-    if (length(flat)) { k <- flat - if (REML) 0L else p; Vnat[k, ] <- NA; Vnat[, k] <- NA }
+    if (length(flat)) { k <- which(rowSums(J[, flat - if (REML) 0L else p, drop = FALSE] != 0) > 0); Vnat[k, ] <- NA; Vnat[, k] <- NA } # the natural parameters that depend on them
     # random effects on the raw scale, by term: modes, or conditional means if quadrature was used
     if (nAGQ > 1L) { mo <- moments(ptr, r$psi, M, nAGQ); st$condvar <- mo$condvar; st$eta <- mo$eta; st$eta_random <- mo$eta_random }
     re <- raw_ranef(M, if (nAGQ > 1L) mo else st)
@@ -828,7 +867,7 @@ make_fit <- function(M, spec, frame, call, formula, REML, nAGQ, r, ptr, control,
 # elements of a Cholesky factor, on their own scale.
 sd_index <- function(M) as.integer(unlist(lapply(seq_along(M$data$terms), function(i) {
     t <- M$data$terms[[i]]
-    M$tstart[i] + if (t$type == 0L) cumsum(c(1L, rev(seq_len(t$k))[-t$k])) else if (t$type == 1L) seq_len(t$k) else if (t$type %in% c(3L, 6L, 7L)) integer() else 1L
+    M$tstart[i] + if (t$type == 0L) cumsum(c(1L, rev(seq_len(t$k))[-t$k])) else if (t$type == 1L) seq_len(t$k) else if (t$type %in% c(3L, 6L, 7L, cov_codes[["rr"]])) integer() else 1L
 })))
 
 # Hessian of minus the log likelihood without the penalty for separation, with the
@@ -857,7 +896,7 @@ raw_ranef <- function(M, st) {
     q0 <- 0L; starts <- integer()
     for (f in M$factors) { starts <- c(starts, q0); q0 <- q0 + f$m * f$K }
     for (i in seq_along(M$terms)) {
-        t <- M$terms[[i]]; f <- M$tpos[[i]][1L]; col <- M$tpos[[i]][2L]; fc <- M$factors[[f]]
+        t <- M$terms[[i]]; f <- M$tpos[[i]][1L]; col <- M$zpos[i]; fc <- M$factors[[f]]
         if (is_position(t)) { np <- np + 1L; b[[i]] <- matrix(st$position_b[[np]], ncol = 1L, dimnames = list(t$unit_names, t$names)); v[[i]] <- array(st$position_v[[np]], c(1L, 1L, length(t$unit_names)), list(t$names, t$names, t$unit_names)); next }
         U <- matrix(st$u[starts[f] + seq_len(fc$m * fc$K)], fc$m, fc$K, byrow = TRUE)
         bi <- U[, seq_len(ncol(st$Lambda[[f]])), drop = FALSE] %*% t(st$Lambda[[f]]); idx <- col + seq_len(t$k)

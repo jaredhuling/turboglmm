@@ -29,6 +29,7 @@ Most models written for lme4 or glmmTMB can be fitted with turboglmm after the n
 | Autoregressive random effects | `glmmTMB(y ~ x + ar1(0 + time \| id))` | the same term |
 | Random effects at irregular times | `glmmTMB(y ~ x + ou(0 + pos \| id))` with `pos = numFactor(time)` | `turboglmm(y ~ x + exp(time \| id))` |
 | Spatial random effects | `glmmTMB(y ~ x + mat(0 + pos \| one))` with `pos = numFactor(u, v)` and a constant factor `one` | `turboglmm(y ~ x + mat(u + v \| 1))` |
+| Reduced-rank random effects | `glmmTMB(y ~ x + rr(0 + species \| site, d = 2))` | the same term; loadings and scores from `latent_factors()` |
 | Autoregressive residuals | `nlme::lme(y ~ x, random = ~ 1 \| id, correlation = corAR1(form = ~ time \| id))` | `turboglmm(y ~ x + (1 \| id), correlation = ~ ar1(time \| id))` |
 | Unstructured covariance of repeated measures | `nlme::gls(y ~ x, correlation = corSymm(form = ~ as.integer(visit) \| id), weights = varIdent(form = ~ 1 \| visit))` | `turboglmm(y ~ x, dispformula = ~ visit, correlation = ~ us(visit \| id))` |
 | Quadrature | `glmer(..., nAGQ = 10)` | the same argument; chosen automatically by default |
@@ -119,4 +120,4 @@ For linear models, the defaults correspond to `lmerTest::lmer()`, and `ddf = "ke
 
 ## Features that are not available
 
-The following features of other packages have no counterpart at present: nonlinear mixed models (`nlmer()`) and, from glmmTMB, the generalized Poisson, Conway-Maxwell-Poisson, and skew-normal distributions and the reduced-rank covariance structure. The smoothness of the Matérn correlation is a fixed value here, 1.5 or 2.5, whereas glmmTMB estimates it.
+The following features of other packages have no counterpart at present: nonlinear mixed models (`nlmer()`) and, from glmmTMB, the generalized Poisson, Conway-Maxwell-Poisson, and skew-normal distributions. The smoothness of the Matérn correlation is a fixed value here, 1.5 or 2.5, whereas glmmTMB estimates it.

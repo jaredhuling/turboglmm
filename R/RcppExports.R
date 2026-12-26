@@ -101,8 +101,8 @@ cov_build_cpp <- function(type, k, extra, theta, G) {
     .Call(`_turboglmm_cov_build_cpp`, type, k, extra, theta, G)
 }
 
-cov_npar_cpp <- function(type, k) {
-    .Call(`_turboglmm_cov_npar_cpp`, type, k)
+cov_npar_cpp <- function(type, k, extra) {
+    .Call(`_turboglmm_cov_npar_cpp`, type, k, extra)
 }
 
 kernel_cpp <- function(type, u) {

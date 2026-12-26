@@ -60,7 +60,7 @@ for models with different fixed effects, refit the model and report this in a me
 
 \item{nAGQ}{Number of quadrature points per random effect, or \code{"auto"}. The value 1 is
 the Laplace approximation, as in lme4 and glmmTMB. Larger values require a single
-grouping factor with at most 3 coefficients per level. The default, \code{"auto"}, starts
+grouping factor with at most 3 coefficients per level, or 3 latent variables of \code{rr()}. The default, \code{"auto"}, starts
 with the Laplace approximation and increases the number of points (4, 7, 10, ...)
 until a further increase would change no parameter by more than 0.05 standard errors.
 The Laplace approximation is retained for models with several grouping factors or
@@ -107,6 +107,8 @@ coefficients within a level:
 \item{\code{toep()}, \code{homtoep()}}{Toeplitz, with separate or common variances}
 \item{\code{exp()}, \code{gau()}}{exponential or squared-exponential decay with the distance between
 positions, for example \code{exp(0 + factor(time) | id)} with numeric levels}
+\item{\code{rr()}}{a covariance matrix of reduced rank d, for example \code{rr(0 + species | site, d = 2)}; see the section on
+reduced-rank random effects}
 }
 If the left-hand side of \code{exp()}, \code{gau()}, \code{mat()}, or \code{ar1()} contains numeric variables, as in \code{exp(time | id)}, these are
 positions in time or space; see the section on processes below.
@@ -192,6 +194,27 @@ locations. The likelihood is the Laplace approximation, since quadrature is not 
 
 The computing time increases with the cube of the number of positions in a level, so many levels with a few positions each are
 fast, and one process with more than a few thousand positions is slow.
+}
+
+\section{Reduced-rank random effects}{
+
+An unstructured covariance matrix of k coefficients has k(k + 1)/2 parameters, which is too many when k is large, as for the
+abundances of 30 species at each site. The term \code{rr(0 + species | site, d = 2)} describes the k coefficients of a site by d
+independent latent variables, \eqn{b = \Lambda u}{b = L u} with \eqn{u \sim N(0, I)}{u ~ N(0, I)} and a k by d matrix of loadings. The
+covariance matrix \eqn{\Lambda \Lambda'}{L L'} has rank d and kd - d(d - 1)/2 parameters. The default is d = 2. These models are also
+known as factor-analytic models, generalized linear latent variable models, or model-based ordination, and \code{\link[=latent_factors]{latent_factors()}}
+returns the loadings and the scores of the levels.
+
+The coefficients of a level have no variation in addition to the latent variables. If such variation is plausible, a second term can be added, for example
+\code{rr(0 + species | site, d = 2) + diag(0 + species | site)} for data with several rows for each species and site.
+
+The limits for \code{nAGQ} apply to d and not to k, so quadrature is available for up to 3 latent variables. The rank can be chosen by \code{\link[=AIC]{AIC()}} or
+by \code{\link[=test_random]{test_random()}} with \code{method = "bootstrap"}. The p-value from the chi-squared distribution is too small in this case, and \code{\link[=anova]{anova()}} therefore does not report it.
+
+The likelihood can have several maxima, in particular when d is smaller than the number of latent variables that
+generated the data. The model is therefore fitted from up to three starting values that are computed from the data.
+For binary responses, the Laplace approximation can be inaccurate or have a maximum at very large loadings, so quadrature is preferable. It is selected by default where it
+is available and changes the estimates.
 }
 
 \section{Correlated residuals}{

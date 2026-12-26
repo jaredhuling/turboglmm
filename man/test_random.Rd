@@ -35,6 +35,9 @@ distribution with 0 degrees of freedom is a point mass at zero. This is a large-
 the other variances are positive. For a term that removes several coefficients at once, such as the indicators of a factor, no simple mixture is available, and the
 conservative chi-squared distribution is used, which the output marks.
 
+For a reduced-rank term \code{rr()} of rank d, the test compares the model with one of rank d - 1, or with a model without the term if d = 1. The likelihood ratio
+statistic then has no simple reference distribution, so the p-value is available only with \code{method = "bootstrap"}.
+
 With \code{method = "bootstrap"}, the statistic is compared with its values in data simulated from the smaller model. It applies in
 each of these cases and does not require a large number of groups, but it takes longer.
 }

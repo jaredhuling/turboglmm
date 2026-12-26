@@ -402,14 +402,14 @@ newrow_variance <- function(object, Xb, Z, lev, theta = TRUE, known = FALSE) {
     e <- engine_of(object); M <- e$model; it <- object$internal; n <- nrow(Xb); p <- length(it$beta)
     engine_set_state_cpp(e$ptr, it$u, it$beta)
     V0 <- engine_joint_cpp(e$ptr, c(it$beta, it$theta, it$aux))
-    Zs <- lapply(seq_along(M$factors), function(f) matrix(0, n, M$factors[[f]]$K)); ls <- rep(list(rep(-1L, n)), length(M$factors)); extra <- numeric(n)
+    Zs <- lapply(seq_along(M$factors), function(f) matrix(0, n, ncol(M$data$factors[[f]]$Z))); ls <- rep(list(rep(-1L, n)), length(M$factors)); extra <- numeric(n)
     for (i in seq_along(M$terms)) {
         if (term_part(M$terms[[i]]) != "cond") next # these do not enter the predictor of the mean
-        t <- M$terms[[i]]; f <- M$tpos[[i]][1L]; cols <- M$tpos[[i]][2L] + seq_len(t$k); new <- is.na(lev[[i]])
+        t <- M$terms[[i]]; f <- M$tpos[[i]][1L]; cols <- M$zpos[i] + seq_len(t$k); new <- is.na(lev[[i]])
         if (is_position(t)) {
             if (all(lev[[i]] %in% 0L)) next
             r <- position_rows(M, i, it$theta, lev[[i]], attr(lev[[i]], "where")); Zs[[f]][, cols] <- r$t; extra <- extra + r$extra; ls[[f]] <- ifelse(is.na(r$level), -1L, r$level - 1L)
-        } else if (t$known) { ok <- which(!new & lev[[i]] > 0L); Zs[[f]][cbind(ok, M$tpos[[i]][2L] + lev[[i]][ok])] <- 1; ls[[f]] <- rep(0L, n); extra[new] <- extra[new] + object$Sigma[[i]][1L] }
+        } else if (t$known) { ok <- which(!new & lev[[i]] > 0L); Zs[[f]][cbind(ok, M$zpos[i] + lev[[i]][ok])] <- 1; ls[[f]] <- rep(0L, n); extra[new] <- extra[new] + object$Sigma[[i]][1L] }
         else {
             Zs[[f]][, cols] <- Z[[i]] %*% t$A
             # terms with the same grouping variable share levels
@@ -545,6 +545,7 @@ print_header <- function(x, tests = NULL) {
 }
 print_random <- function(x, digits) {
     if (length(x$Sigma)) { cat("\nRandom effects:\n"); print(VarCorr(x), digits = digits) }
+    for (t in Filter(is_reduced, engine_of(x)$model$terms)) cat("Rank of the covariance matrix for ", t$name, ": ", min(t$rank, t$k), " (", t$k, " effects)\n", sep = "")
     for (i in which(vapply(engine_of(x)$model$terms, is_position, TRUE))) { t <- engine_of(x)$model$terms[[i]]
         z <- x$varpar[[paste0(if (t$type == "ar1") "cor(" else "range(", t$names, "|", t$name, ")")]]; cat(if (t$type == "ar1") "Correlation at distance 1" else "Range", " of ", t$names, " in ", t$name, ": ", format(if (t$type == "ar1") tanh(z) else exp(z), digits = digits), "\n", sep = "") }
     if (!is.null(s <- x$spec$correlation)) {

@@ -66,26 +66,26 @@ SEXP engine_new_cpp(List data, bool compress = false) {
     if (data.containsElementNamed("parts")) P.parts = as<std::vector<int>>(data["parts"]);
     for (int f = 0; f < fac.size(); ++f) {
         List g = fac[f]; Factor h;
-        h.m = as<int>(g["m"]); h.Z = as<Mat>(g["Z"]); h.K = static_cast<int>(h.Z.cols());
+        h.m = as<int>(g["m"]); h.Z = as<Mat>(g["Z"]); h.Kz = h.Kzc = static_cast<int>(h.Z.cols()); h.K = g.containsElementNamed("K") ? as<int>(g["K"]) : h.Kz;
         h.lev = as<std::vector<int>>(g["lev"]);
         if (P.parts.size()) part.push_back(as<std::vector<int>>(g["part"]));
         h.Kc = h.K; P.fac.push_back(std::move(h));
     }
     List terms = data["terms"];
     // the first column of a position term marks the rows that contain its predictor
-    for (int t = 0; t < terms.size(); ++t) { List g = terms[t]; if (as<int>(g["type"]) == POSITION) { Factor& h = P.fac[as<int>(g["factor"])]; const int col = as<int>(g["col"]); h.Kc = std::min(h.Kc, col); h.Z.col(col).setOnes(); } }
+    for (int t = 0; t < terms.size(); ++t) { List g = terms[t]; if (as<int>(g["type"]) == POSITION) { Factor& h = P.fac[as<int>(g["factor"])]; const int zc = as<int>(g["zcol"]); h.Kc = std::min(h.Kc, as<int>(g["col"])); h.Kzc = std::min(h.Kzc, zc); h.Z.col(zc).setOnes(); } }
     if (P.parts.size()) expand_rows(P, part);
     for (int t = 0; t < terms.size(); ++t) {
         List g = terms[t]; CovTerm c;
-        c.type = as<int>(g["type"]); c.k = as<int>(g["k"]); c.factor = as<int>(g["factor"]); c.col = as<int>(g["col"]);
+        c.type = as<int>(g["type"]); c.k = as<int>(g["k"]); c.factor = as<int>(g["factor"]); c.col = as<int>(g["col"]); c.zcol = as<int>(g["zcol"]);
         c.extra = as<Mat>(g["extra"]); c.start = P.ntheta; P.ntheta += c.npar();
         P.terms.push_back(c);
         if (c.type == POSITION) {
-            Engine::PosTerm q; q.kern = as<int>(g["kernel"]); q.ar = q.kern < 0; q.factor = c.factor; q.col = c.col; q.k = c.k; q.start = c.start; P.positions = true;
+            Engine::PosTerm q; q.kern = as<int>(g["kernel"]); q.ar = q.kern < 0; q.factor = c.factor; q.col = c.col; q.zcol = c.zcol; q.k = c.k; q.start = c.start; P.positions = true;
             const Vec limits = as<Vec>(g["limits"]); q.lo = limits[0]; q.hi = limits[1];
             List sets = g["sets"]; for (int h = 0; h < sets.size(); ++h) q.xy.push_back(as<Mat>(sets[h]));
             q.pat = as<std::vector<int>>(g["pattern"]); const std::vector<int> pos = as<std::vector<int>>(g["pos"]); Factor& h = P.fac[c.factor];
-            q.pos.resize(P.n); q.mul.resize(P.n); for (Index i = 0; i < P.n; ++i) { q.pos[i] = pos[i / P.nrow]; q.mul[i] = h.Z(i, c.col); h.Z(i, c.col) = 0; }
+            q.pos.resize(P.n); q.mul.resize(P.n); for (Index i = 0; i < P.n; ++i) { q.pos[i] = pos[i / P.nrow]; q.mul[i] = h.Z(i, c.zcol); h.Z(i, c.zcol) = 0; }
             E->pt.push_back(std::move(q));
         }
     }
@@ -144,16 +144,16 @@ static List state(Engine& E, const Vec& psi) {
     List Lam(E.F), cv(E.F); std::vector<std::vector<double>> pb(E.pt.size()), pv(E.pt.size()); // by level and position
     for (int k = 0; k < E.F; ++k) {
         const Factor& h = E.P.fac[k];
-        Lam[k] = Rcpp::wrap(h.Lambda.topLeftCorner(h.Kc, h.Kc));
-        // conditional covariance of b for each level, K x K x m
-        const int Kc = h.Kc; Rcpp::NumericVector a(Rcpp::Dimension(Kc, Kc, h.m));
+        Lam[k] = Rcpp::wrap(h.Lambda.topLeftCorner(h.Kzc, h.Kc));
+        // conditional covariance of b for each level, Kzc x Kzc x m
+        const int Kc = h.Kc, Kr = h.Kzc; Rcpp::NumericVector a(Rcpp::Dimension(Kr, Kr, h.m));
         for (Index l = 0; l < h.m; ++l) {
             Mat H; E.level_inverse(k, l, H);
             if (E.border && E.P.p) {
                 const Mat Kx = E.KX.middleRows((k == 0 ? 0 : E.q0 + h.off) + l * h.K, h.K);
                 H += Kx * E.Cllt.solve(Mat(Kx.transpose()));
             }
-            if (Kc) Eigen::Map<Mat>(a.begin() + l * Kc * Kc, Kc, Kc) = h.Lambda.topLeftCorner(Kc, Kc) * H.topLeftCorner(Kc, Kc) * h.Lambda.topLeftCorner(Kc, Kc).transpose();
+            if (Kc) Eigen::Map<Mat>(a.begin() + l * Kr * Kr, Kr, Kr) = h.Lambda.topLeftCorner(Kr, Kc) * H.topLeftCorner(Kc, Kc) * h.Lambda.topLeftCorner(Kr, Kc).transpose();
             for (size_t t = 0; t < E.pt.size(); ++t) if (E.pt[t].factor == k) {
                 const auto& q = E.pt[t]; const Mat& L = q.L[q.pat[l]]; const Index n = L.rows(), at = (k == 0 ? 0 : E.q0 + h.off) + l * h.K + q.col;
                 const Vec b = q.sd * (L * E.u.segment(at, n)), v = q.sd * q.sd * (L * H.block(q.col, q.col, n, n)).cwiseProduct(L).rowwise().sum();
@@ -433,8 +433,8 @@ List engine_moments_cpp(SEXP ptr, Vec psi, Vec node, Vec lweight) {
         struct Store { Engine& e; Store(Engine& x, Mat* m, std::vector<double>* c) : e(x) { e.post_mean = m; e.post_cov = c; } ~Store() { e.post_mean = nullptr; e.post_cov = nullptr; } } store(E, &mean, &cov);
         if (!std::isfinite(E.agq(psi, nullptr))) Rcpp::stop("the conditional distribution of the random effects could not be evaluated");
     }
-    const Mat L = E.P.fac[0].Lambda; Rcpp::NumericVector cv(Rcpp::Dimension(K, K, E.m0));
-    for (Index j = 0; j < E.m0; ++j) Eigen::Map<Mat>(cv.begin() + j * K * K, K, K) = L * Eigen::Map<const Mat>(cov.data() + j * K * K, K, K) * L.transpose();
+    const Mat L = E.P.fac[0].Lambda; const int Kz = static_cast<int>(L.rows()); Rcpp::NumericVector cv(Rcpp::Dimension(Kz, Kz, E.m0));
+    for (Index j = 0; j < E.m0; ++j) Eigen::Map<Mat>(cv.begin() + j * Kz * Kz, Kz, Kz) = L * Eigen::Map<const Mat>(cov.data() + j * K * K, K, K) * L.transpose();
     const Vec m = Eigen::Map<const Vec>(mean.data(), mean.size()); Vec e, eta(E.P.nobs); Mat other(E.P.parts.size() ? E.P.nobs : 0, E.P.parts.size());
     E.multiply(m, E.P.p ? &E.beta : nullptr, e); e += E.P.offset;
     const int R = E.P.nrow; for (Index i = 0; i < E.P.nobs; ++i) { eta[i] = e[i * R]; for (Index d = 0; d < other.cols(); ++d) other(i, d) = e[i * R + d + 1]; }
@@ -514,10 +514,10 @@ Mat engine_scores_cpp(SEXP ptr, Vec psi, Vec node, Vec lweight, Rcpp::IntegerVec
         if (ns) out(j, o + nd) += a[1][i];
         if (nz) out.row(j).segment(o + nd + ns, nz) += a[2][i] * E.P.Az.row(i);
     }
-    std::vector<Index> start; Index at = 0; for (const auto& f : E.P.fac) { start.push_back(at); at += Index(f.Kc) * f.Kc; }
+    std::vector<Index> start; Index at = 0; for (const auto& f : E.P.fac) { start.push_back(at); at += Index(f.Kzc) * f.Kc; }
     for (Index j = 0; j < m; ++j) {
         Vec gt = Vec::Zero(E.P.ntheta);
-        for (const auto& t : E.P.terms) { if (t.type == POSITION) continue; const int K = E.P.fac[t.factor].Kc; const Mat Gj = Eigen::Map<const Mat>(G.col(j).data() + start[t.factor], K, K); t.chain(psi.data() + p + t.start, Gj.block(t.col, t.col, t.k, t.k), gt.data() + t.start); }
+        for (const auto& t : E.P.terms) { if (t.type == POSITION) continue; const Factor& h = E.P.fac[t.factor]; const Mat Gj = Eigen::Map<const Mat>(G.col(j).data() + start[t.factor], h.Kzc, h.Kc); t.chain(psi.data() + p + t.start, Gj.block(t.zcol, t.col, t.k, t.rank()), gt.data() + t.start); }
         out.row(j).segment(p, E.P.ntheta) = gt.transpose();
         if (nc) { for (int k = nc - 1; k > 0; --k) { out(j, o + k) = gc(k, j) * std::exp(psi[o + k]); gc(k - 1, j) += gc(k, j); } out(j, o) = gc(0, j); }
     }
@@ -610,7 +610,7 @@ List cov_build_cpp(int type, int k, Mat extra, Vec theta, Mat G) {
     return List::create(Named("Lambda") = L, Named("gradient") = g, Named("npar") = t.npar());
 }
 // [[Rcpp::export]]
-int cov_npar_cpp(int type, int k) { CovTerm t; t.type = type; t.k = k; return t.npar(); }
+int cov_npar_cpp(int type, int k, Mat extra) { CovTerm t; t.type = type; t.k = k; t.extra = extra; return t.npar(); }
 
 // Correlations for u = distance / range; see kernels.h.
 // [[Rcpp::export]]
@@ -623,3 +623,7 @@ Vec nearest_cpp(Mat x) {
     for (Index i = 0; i < n; ++i) for (Index j = 0; j < i; ++j) { const double d = (y.row(i) - y.row(j)).squaredNorm(); if (d < out[i]) out[i] = d; if (d < out[j]) out[j] = d; }
     return out.cwiseSqrt();
 }
+
+// Runs when the library is loaded. Compiled routines can then be called only by their registered R objects, not by strings.
+// [[Rcpp::init]]
+void turboglmm_force_symbols(DllInfo* dll) { R_forceSymbols(dll, TRUE); }

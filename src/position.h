@@ -12,7 +12,7 @@
 // the Cholesky factor is dL = L Phi(L^{-1} dR L^{-T}), where Phi keeps the lower triangle and halves the diagonal.
 struct PosTerm {
     int kern = 0; bool ar = false;        // correlation: kernel(distance / range), or rho^distance
-    int factor = 0, col = 0, k = 0, start = 0;
+    int factor = 0, col = 0, zcol = 0, k = 0, start = 0;
     std::vector<Mat> xy;                  // positions, one matrix for each distinct set
     std::vector<int> pat, pos;            // the set of each level, and the position of each row in its set
     double lo = -50, hi = 50;             // limits of the second parameter; see range_wall()
