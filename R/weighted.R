@@ -1,6 +1,6 @@
 # Average effects from a mixed model corrected with balancing weights. The derivation, the
 # proofs, and simulations are in the note weighted_effects.pdf. With target weights h (average) and
-# balancing weights w, the mean under treatment a is
+# balancing weights w, the mean under treatment a is the augmented inverse probability weighted estimator
 #   sum(h m_a) / sum(h) + sum(1(A = a) w (Y - m_a)) / sum(1(A = a) w),
 # where m_a is the mean that the model implies, averaged over the random effects.
 weighted_table <- function(object, variable, values, compare, by, weights, target, over, se, cluster, cores, level, cluster_means = TRUE) {
@@ -95,11 +95,14 @@ read_weights <- function(w, object, x, values, target) {
     rows <- function(v, what) { v <- as.numeric(v); drop <- if (!is.null(object)) object$na.action; if (length(v) != n && length(drop) && length(v) == n + length(drop)) v <- v[-drop]
         if (length(v) != n) stop(sprintf("%s has %d values, but the fit used %d rows", what, length(v), n), call. = FALSE); if (anyNA(v) || any(v < 0) || any(is.infinite(v))) stop(what, " must be finite and nonnegative", call. = FALSE); v }
     if (inherits(w, "weightit")) {
+        treat <- if (is.null(w$treat)) x else as.vector(w$treat); drop <- if (!is.null(object)) object$na.action; if (length(treat) == n + length(drop) && length(drop)) treat <- treat[-drop]
+        if (length(treat) == n) { k <- table(as.character(treat), as.character(x)) > 0; if (any(rowSums(k) != 1L) || any(colSums(k) != 1L)) stop("the treatment in the weightit object differs from 'variable' in the data of the fit", call. = FALSE) }
+        s <- if (is.null(w$s.weights)) rep(1, n) else rows(w$s.weights, "the sampling weights of the weightit object") # weightit() does not include them in its weights
         estimand <- w$estimand; a <- as.character(x); focal <- if (is.null(w$focal)) as.character(values[length(values)]) else as.character(w$focal)
         if (is.null(target)) target <- switch(estimand, ATE = rep(1, n), ATT = , ATC = as.numeric(a == focal), ATO = if (!is.null(w$ps)) { p <- rows(w$ps, "the propensity score"); p * (1 - p) }, NULL)
         if (is.null(target)) stop("for the estimand ", estimand, ", 'average_weights' must define the population", call. = FALSE)
         if (estimand == "ATC" && is.null(w$focal)) target <- as.numeric(a == as.character(values[1L]))
-        w <- w$weights
+        target <- rows(target, "'average_weights'") * s; w <- rows(w$weights, "'balancing_weights'") * s
     }
     if (!is.numeric(w)) stop("'balancing_weights' must be a numeric vector, a function of the data, or a weightit object", call. = FALSE)
     w <- rows(w, "'balancing_weights'"); target <- if (is.null(target)) rep(1, n) else rows(target, "'average_weights'"); if (sum(target) <= 0) stop("'average_weights' are all zero", call. = FALSE)

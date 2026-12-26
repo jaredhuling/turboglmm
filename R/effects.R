@@ -14,8 +14,10 @@
 #'
 #' @section Balancing weights:
 #' If a treatment was not randomized, the estimate from the model alone is correct only if the model contains all confounders in the correct form.
-#' With `balancing_weights`, the weighted mean residual of each treatment group is added to its average prediction. The estimate is then correct in large samples
-#' if either the model or the weights are correct (it is doubly robust). The model itself is fitted without the weights. The table also contains the
+#' With `balancing_weights`, the weighted mean residual of each treatment group is added to its average prediction. This is the augmented inverse probability weighted (AIPW)
+#' estimator, with weights that are normalized within each treatment group and with predictions that are averaged over the random effects. The estimate is then correct in large samples
+#' if either the model or the weights are correct (it is doubly robust). The model itself is fitted without the weights, because AIPW uses the weights only for the residuals. It differs in this respect from
+#' methods that compute average predictions from a model fitted with the weights. The table also contains the
 #' estimate from the model alone (see `cluster_means` for the terms it includes), and a large difference between the two indicates that the model or the weights are wrong.
 #'
 #' * *Treatment that varies within clusters.* An unmeasured characteristic of the cluster can affect both treatment and outcome, and the random effects do not
@@ -27,7 +29,8 @@
 #' * *Randomized treatment.* Weights are not needed.
 #'
 #' The weights and the population must agree. Weights for the average effect in all subjects need no `average_weights`. For the effect in the treated, set
-#' `average_weights` to 1 for treated and 0 for other subjects. With a `weightit` object this is done according to its estimand.
+#' `average_weights` to 1 for treated and 0 for other subjects. With a `weightit` object this is done according to its estimand, and its sampling weights
+#' (`s.weights`), if there are any, multiply both the balancing weights and the weights that define the population.
 #'
 #' If `balancing_weights` is a function, the jackknife computes the weights again without each cluster, which accounts for the fact that they were estimated. The method requires that
 #' all confounders were measured, that each subject could have received either treatment, and that the treatment of one subject does not affect others.
