@@ -588,25 +588,39 @@ print_notes <- function(x) {
 #' between-within tests in 2 to 9%. With 60 groups the two were similar. In crossed designs with 8 or 12 levels, the
 #' corresponding percentages were 10 to 13% and 5 to 7%.
 #'
+#' The method of Kenward and Roger (1997) is available for Gaussian models fitted by restricted maximum likelihood. In addition to the degrees of
+#' freedom, it increases the standard errors, which otherwise neglect that the variances and correlations are estimated, and it scales F statistics with several numerator
+#' degrees of freedom. The two methods give similar results in most models with random intercepts. The difference can be large when many
+#' variances and correlations are estimated from few groups, as with the residual correlation `us()`. In simulations with four time points and
+#' an unstructured covariance matrix, joint tests of the effect of time at the 5% level rejected a true null hypothesis in 9.2% of samples of 12 subjects with `"satterthwaite"` and in 5.0% with
+#' `"kenward-roger"`. With 40 subjects the percentages were 5.9% and 4.9%.
+#'
+#' The computation needs a dense covariance matrix for each set of rows that are connected through the grouping factors, or, with independent residuals of equal variance, one matrix whose size
+#' is the number of random effects, and is limited to matrices with 10,000 rows. For covariance matrices that are not linear in their parameters, such as those of `ar1()` and `exp()`, the
+#' correction term with second derivatives of the original article depends on the parameters used to describe the matrix. Here it
+#' is replaced by a term that does not, so that the results can differ from those of other software. This term is reduced if it would change a variance by more than 25%, because the approximation behind it is then inaccurate.
+#'
 #' Coefficients of the zero-inflation and dispersion models have normal tests in all cases.
 #' @param object A fitted model.
 #' @param ddf Degrees of freedom for tests of the fixed effects: `"auto"` for the default described under Details,
-#'   `"satterthwaite"` (Gaussian models only), `"between-within"`, or `"asymptotic"` for the normal tests
+#'   `"satterthwaite"` or `"kenward-roger"` (Gaussian models only), `"between-within"`, or `"asymptotic"` for the normal tests
 #'   used by lme4 and glmmTMB for models that are not Gaussian.
 #' @param ... Not used.
+#' @references Kenward, M. G., and Roger, J. H. (1997). Small sample inference for fixed effects from restricted maximum likelihood.
+#'   *Biometrics*, 53(3), 983-997.
 #' @return A list of class `summary.turboglmm`, with coefficient tables in `coefficients` and the Pearson residuals in
 #'   `residuals`. Its `print()` method has the arguments `signif.stars` and `correlation`; the correlation matrix of the fixed effects is
 #'   shown by default for up to 10 coefficients.
 #' @export
-summary.turboglmm <- function(object, ddf = c("auto", "satterthwaite", "between-within", "asymptotic"), ...) {
-    ddf <- match.arg(ddf)
+summary.turboglmm <- function(object, ddf = c("auto", "satterthwaite", "kenward-roger", "between-within", "asymptotic"), ...) {
+    ddf <- match.arg(ddf); if (ddf == "kenward-roger") check_kr(object)
     can <- exact_gaussian(object) && (length(object$Sigma) > 0L || !is.null(object$spec$correlation)) && object$control$hessian
     if (ddf == "satterthwaite" && !can) stop("Satterthwaite degrees of freedom are available only for Gaussian models with the identity link and random effects or correlated residuals", call. = FALSE)
     if (ddf == "between-within" && !length(object$Sigma)) stop("between-within degrees of freedom need random effects", call. = FALSE)
     if (ddf == "auto") ddf <- default_ddf(object)
     tab <- function(est, comp, df = NULL) {
         if (!length(est)) return(NULL)
-        se <- rep(NA_real_, length(est)); ok <- !is.na(est); se[ok] <- sqrt(diag(vcov.turboglmm(object, comp)))
+        se <- rep(NA_real_, length(est)); ok <- !is.na(est); se[ok] <- sqrt(diag(if (comp == "cond") vcov_ddf(object, ddf) else vcov.turboglmm(object, comp)))
         z <- est / se
         if (is.null(df)) cbind(Estimate = est, "Std. Error" = se, "z value" = z, "Pr(>|z|)" = 2 * stats::pnorm(-abs(z)))
         else cbind(Estimate = est, "Std. Error" = se, df = df, "t value" = z, "Pr(>|t|)" = 2 * stats::pt(-abs(z), df))
@@ -623,7 +637,7 @@ coef.summary.turboglmm <- function(object, ...) if (length(object$coefficients) 
 #' @export
 print.summary.turboglmm <- function(x, digits = max(3L, getOption("digits") - 3L), signif.stars = getOption("show.signif.stars"), correlation = NULL, ...) {
     o <- x$object
-    print_header(o, if (length(o$coefficients) && (length(o$Sigma) || !is.null(o$spec$correlation))) switch(x$ddf, satterthwaite = "t-tests use Satterthwaite's method", "between-within" = "t-tests use between-within degrees of freedom", clusters = "t-tests use cluster-robust standard errors"))
+    print_header(o, if (length(o$coefficients) && (length(o$Sigma) || !is.null(o$spec$correlation))) switch(x$ddf, satterthwaite = "t-tests use Satterthwaite's method", "kenward-roger" = "t-tests and standard errors use the method of Kenward and Roger", "between-within" = "t-tests use between-within degrees of freedom", clusters = "t-tests use cluster-robust standard errors"))
     if (!is.null(x$residuals)) { cat("\nScaled residuals:\n"); print(structure(zapsmall(stats::quantile(x$residuals, na.rm = TRUE), digits + 1L), names = c("Min", "1Q", "Median", "3Q", "Max")), digits = digits) }
     print_random(o, digits)
     ttl <- c(cond = "Fixed effects", zi = "Zero-inflation model (logit scale)", disp = "Dispersion model (log scale)", threshold = if (o$family$family == "ordbeta") "Cutpoints for 0 (lower) and 1 (upper)" else "Thresholds")
@@ -634,7 +648,7 @@ print.summary.turboglmm <- function(x, digits = max(3L, getOption("digits") - 3L
     }
     print_aux(o, digits)
     p <- sum(!is.na(o$coefficients)); if (is.null(correlation)) correlation <- p <= 10L
-    if (correlation && p > 1L && !anyNA(V <- vcov.turboglmm(o))) {
+    if (correlation && p > 1L && !anyNA(V <- vcov_ddf(o, x$ddf))) {
         R <- stats::cov2cor(V); R <- matrix(format(round(R, 3L), nsmall = 3L), p); R[!lower.tri(R)] <- ""
         dimnames(R) <- list(rownames(V), abbreviate(colnames(V), minlength = 6L)); cat("\nCorrelation of Fixed Effects:\n"); print(R[-1L, -p, drop = FALSE], quote = FALSE, right = TRUE)
     } else if (is.null(match.call()$correlation) && p > 10L) cat("\nCorrelation matrix not shown, because there are more than 10 coefficients; use print(x, correlation = TRUE) or vcov(x)\n")

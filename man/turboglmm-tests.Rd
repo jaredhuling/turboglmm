@@ -11,7 +11,7 @@
 \method{drop1}{turboglmm}(object, scope, test = c("Chisq", "none"), ...)
 }
 \arguments{
-\item{object, ...}{Fitted models.}
+\item{object, ...}{Fitted models. With one model, \code{anova()} also accepts \code{ddf}, the degrees of freedom of the F tests, as in \code{\link[=summary.turboglmm]{summary.turboglmm()}}.}
 
 \item{scope}{Terms to consider, as in \code{\link[stats:add1]{stats::drop1()}}.}
 

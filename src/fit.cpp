@@ -19,6 +19,8 @@ int set_threads_cpp(int n) { // the first call, when the package is loaded, reco
     return prev;
 }
 // [[Rcpp::export]]
+void one_thread_cpp() { always_one_thread(); }
+// [[Rcpp::export]]
 Rcpp::IntegerVector openmp_info_cpp() {
 #ifdef _OPENMP
     return Rcpp::IntegerVector::create(1, omp_get_num_procs(), omp_get_thread_limit(), effective_threads());

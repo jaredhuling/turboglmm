@@ -6,7 +6,7 @@
 \usage{
 \method{summary}{turboglmm}(
   object,
-  ddf = c("auto", "satterthwaite", "between-within", "asymptotic"),
+  ddf = c("auto", "satterthwaite", "kenward-roger", "between-within", "asymptotic"),
   ...
 )
 }
@@ -14,7 +14,7 @@
 \item{object}{A fitted model.}
 
 \item{ddf}{Degrees of freedom for tests of the fixed effects: \code{"auto"} for the default described under Details,
-\code{"satterthwaite"} (Gaussian models only), \code{"between-within"}, or \code{"asymptotic"} for the normal tests
+\code{"satterthwaite"} or \code{"kenward-roger"} (Gaussian models only), \code{"between-within"}, or \code{"asymptotic"} for the normal tests
 used by lme4 and glmmTMB for models that are not Gaussian.}
 
 \item{...}{Not used.}
@@ -39,5 +39,21 @@ normal tests at the 5\% level rejected a true null hypothesis in 7 to 15\% of sa
 between-within tests in 2 to 9\%. With 60 groups the two were similar. In crossed designs with 8 or 12 levels, the
 corresponding percentages were 10 to 13\% and 5 to 7\%.
 
+The method of Kenward and Roger (1997) is available for Gaussian models fitted by restricted maximum likelihood. In addition to the degrees of
+freedom, it increases the standard errors, which otherwise neglect that the variances and correlations are estimated, and it scales F statistics with several numerator
+degrees of freedom. The two methods give similar results in most models with random intercepts. The difference can be large when many
+variances and correlations are estimated from few groups, as with the residual correlation \code{us()}. In simulations with four time points and
+an unstructured covariance matrix, joint tests of the effect of time at the 5\% level rejected a true null hypothesis in 9.2\% of samples of 12 subjects with \code{"satterthwaite"} and in 5.0\% with
+\code{"kenward-roger"}. With 40 subjects the percentages were 5.9\% and 4.9\%.
+
+The computation needs a dense covariance matrix for each set of rows that are connected through the grouping factors, or, with independent residuals of equal variance, one matrix whose size
+is the number of random effects, and is limited to matrices with 10,000 rows. For covariance matrices that are not linear in their parameters, such as those of \code{ar1()} and \code{exp()}, the
+correction term with second derivatives of the original article depends on the parameters used to describe the matrix. Here it
+is replaced by a term that does not, so that the results can differ from those of other software. This term is reduced if it would change a variance by more than 25\%, because the approximation behind it is then inaccurate.
+
 Coefficients of the zero-inflation and dispersion models have normal tests in all cases.
+}
+\references{
+Kenward, M. G., and Roger, J. H. (1997). Small sample inference for fixed effects from restricted maximum likelihood.
+\emph{Biometrics}, 53(3), 983-997.
 }

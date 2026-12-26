@@ -186,7 +186,7 @@ plot.turboglmm_influence <- function(x, n = 3L, ...) {
 # b_k - V_kR V_RR^{-1} b_R = 0, whose left side is the estimate of b_k when b_R = 0.
 # Type III tests set the coefficients of a term to zero in the parameterization of the fit.
 #' @exportS3Method car::Anova
-Anova.turboglmm <- function(mod, type = c("II", "III", 2, 3), test.statistic = c("F", "Chisq"), ...) {
+Anova.turboglmm <- function(mod, type = c("II", "III", 2, 3), test.statistic = c("F", "Chisq"), ddf = "auto", ...) {
     type <- switch(match.arg(as.character(type[1L]), c("II", "III", "2", "3")), "2" = "II", "3" = "III", II = "II", "III"); test.statistic <- match.arg(test.statistic)
     M <- engine_of(mod)$model; tt <- M$fx$terms; b <- mod$coefficients; ok <- !is.na(b); V <- vcov.turboglmm(mod); lab <- attr(tt, "term.labels"); fac <- attr(tt, "factors") > 0
     asg <- attr(M$fx$X, "assign"); if (mod$family$family == "cumulative") asg <- asg[colnames(M$fx$X) != "(Intercept)"]; asg <- asg[ok]; b <- b[ok]; I <- diag(length(b))
@@ -195,7 +195,7 @@ Anova.turboglmm <- function(mod, type = c("II", "III", 2, 3), test.statistic = c
         i <- which(asg == j); L <- I[i, , drop = FALSE]
         up <- if (type == "II") which(vapply(asg, function(l) l > 0L && l != j && all(fac[, l] | !fac[, j]), TRUE))
         if (length(up)) L[, up] <- -V[i, up, drop = FALSE] %*% solve(V[up, up, drop = FALSE])
-        wald_test(mod, list(L = L, null = rep(0, nrow(L))), if (test.statistic == "F") default_ddf(mod) else "asymptotic", FALSE)
+        wald_test(mod, list(L = L, null = rep(0, nrow(L))), if (test.statistic != "F") "asymptotic" else if (ddf == "auto") default_ddf(mod) else match.arg(ddf, ddf_choices), FALSE)
     })
     m <- do.call(rbind, rows); lab <- c("(Intercept)", lab)[k + 1L]; finite <- any(is.finite(m$df2))
     tab <- if (finite) data.frame(F = m$statistic, Df = m$df1, Df.res = m$df2, "Pr(>F)" = m$p.value, check.names = FALSE, row.names = lab)

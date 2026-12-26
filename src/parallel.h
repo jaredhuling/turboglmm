@@ -51,6 +51,8 @@ inline int& thread_setting() { static int n = 1; return n; }
 // from its own, and always runs on one thread: the OpenMP runtime of GCC can wait forever when a
 // forked process starts threads after its parent has done so.
 inline long& thread_setting_process() { static long p = current_process(); return p; }
+// For a package loaded inside a forked process: no process matches, so there is always one thread.
+inline void always_one_thread() { thread_setting_process() = -1; thread_setting() = 1; }
 inline int effective_threads() {
     return thread_setting_process() == current_process() ? thread_setting() : 1;
 }

@@ -60,7 +60,7 @@
 #' @export
 test_effects <- function(object, terms = NULL, contrast = NULL, null = 0, method = c("wald", "lr", "score", "flip", "bootstrap"), joint = TRUE,
                          ddf = "auto", cluster = NULL, nsim = 999L, cores = 1L, seed = 1L) {
-    stopifnot(inherits(object, "turboglmm")); method <- match.arg(method)
+    stopifnot(inherits(object, "turboglmm")); method <- match.arg(method); ddf <- match.arg(ddf, ddf_choices)
     if (isTRUE(object$corrected) && method != "wald") stop("after correct_laplace() only method = \"wald\" is available", call. = FALSE)
     h <- hypotheses_of(object, terms, contrast, null, joint)
     if (method != "wald") object <- refit_ml(object)
@@ -105,8 +105,8 @@ hypotheses_of <- function(object, terms, contrast, null, joint) {
 }
 
 wald_test <- function(object, h, ddf, single) { # t statistics if every hypothesis is about one combination
-    b <- object$coefficients; b <- b[!is.na(b)]; V <- vcov.turboglmm(object); q <- nrow(h$L); d <- as.numeric(h$L %*% b) - h$null; Vh <- h$L %*% V %*% t(h$L)
-    W <- sum(d * solve(Vh, d)); nu <- if (ddf == "asymptotic") Inf else f_df(object, h$L, Vh, ddf)
+    b <- object$coefficients; b <- b[!is.na(b)]; V <- vcov_ddf(object, ddf); q <- nrow(h$L); d <- as.numeric(h$L %*% b) - h$null; Vh <- h$L %*% V %*% t(h$L)
+    W <- sum(d * solve(Vh, d)); kr <- if (ddf == "kenward-roger") kr_f(object, h$L); nu <- if (ddf == "asymptotic") Inf else if (is.null(kr)) f_df(object, h$L, Vh, ddf) else { W <- W * kr[["scale"]]; kr[["df"]] }
     p <- if (is.finite(nu)) stats::pf(W / q, q, nu, lower.tail = FALSE) else stats::pchisq(W, q, lower.tail = FALSE)
     if (single) data.frame(estimate = d + h$null, std.error = sqrt(Vh[1L]), statistic = d / sqrt(Vh[1L]), df = nu, p.value = p)
     else data.frame(statistic = if (is.finite(nu)) W / q else W, df1 = q, df2 = nu, p.value = p)

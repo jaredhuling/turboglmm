@@ -71,7 +71,7 @@ confint.turboglmm <- function(object, parm, level = 0.95, method = c("wald", "pr
     }
     q <- stats::qnorm(a[2L])
     m1 <- if (length(beta)) {
-        se <- sqrt(diag(vcov.turboglmm(object, "cond")))
+        se <- sqrt(diag(vcov_ddf(object, ddf)))
         q1 <- stats::qt(a[2L], coef_df(object, diag(length(beta)), ddf))
         cbind(beta - q1 * se, beta + q1 * se)
     }
@@ -140,7 +140,7 @@ bootstrap <- function(object, statistic = function(f) fixef(f), nsim = 500L, cor
 #' space and the p-value from the chi-squared distribution is then too large. For a single variance
 #' in otherwise independent random effects, half of the p-value is appropriate. A note is
 #' printed when this situation occurs.
-#' @param object,... Fitted models.
+#' @param object,... Fitted models. With one model, `anova()` also accepts `ddf`, the degrees of freedom of the F tests, as in [summary.turboglmm()].
 #' @param scope Terms to consider, as in [stats::drop1()].
 #' @param test Test to report.
 #' @return An `anova` table.
@@ -152,7 +152,7 @@ NULL
 #' @export
 anova.turboglmm <- function(object, ...) {
     dots <- list(...); mods <- c(list(object), dots[vapply(dots, inherits, TRUE, "turboglmm")])
-    if (length(mods) == 1L) return(wald_terms(object))
+    if (length(mods) == 1L) return(wald_terms(object, if (is.null(dots$ddf)) "auto" else dots$ddf))
     nms <- vapply(as.list(substitute(list(object, ...)))[-1L][c(TRUE, vapply(dots, inherits, TRUE, "turboglmm"))], deparse1, "")
     if (length(unique(vapply(mods, `[[`, 1, "nobs"))) > 1L) stop("the models were fitted to different numbers of observations", call. = FALSE)
     if (any(vapply(mods, function(m) isTRUE(m$corrected), TRUE))) {
@@ -209,17 +209,18 @@ term_contrasts <- function(object) {
     lapply(stats::setNames(seq_along(lab), lab), function(k) I[asg[ok] == k, , drop = FALSE])
 }
 
-wald_terms <- function(object) {
-    b <- object$coefficients; b <- b[!is.na(b)]; V <- vcov.turboglmm(object); Ls <- term_contrasts(object); lab <- names(Ls)
-    gauss <- length(b) > 0L && default_ddf(object) != "asymptotic" # F tests
+wald_terms <- function(object, ddf = "auto") {
+    ddf <- match.arg(ddf, ddf_choices); b <- object$coefficients; b <- b[!is.na(b)]; V <- vcov_ddf(object, ddf); Ls <- term_contrasts(object); lab <- names(Ls)
+    gauss <- length(b) > 0L && (if (ddf == "auto") default_ddf(object) else ddf) != "asymptotic" # F tests
     rows <- lapply(Ls, function(L) {
         q <- nrow(L); if (!q) return(c(NA, 0, NA, NA))
         Vi <- L %*% V %*% t(L); bi <- as.numeric(L %*% b); W <- sum(bi * solve(Vi, bi))
         if (!gauss) return(c(W, q, NA, stats::pchisq(W, q, lower.tail = FALSE)))
+        if (ddf == "kenward-roger") { k <- kr_f(object, L); w <- k[["scale"]] * W / q; return(c(w, q, k[["df"]], stats::pf(w, q, k[["df"]], lower.tail = FALSE))) }
         if (!is.null(object$robust)) return(c(W / q, q, nu <- object$robust$m - 1, stats::pf(W / q, q, nu, lower.tail = FALSE)))
         # denominator degrees of freedom from the Satterthwaite values of the
         # independent contrasts, by matching the mean of the F distribution
-        d <- f_df(object, L, Vi)
+        d <- f_df(object, L, Vi, ddf)
         c(W / q, q, d, stats::pf(W / q, q, d, lower.tail = FALSE))
     })
     m <- do.call(rbind, rows); if (is.null(m)) stop("the model has no fixed-effects terms to test", call. = FALSE)
@@ -396,7 +397,7 @@ recover_data.turboglmm <- function(object, ...) {
     emmeans::recover_data(fcall, object$xterms, object$na.action, frame = object$frame, ...)
 }
 #' @exportS3Method emmeans::emm_basis
-emm_basis.turboglmm <- function(object, trms, xlev, grid, ...) {
+emm_basis.turboglmm <- function(object, trms, xlev, grid, ddf = "auto", ...) {
     if (any(object$smooth)) stop("emmeans is not available for models with smooth terms; use predict() with re.form = NA", call. = FALSE)
     m <- stats::model.frame(trms, grid, na.action = stats::na.pass, xlev = xlev)
     X <- stats::model.matrix(trms, m, contrasts.arg = object$contrasts)
@@ -405,21 +406,21 @@ emm_basis.turboglmm <- function(object, trms, xlev, grid, ...) {
     }
     b <- object$coefficients; ok <- !is.na(b)
     nbasis <- if (all(ok)) estimability::all.estble else { X0 <- engine_of(object)$model$fx$X; estimability::nonest.basis(qr(X0)) }
-    dffun <- function(k, dfargs) dfargs$f(dfargs$object, matrix(k[dfargs$ok], 1L))
+    dffun <- function(k, dfargs) dfargs$f(dfargs$object, matrix(k[dfargs$ok], 1L), dfargs$ddf)
     misc <- list()
     if (object$family$link != "identity") misc <- emmeans::.std.link.labels(object$family, misc)
-    list(X = X, bhat = as.numeric(b), nbasis = nbasis, V = vcov.turboglmm(object), dffun = dffun, dfargs = list(object = object, ok = ok, f = coef_df), misc = misc)
+    list(X = X, bhat = as.numeric(b), nbasis = nbasis, V = vcov_ddf(object, ddf), dffun = dffun, dfargs = list(object = object, ok = ok, f = coef_df, ddf = ddf), misc = misc)
 }
 
 #' @exportS3Method generics::tidy
-tidy.turboglmm <- function(x, effects = c("fixed", "ran_pars"), conf.int = FALSE, conf.level = 0.95, ...) {
+tidy.turboglmm <- function(x, effects = c("fixed", "ran_pars"), conf.int = FALSE, conf.level = 0.95, ddf = "auto", ...) {
     out <- list()
     if ("fixed" %in% effects) {
-        tb <- summary.turboglmm(x)$coefficients
+        tb <- summary.turboglmm(x, ddf = ddf)$coefficients
         for (k in names(tb)) { m <- tb[[k]]; nc <- ncol(m)
             d <- data.frame(effect = "fixed", component = k, group = NA_character_, term = rownames(m), estimate = m[, 1L], std.error = m[, 2L], statistic = m[, nc - 1L], p.value = m[, nc])
             if (conf.int) { q <- stats::qnorm((1 + conf.level) / 2); d$conf.low <- d$estimate - q * d$std.error; d$conf.high <- d$estimate + q * d$std.error
-                if (k == "cond") { ci <- confint.turboglmm(x, level = conf.level); d[match(rownames(ci), d$term), c("conf.low", "conf.high")] <- ci } }
+                if (k == "cond") { ci <- confint.turboglmm(x, level = conf.level, ddf = ddf); d[match(rownames(ci), d$term), c("conf.low", "conf.high")] <- ci } }
             out[[length(out) + 1L]] <- d }
     }
     if ("ran_pars" %in% effects && length(x$Sigma)) {

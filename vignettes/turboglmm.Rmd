@@ -42,7 +42,7 @@ For Gaussian models with the identity link the likelihood has a closed form and 
 
 ## Tests with a small number of groups
 
-The treatment in this example varies only between clinics, so the information about its effect depends primarily on the number of clinics. A normal reference distribution does not account for the uncertainty in the estimated variance of the clinics, and as a result it tends to reject too often when there are few groups. For models that are not Gaussian, *turboglmm* uses a t distribution with between-within degrees of freedom: a coefficient of a covariate that is constant within groups receives degrees of freedom based on the number of groups, and other coefficients receive degrees of freedom based on the number of observations. Gaussian models use Satterthwaite degrees of freedom.
+The treatment in this example varies only between clinics, so the information about its effect depends primarily on the number of clinics. A normal reference distribution does not account for the uncertainty in the estimated variance of the clinics, and as a result it tends to reject too often when there are few groups. For models that are not Gaussian, *turboglmm* uses a t distribution with between-within degrees of freedom: a coefficient of a covariate that is constant within groups receives degrees of freedom based on the number of groups, and other coefficients receive degrees of freedom based on the number of observations. Gaussian models use Satterthwaite degrees of freedom. For these models, `ddf = "kenward-roger"` also adjusts the standard errors for the estimation of the variances and correlations, which matters most when many of them are estimated from few groups.
 
 ```{r}
 summary(fit)$coefficients$cond

@@ -20,6 +20,8 @@ turboglmm_threads <- function(n = NULL) {
     invisible(list(threads = openmp_info_cpp()[4L], openmp = info[1L] == 1L))
 }
 
+in_forked_worker <- function() tryCatch(isTRUE(get("isChild", envir = asNamespace("parallel"))()), error = function(e) FALSE)
+
 env_count <- function(var) {
     x <- suppressWarnings(as.integer(strsplit(Sys.getenv(var, ""), ",", fixed = TRUE)[[1L]][1L]))
     if (length(x) == 1L && !is.na(x) && x >= 1L) x else NA_integer_

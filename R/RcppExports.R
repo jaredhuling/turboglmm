@@ -5,6 +5,10 @@ set_threads_cpp <- function(n) {
     .Call(`_turboglmm_set_threads_cpp`, n)
 }
 
+one_thread_cpp <- function() {
+    invisible(.Call(`_turboglmm_one_thread_cpp`))
+}
+
 openmp_info_cpp <- function() {
     .Call(`_turboglmm_openmp_info_cpp`)
 }
@@ -107,5 +111,9 @@ kernel_cpp <- function(type, u) {
 
 nearest_cpp <- function(x) {
     .Call(`_turboglmm_nearest_cpp`, x)
+}
+
+kr_matrices_cpp <- function(components, base, directions, X, max_size, nthread, reduce = TRUE) {
+    .Call(`_turboglmm_kr_matrices_cpp`, components, base, directions, X, max_size, nthread, reduce)
 }
 

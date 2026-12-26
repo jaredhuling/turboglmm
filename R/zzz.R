@@ -8,5 +8,7 @@ NULL
 
 .onLoad <- function(libname, pkgname) {
     options(marginaleffects_model_classes = unique(c(getOption("marginaleffects_model_classes"), "turboglmm"))) # the documented way to add a class
+    # A forked worker that is the first to load the package: its parent may have used threads through another package.
+    if (in_forked_worker()) one_thread_cpp()
     set_threads_cpp(tryCatch(default_threads(), error = function(e) 1L))
 }

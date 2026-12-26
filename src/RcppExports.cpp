@@ -23,6 +23,15 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// one_thread_cpp
+void one_thread_cpp();
+RcppExport SEXP _turboglmm_one_thread_cpp() {
+BEGIN_RCPP
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    one_thread_cpp();
+    return R_NilValue;
+END_RCPP
+}
 // openmp_info_cpp
 Rcpp::IntegerVector openmp_info_cpp();
 RcppExport SEXP _turboglmm_openmp_info_cpp() {
@@ -371,9 +380,27 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// kr_matrices_cpp
+List kr_matrices_cpp(List components, List base, List directions, Mat X, int max_size, int nthread, bool reduce);
+RcppExport SEXP _turboglmm_kr_matrices_cpp(SEXP componentsSEXP, SEXP baseSEXP, SEXP directionsSEXP, SEXP XSEXP, SEXP max_sizeSEXP, SEXP nthreadSEXP, SEXP reduceSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< List >::type components(componentsSEXP);
+    Rcpp::traits::input_parameter< List >::type base(baseSEXP);
+    Rcpp::traits::input_parameter< List >::type directions(directionsSEXP);
+    Rcpp::traits::input_parameter< Mat >::type X(XSEXP);
+    Rcpp::traits::input_parameter< int >::type max_size(max_sizeSEXP);
+    Rcpp::traits::input_parameter< int >::type nthread(nthreadSEXP);
+    Rcpp::traits::input_parameter< bool >::type reduce(reduceSEXP);
+    rcpp_result_gen = Rcpp::wrap(kr_matrices_cpp(components, base, directions, X, max_size, nthread, reduce));
+    return rcpp_result_gen;
+END_RCPP
+}
 
 static const R_CallMethodDef CallEntries[] = {
     {"_turboglmm_set_threads_cpp", (DL_FUNC) &_turboglmm_set_threads_cpp, 1},
+    {"_turboglmm_one_thread_cpp", (DL_FUNC) &_turboglmm_one_thread_cpp, 0},
     {"_turboglmm_openmp_info_cpp", (DL_FUNC) &_turboglmm_openmp_info_cpp, 0},
     {"_turboglmm_engine_new_cpp", (DL_FUNC) &_turboglmm_engine_new_cpp, 2},
     {"_turboglmm_memory_gb_cpp", (DL_FUNC) &_turboglmm_memory_gb_cpp, 0},
@@ -400,6 +427,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_turboglmm_cov_npar_cpp", (DL_FUNC) &_turboglmm_cov_npar_cpp, 2},
     {"_turboglmm_kernel_cpp", (DL_FUNC) &_turboglmm_kernel_cpp, 2},
     {"_turboglmm_nearest_cpp", (DL_FUNC) &_turboglmm_nearest_cpp, 1},
+    {"_turboglmm_kr_matrices_cpp", (DL_FUNC) &_turboglmm_kr_matrices_cpp, 7},
     {NULL, NULL, 0}
 };
 

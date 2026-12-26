@@ -104,7 +104,7 @@ summary(same, ddf = "asymptotic")$coefficients$cond
 coef(summary(old))
 ```
 
-For linear models, the defaults correspond to `lmerTest::lmer()`. The results of `glmmTMB()` require `REML = FALSE` and `ddf = "asymptotic"`.
+For linear models, the defaults correspond to `lmerTest::lmer()`, and `ddf = "kenward-roger"` yields the tests and standard errors that lmerTest and pbkrtest compute by the method of Kenward and Roger. The results of `glmmTMB()` require `REML = FALSE` and `ddf = "asymptotic"`.
 
 ## Differences in the syntax
 
@@ -119,4 +119,4 @@ For linear models, the defaults correspond to `lmerTest::lmer()`. The results of
 
 ## Features that are not available
 
-The following features of other packages have no counterpart at present: nonlinear mixed models (`nlmer()`), Kenward-Roger degrees of freedom, and, from glmmTMB, the generalized Poisson, Conway-Maxwell-Poisson, and skew-normal distributions and the reduced-rank covariance structure. The smoothness of the Matérn correlation is a fixed value here, 1.5 or 2.5, whereas glmmTMB estimates it.
+The following features of other packages have no counterpart at present: nonlinear mixed models (`nlmer()`) and, from glmmTMB, the generalized Poisson, Conway-Maxwell-Poisson, and skew-normal distributions and the reduced-rank covariance structure. The smoothness of the Matérn correlation is a fixed value here, 1.5 or 2.5, whereas glmmTMB estimates it.
