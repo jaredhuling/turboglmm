@@ -825,7 +825,7 @@ public:
     // ---- outer parameters: psi = (beta unless border, theta, gamma) ----
     int nbeta_outer() const { return border ? 0 : P.p; }
     int nd() const { return P.fs.disp ? static_cast<int>(P.Ad.cols()) : 0; }
-    int ns() const { return P.fs.shape ? 1 : 0; }
+    int ns() const { return P.fs.fam == ORDBETA ? (P.fs.bounds & 1) + (P.fs.bounds >> 1) : P.fs.shape ? 1 : 0; } // shape or cutpoints
     int nz() const { return P.fs.zi ? static_cast<int>(P.Az.cols()) : 0; }
     int nc() const { return P.fs.fam == ORDINAL ? P.fs.ncat - 1 : 0; }
     int npar() const { return nbeta_outer() + P.ntheta + nd() + ns() + nz() + nc(); }
@@ -857,11 +857,21 @@ public:
             return cuts.allFinite();
         }
         if (nd()) { fill(0, P.Ad * psi.segment(o, nd())); o += nd(); }
+        if (P.fs.fam == ORDBETA) { // the upper cutpoint is the lower one plus exp(.) if both exist
+            const double c1 = (P.fs.bounds & 1) ? psi[o] : 0, c2 = P.fs.bounds == 3 ? c1 + std::exp(psi[o + 1]) : P.fs.bounds == 2 ? psi[o] : 0;
+            fill(1, Vec::Constant(P.nobs, c1)); fill(2, Vec::Constant(P.nobs, c2));
+            return std::isfinite(c1) && std::isfinite(c2);
+        }
         if (ns()) { fill(1, Vec::Constant(P.nobs, psi[o])); o += 1; }
         if (nz()) { fill(2, P.Az * psi.segment(o, nz())); }
         return true;
     }
     Vec cuts;
+    // derivatives for the cutpoints of ordered beta on the internal scale
+    void cut_gradient(double g1, double g2, const double* par, double* out) const {
+        if (P.fs.bounds == 3) { out[0] = g1 + g2; out[1] = g2 * std::exp(par[1]); }
+        else if (P.fs.bounds) out[0] = P.fs.bounds == 1 ? g1 : g2;
+    }
 
     // On the logit scale of zero inflation or the log scale of the dispersion, a random effect
     // with a standard deviation above 8 is nearly a step function: groups have the feature or
@@ -1332,6 +1342,7 @@ public:
             return;
         }
         if (nd()) { grad.segment(o, nd()).noalias() = P.Ad.transpose() * ax[0]; if (P.extra_rows > 0) grad[o] += 0.5 * P.extra_rows * P.Ad(0, 0); o += nd(); }
+        if (P.fs.fam == ORDBETA) { cut_gradient(ax[1].sum(), ax[2].sum(), psi.data() + o, grad.data() + o); return; }
         if (ns()) { grad[o] = ax[1].sum(); o += 1; }
         if (nz()) grad.segment(o, nz()).noalias() = P.Az.transpose() * ax[2];
     }

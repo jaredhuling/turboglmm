@@ -12,6 +12,8 @@
 \alias{truncated_nbinom2}
 \alias{truncated_nbinom1}
 \alias{cumulative}
+\alias{lognormal}
+\alias{ordbeta}
 \title{Response distributions}
 \usage{
 nbinom2(link = "log")
@@ -33,6 +35,10 @@ truncated_nbinom2(link = "log")
 truncated_nbinom1(link = "log")
 
 cumulative(link = "logit")
+
+lognormal(link = "log")
+
+ordbeta(link = "logit")
 }
 \arguments{
 \item{link}{Name of the link function.}
@@ -52,6 +58,7 @@ With mean \eqn{\mu} and dispersion parameter \eqn{\phi}, the variance is
 \item{\code{betabinomial}}{\eqn{n\mu(1-\mu)(\phi + n)/(\phi + 1)} for the number of successes in \eqn{n} trials}
 \item{\code{t_family}}{\eqn{\phi\nu/(\nu-2)}, with estimated degrees of freedom \eqn{\nu}; an
 alternative to the Gaussian family that is less sensitive to outliers}
+\item{\code{lognormal}}{\eqn{\mu^2(e^\phi - 1)}, where \eqn{\phi} is the variance of the logarithm of the response, for a positive response}
 \item{\code{tweedie}}{\eqn{\phi\mu^p} with estimated power \eqn{1<p<2}, for a nonnegative response with exact zeros}
 }
 The truncated count families are for positive counts, and they specify a hurdle model
@@ -59,7 +66,22 @@ when combined with \code{ziformula}. For these families \eqn{\mu} is the mean be
 The family \code{cumulative} is for an ordered factor and assumes
 \eqn{P(Y \le k) = F(c_k - \eta)}, where \eqn{F} is the inverse link.
 }
+\details{
+The family \code{ordbeta} is for proportions that can equal 0 and 1 (Kubinec 2023). With \eqn{F} the inverse logit,
+\eqn{P(Y = 0) = F(c_1 - \eta)}, \eqn{P(Y = 1) = F(\eta - c_2)}, and values in between follow the beta
+distribution with mean \eqn{\mu = F(\eta)}. The same covariate effects thus describe all three parts, and the
+model adds only the cutpoints \eqn{c_1 < c_2}. A cutpoint is omitted if its bound does not occur in
+the data. Predictions of type \code{"response"} are for the mean of the response, which includes the values 0 and 1.
+
+With the log link, a \code{lognormal} model has the same likelihood as a Gaussian model for the logarithm of the response,
+but its fixed effects describe the logarithm of the mean of the response. The intercept therefore differs by \eqn{\phi/2}. In
+\emph{glmmTMB}, the family of the same name assumes instead that the standard deviation of the response is constant.
+}
 \examples{
 nbinom2()
 cumulative("probit")
+}
+\references{
+Kubinec, R. (2023). Ordered beta regression: a parsimonious, well-fitting model for continuous data
+with lower and upper bounds. \emph{Political Analysis} 31(4), 519-536. \doi{10.1017/pan.2022.20}
 }

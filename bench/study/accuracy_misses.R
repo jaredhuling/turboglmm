@@ -1,0 +1,8 @@
+# For each hard data set of bench/robustness.R in which turboglmm attained a lower log likelihood than another
+# package: the largest random-effect standard deviation (covariates scaled) in its solution and in the best one.
+#   Rscript study/accuracy_misses.R <folder bench>
+suppressWarnings(suppressMessages({library(lme4); library(glmmTMB); library(turboglmm)})); x <- readLines(file.path(commandArgs(TRUE)[1], "robustness.R")); i <- grep("^one <- function", x); j <- grep("f <- list\\(", x)[1]; eval(parse(text = c(x[i:j], "    list(d = d, f = f, fam = fam)", "}")))
+r <- readRDS("results/accuracy_robustness.rds"); s <- r$seed[r$package == "turboglmm" & r$gap > 1e-3]; q <- function(e) tryCatch(suppressMessages(suppressWarnings(e)), error = function(e) NULL)
+sds <- function(v, d) { S <- if (inherits(v, "glmmTMB")) glmmTMB::VarCorr(v)$cond else if (inherits(v, "merMod")) lme4::VarCorr(v) else v$Sigma; max(unlist(lapply(S, function(m) { a <- sqrt(diag(as.matrix(m))); a * ifelse(rownames(as.matrix(m)) == "x", sd(d$x), 1) }))) }
+out <- do.call(rbind, lapply(s, function(k) { o <- one(k); m <- list(turboglmm = q(turboglmm(o$f, o$d, o$fam, nAGQ = 1, control = turboglmm_control(separation = "warn"))), glmmTMB = q(glmmTMB(o$f, o$d, family = o$fam)), lme4 = q(glmer(o$f, o$d, o$fam))); ll <- sapply(m, function(v) if (is.null(v)) NA else as.numeric(logLik(v))); b <- names(which.max(ll))
+    data.frame(seed = k, family = o$fam, rows = nrow(o$d), gap = max(ll, na.rm = TRUE) - ll[["turboglmm"]], best = b, sd.ours = sds(m$turboglmm, o$d), sd.best = sds(m[[b]], o$d)) })); print(out); saveRDS(out, "results/accuracy_misses.rds")

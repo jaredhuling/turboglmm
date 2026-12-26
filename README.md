@@ -122,7 +122,7 @@ check_fit(fit)
 #>   The mean squared Pearson residual is 1.13.
 ```
 
-Four vignettes provide further guidance.
+The following vignettes provide further guidance.
 
 | Vignette | Content |
 |:--|:--|
@@ -130,12 +130,14 @@ Four vignettes provide further guidance.
 | `vignette("coming-from-lme4")` | Corresponding calls in *lme4* and *glmmTMB*, and the reasons that results can differ |
 | `vignette("treatment-effects")` | Treatment effects, with balancing weights for treatments that were not randomized |
 | `vignette("troubleshooting")` | Messages about a fit, their causes, and remedies |
+| `vignette("speed")` | Computing time and memory in comparison with *glmmTMB* and *lme4*, and settings for large data |
+| `vignette("accuracy")` | How often the maximum is found, the accuracy of the approximations, and error rates of tests |
 
 ## Models and inference
 
 | Modeling need | Scope |
 |:--|:--|
-| Response distributions | Gaussian, t, binomial, beta-binomial, beta, Poisson, negative binomial (two forms), zero-truncated counts, Gamma, inverse Gaussian, Tweedie, and ordinal |
+| Response distributions | Gaussian, t, binomial, beta-binomial, beta, ordered beta for proportions that include 0 and 1, Poisson, negative binomial (two forms), zero-truncated counts, Gamma, lognormal, inverse Gaussian, Tweedie, and ordinal |
 | Random effects | Nested, crossed, and multivariate, with unstructured, diagonal, compound symmetric, autoregressive, Toeplitz, and distance-based covariance matrices, or a known covariance between levels (`cov`) |
 | Excess zeros and unequal dispersion | Separate models for the zero-inflation probability (`ziformula`) and the dispersion (`dispformula`), each with fixed and random effects |
 | Nonlinear covariate effects | The smooth terms `s()` and `t2()` of *mgcv* |
@@ -145,9 +147,10 @@ Four vignettes provide further guidance.
 | Treatments that were not randomized | `average_effects()` with `balancing_weights`, which is valid if either the model or the weights are correct |
 | Tests of random effects | `test_random()`, with a reference distribution that accounts for the boundary at zero |
 | Intervals and standard errors | Wald, profile likelihood (including standard deviations and correlations), and bootstrap intervals; cluster-robust standard errors |
-| Predictions and assessment | Conditional and marginal predictions with standard errors, simulation, and quantile residuals |
+| Predictions and assessment | Conditional and marginal predictions with standard errors, simulation, quantile residuals, and diagnostic plots |
+| Influence of single groups | `influence()`: changes of the estimates and Cook's distance when each group is left out |
 | Many responses | `turboglmm_many()` fits one model to each column of a matrix |
-| Other packages | Methods for *emmeans*, *marginaleffects*, *performance*, *DHARMa*, and *broom*-style summaries |
+| Other packages | Methods for *car*, *emmeans*, *marginaleffects*, *performance*, *DHARMa*, and *broom*-style summaries |
 
 ## Defaults that differ from *lme4* and *glmmTMB*
 

@@ -42,3 +42,37 @@ test_that("models can be simulated and refitted for every family", {
         if (nm != "cumulative") expect_equal(mean(residuals(g)^2), 1, tolerance = 0.25, info = nm)
     }
 })
+
+test_that("lognormal and ordered beta densities and derivatives are correct", {
+    fam <- function(name, link, bounds = 0L) list(code = turboglmm:::family_table[[name]]$code, link_code = turboglmm:::link_codes[[link]], disp = TRUE, shape = FALSE, zi = FALSE, ncat = 0L, bounds = bounds)
+    ev <- function(f, y, eta, a, wt = 1) turboglmm:::family_eval_cpp(f, y, 1, wt, eta, a[1], a[2], a[3], FALSE)
+    expect_equal(ev(fam("lognormal", "log"), 2.3, 0.4, c(-0.7, 0, 0), 1.7)$loglik, dlnorm(2.3, 0.4 - exp(-0.7) / 3.4, sqrt(exp(-0.7) / 1.7), log = TRUE))
+    ref <- function(y, v) if (y == 0) plogis(v[3] - v[1], log.p = TRUE) else if (y == 1) plogis(v[1] - v[4], log.p = TRUE) else
+        log(plogis(v[1] - v[3]) - plogis(v[1] - v[4])) + dbeta(y, plogis(v[1]) * exp(v[2]), plogis(-v[1]) * exp(v[2]), log = TRUE)
+    skip_if_not_installed("numDeriv"); v <- c(0.4, 1.1, -1.2, 1.9)
+    for (y in c(0, 0.37, 1)) { r <- ev(fam("ordbeta", "logit", 3L), y, v[1], v[-1]); f <- function(v) ref(y, v)
+        expect_equal(r$loglik, f(v)); expect_equal(r$deriv[c(1, 4, 7, 10)], numDeriv::grad(f, v), tolerance = 1e-7); expect_equal(r$deriv[c(2, 5, 8, 11)] * c(-1, 1, 1, 1), numDeriv::hessian(f, v)[1, ], tolerance = 1e-7) }
+})
+test_that("a lognormal model is a Gaussian model for the logarithm", {
+    d <- sim_crossed(800, 30, 10, seed = 4); d$y <- rlnorm(800, d$eta, 0.6); d$ly <- log(d$y)
+    a <- turboglmm(y ~ x + (1 | a) + (1 | b), d, lognormal); b <- turboglmm(ly ~ x + (1 | a) + (1 | b), d, REML = FALSE)
+    expect_equal(a$loglik, b$loglik - sum(d$ly), tolerance = 1e-9); expect_equal(sigma(a), sigma(b), tolerance = 1e-6)
+    expect_lt(max(abs(fixef(a) - fixef(b) - c(sigma(b)^2 / 2, 0)) / sqrt(diag(vcov(b)))), 1e-3) # in standard errors
+    expect_error(turboglmm(ly ~ x + (1 | a), d, lognormal), "positive response")
+})
+test_that("ordered beta models handle any combination of bounds", {
+    d <- sim_crossed(900, 30, 10, seed = 5); m <- plogis(d$eta); set.seed(6); z <- rbeta(900, 6 * m, 6 * (1 - m)); u <- runif(900)
+    d$y <- ifelse(u < plogis(-2 - d$eta), 0, ifelse(u > 1 - plogis(d$eta - 2), 1, z)); f <- turboglmm(y ~ x + (1 | a), d, ordbeta, nAGQ = 1)
+    expect_true(f$fit$converged); expect_named(f$aux$cuts, c("lower", "upper")); expect_equal(dim(vcov(f, "all")), c(5L, 5L))
+    sim <- turboglmm:::with_seed(7, rowMeans(replicate(4000, turboglmm:::simulate_family("ordbeta", plogis(f$linear.predictors), sigma(f), f$aux$cuts, 1, 1))))
+    expect_lt(max(abs(fitted(f) - sim)), 0.03) # the mean of the response includes 0 and 1
+    expect_lt(abs(sd(residuals(f, "quantile")) - 1), 0.1); expect_lt(abs(sd(residuals(f)) - 1), 0.1)
+    d$one <- ifelse(d$y == 0, 0.01, d$y); d$none <- ifelse(d$one == 1, 0.99, d$one)
+    expect_named(turboglmm(one ~ x + (1 | a), d, ordbeta)$aux$cuts, "upper")
+    expect_message(g <- turboglmm(none ~ x + (1 | a), d, ordbeta, nAGQ = 1), "same as beta_family")
+    expect_equal(g$loglik, turboglmm(none ~ x + (1 | a), d, beta_family, nAGQ = 1)$loglik, tolerance = 1e-9)
+    expect_true(is.finite(average_effects(f, "x")$std.error)); expect_equal(refit_response(f, d$none, hessian = FALSE)$loglik, g$loglik, tolerance = 1e-6)
+    expect_error(turboglmm(I(2 * y) ~ x + (1 | a), d, ordbeta), "from 0 to 1")
+    skip_if_not_installed("glmmTMB"); h <- suppressWarnings(glmmTMB::glmmTMB(y ~ x + (1 | a), d, family = glmmTMB::ordbeta()))
+    expect_equal(f$loglik, as.numeric(logLik(h)), tolerance = 1e-6); expect_equal(unname(f$aux$cuts), unname(h$fit$par[names(h$fit$par) == "psi"]) , tolerance = 1e-3)
+})

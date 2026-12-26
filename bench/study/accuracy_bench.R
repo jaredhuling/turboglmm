@@ -1,0 +1,6 @@
+# Runs the scripts in bench/ of the package and saves their results in place of printing them.
+#   Rscript study/accuracy_bench.R <folder bench> <published|robustness|parts> [data sets] [first seed] [processes]
+arg <- commandArgs(TRUE); what <- arg[2]; x <- readLines(file.path(arg[1], paste0(what, ".R"))); N <- as.integer(arg[3]); first0 <- as.integer(arg[4]); np <- as.integer(arg[5])
+if (what == "published") { i <- grep("^if \\(!interactive", x); eval(parse(text = x[seq_len(i - 1)])); r <- lapply(names(models), function(k) tryCatch(fit_one(k), error = function(e) list(row = NULL, notes = conditionMessage(e)))); names(r) <- names(models); saveRDS(r, "results/accuracy_published.rds") }
+if (what == "robustness") { i <- grep("^arg <- ", x); j <- grep("^res <- ", x); eval(parse(text = x[seq_len(i - 1)])); turboglmm_threads(1); eval(parse(text = x[(i + 1):(j - 1)])); res <- do.call(rbind, parallel::mclapply(first0 + seq_len(N) - 1L, one, mc.cores = np)); res$gap <- res$best - res$ll; saveRDS(res, "results/accuracy_robustness.rds") }
+if (what == "parts") { i <- grep("^a <- commandArgs", x); j <- grep("^res <- ", x); eval(parse(text = x[setdiff(seq_len(j - 1), i)])); res <- do.call(rbind, parallel::mclapply(first0 + seq_len(N) - 1L, one, mc.cores = np)); res$gap <- res$best - res$exact; saveRDS(res, "results/accuracy_parts.rds") }

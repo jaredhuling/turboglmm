@@ -22,6 +22,7 @@ A mixed model can be difficult to fit because the data contain little informatio
 | Overdispersion | Not the standard errors | [Overdispersion](#overdispersion) |
 | A grouping factor has only a few levels | Yes, but the variance is imprecise | [Few groups](#few-groups) |
 | The fit did not meet the convergence criterion | No | [Convergence](#convergence) |
+| One group determines an estimate | Depends on the reason | [Dependence on a single group](#dependence-on-a-single-group) |
 | A standard deviation is at its upper limit | Not this part of the model | [Zero inflation](#zero-inflation-that-the-data-do-not-determine) |
 | Columns were dropped | Yes | [Redundant covariates](#redundant-covariates) |
 | The fit takes a long time | | [Long computing times](#long-computing-times) |
@@ -135,11 +136,30 @@ A message with the expected time appears if a fit may take more than two minutes
 * `control = turboglmm_control(solver = "iterative")` requests the approximate method for crossed factors with thousands of levels. It is selected automatically for very large designs.
 * `control = turboglmm_control(hessian = FALSE)` omits the standard errors of the variance parameters and the check of convergence. It is intended for simulations.
 
+## Dependence on a single group
+
+With few groups, one of them can determine an estimate. The standard error does not show this, because it is computed under the assumption that the model is correct for all groups. In the following data the outcome is unrelated to `x` in eleven of twelve schools and increases with `x` in the remaining one.
+
+```{r}
+set.seed(4)
+d <- data.frame(school = factor(rep(1:12, each = 10)), x = rnorm(120))
+d$y <- rnorm(12)[d$school] + rnorm(120) + ifelse(d$school == 7, 3 * d$x, 0)
+fit <- turboglmm(y ~ x + (1 | school), d)
+round(coef(summary(fit)), 3)
+influence(fit)
+```
+
+The function `influence()` fits the model again without each school. The column `x` contains the change of the estimated effect in standard errors, and it shows that the effect decreases by a large amount without school 7. A plot of the result with `plot()` displays Cook's distance, which summarizes the change of all fixed effects. Influence alone does not justify the removal of a group, but it can indicate that the model is incomplete. In this example the model lacks a random slope, `(x | school)`, which allows the effect to differ between schools and increases the standard error of the average effect accordingly.
+
+```{r}
+round(coef(summary(update(fit, . ~ x + (x | school)))), 3)
+```
+
 ## Results that seem implausible
 
 If a result is surprising although `check_fit()` reports no problem, the following comparisons can help to find the reason.
 
-* `residuals(fit, type = "quantile")` should resemble a standard normal sample for each family. A histogram or a plot against a covariate can reveal a wrong distribution or a missing nonlinear effect.
+* `residuals(fit, type = "quantile")` should resemble a standard normal sample for each family. The function `plot(fit)` shows these residuals against the fitted values and their distribution. A plot against a covariate can reveal a missing nonlinear effect.
 * `simulate(fit, 5)` produces data from the model, which can be compared with the observed data.
 * `check_laplace(fit)` estimates the error of the Laplace approximation for models with crossed random effects.
 * `update(fit, nAGQ = 1)` permits a direct comparison with other packages, as the vignette "From lme4 or glmmTMB to turboglmm" describes.

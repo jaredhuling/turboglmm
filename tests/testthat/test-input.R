@@ -23,3 +23,12 @@ test_that("input that cannot be used is explained", {
 test_that("a large but well-determined variance is not treated as separation", {
     set.seed(5); d <- data.frame(id = factor(rep(1:400, each = 4)), x = rnorm(1600)); d$y <- rbinom(1600, 1, plogis(0.5 * d$x + 15 * rnorm(400)[d$id])); expect_silent(f <- turboglmm(y ~ x + (1 | id), d, binomial, nAGQ = 1)); expect_false(isTRUE(f$spec$prior$soft)); expect_gt(exp(f$varpar), 8)
 })
+test_that("arguments without an effect are reported", {
+    f <- turboglmm(z ~ x + (1 | id), im); expect_error(predict(f, interval = "prediction"), "no argument 'interval'"); expect_warning(predict(f, tpye = "link"), "ignored: tpye"); expect_silent(predict(f, type = "link"))
+    expect_error(turboglmm(z ~ x + (1 | id), im, dispformula = ~ 0), "always estimated"); expect_silent(turboglmm(z ~ x + (1 | id), im, dispformula = ~ 0 + g))
+})
+test_that("starting values for large groups use a bounded number of rows", { # 201 to 500 levels with many rows once led to endless recursion
+    skip_on_cran(); set.seed(1)
+    for (z in list(c(300, 500), c(201, 700))) { g <- rep(seq_len(z[1]), each = z[2]); x <- rnorm(length(g)); d <- data.frame(g = factor(g), x, y = 0.3 * x + rnorm(z[1], sd = 0.5)[g] + rnorm(length(g)))
+        f <- turboglmm(y ~ x + (1 | g), d); expect_true(f$fit$converged); expect_lt(abs(fixef(f)[["x"]] - 0.3), 0.02) }
+})

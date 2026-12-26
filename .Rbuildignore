@@ -9,3 +9,6 @@
 ^\.github$
 ^README\.Rmd$
 ^data-raw$
+^vignettes/.*\.orig$
+^vignettes/_precompile\.R$
+^vignettes/figures\.R$

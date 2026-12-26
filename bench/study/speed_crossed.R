@@ -1,0 +1,6 @@
+# Two crossed random intercepts with q levels each and 10 q rows, Poisson responses.
+source("study/common.R"); make <- function(q) { n <- 10 * q; a <- sample(q, n, TRUE); b <- sample(q, n, TRUE); d <- data.frame(a = factor(a), b = factor(b), x = rnorm(n)); d$y <- rpois(n, exp(0.5 + 0.3 * d$x + rnorm(q, sd = 0.5)[a] + rnorm(q, sd = 0.4)[b])); d }
+f <- y ~ x + (1 | a) + (1 | b); res <- run_grid(c(100, 300, 1000, 3000), make, f, "poisson", "crossed", 2.7); out <- NULL
+for (q in c(100, 300, 1000, 3000, 10000, 30000, 100000)) for (s in c("auto", "direct", "iterative")) { if (s == "direct" && q > 3000) next; set.seed(1000 + round(log(q) * 100)); d <- make(q)
+    r <- cpu(function() turboglmm(f, d, poisson, nAGQ = 1, control = turboglmm_control(solver = s))); z <- r$fit; se <- c(sqrt(diag(vcov(z))), sqrt(diag(z$vcov_varpar))); out <- rbind(out, data.frame(q = q, rows = nrow(d), solver = s, time = r$time, iterative = isTRUE(z$fit$iterative), mc = z$fit$mc_ratio, mcll = z$fit$mc_loglik, probes = z$fit$probes, ll = r$ll, b = fixef(z)[["x"]], sda = z$varpar[[1]], sdb = z$varpar[[2]], seb = se[2], sesa = se[3], sesb = se[4])); print(out[nrow(out), 1:7]); flush(stdout()) }
+saveRDS(list(packages = res, solver = out), "results/speed_crossed.rds")

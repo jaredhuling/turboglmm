@@ -132,6 +132,8 @@ turboglmm <- function(formula, data = NULL, family = stats::gaussian(), ziformul
         stop(sprintf("zero inflation is not available for the %s family", family$family), call. = FALSE)
     if ((length(all.vars(dispformula)) || length(df$bars)) && !isTRUE(family_table[[family$family]]$disp))
         stop(sprintf("the %s family has no dispersion parameter, so 'dispformula' cannot be used", family$family), call. = FALSE)
+    if (isTRUE(family_table[[family$family]]$disp) && !length(df$bars) && !length(all.vars(dispformula)) && attr(stats::terms(dispformula), "intercept") == 0L)
+        stop("'dispformula = ~ 0' is not available: the dispersion parameter is always estimated. For a Gaussian model with an ar1() or other structured term, the residual variance is estimated in addition to it", call. = FALSE)
     sm <- extract_smooths(formula) # first, because splitting off the random effects would drop s()
     pf <- parse_formula(sm$fixed)
     if (!is.null(cov) && (is.null(names(cov)) || !all(names(cov) %in% vapply(c(pf$bars, zf$bars, df$bars), `[[`, "", "name"))))
@@ -201,7 +203,7 @@ build_model <- function(spec, frame) {
     }
     for (t in terms) if (!t$known && !is_smooth(t)) {
         if (nlevels(t$f) < 2L) stop(sprintf("the grouping factor '%s' has only one level", t$name), call. = FALSE)
-        if (term_part(t) == "cond" && nlevels(t$f) * t$k >= n && spec$family$family %in% c("gaussian", "t", "Gamma", "inverse.gaussian") && nlevels(t$f) >= n)
+        if (term_part(t) == "cond" && nlevels(t$f) * t$k >= n && spec$family$family %in% c("gaussian", "t", "Gamma", "inverse.gaussian", "lognormal") && nlevels(t$f) >= n)
             stop(sprintf("the grouping factor '%s' has a level for every observation, so its variance cannot be separated from the residual variance", t$name), call. = FALSE)
     }
     E <- engine_data(resp, off, fx$X, dp$X, if (is.null(zi)) NULL else zi$X, terms, spec$family, spec$prior)
@@ -450,7 +452,7 @@ warm_start <- function(start, s, M) {
         }
     }
     if (length(it$theta) == length(s$theta)) s$theta <- ifelse(abs(it$theta) < 1e-3, sign(it$theta + 1e-300) * 1e-2, it$theta)
-    if (length(it$aux) == length(s$aux)) s$aux <- it$aux
+    if (length(it$aux) == length(s$aux) && identical(names(start$aux$cuts), if (isTRUE(M$data$family$bounds > 0L)) c("lower", "upper")[bitwAnd(M$data$family$bounds, 1:2) > 0L] else names(start$aux$cuts))) s$aux <- it$aux
     if (length(it$beta) == length(s$beta)) {
         # same column space or not, start from the closest linear predictor
         s$beta <- if (identical(dim(it$B), dim(M$ox$B)) && isTRUE(all.equal(it$B, M$ox$B))) it$beta else s$beta
@@ -566,7 +568,7 @@ check_prior <- function(prior) {
 
 split_psi <- function(M, psi, REML) {
     p <- if (REML) 0L else ncol(M$ox$B); nt <- sum(M$npar)
-    list(beta = psi[seq_len(p)], theta = psi[p + seq_len(nt)], aux = psi[-seq_len(p + nt)][seq_len(length(psi) - p - nt)])
+    list(beta = psi[seq_len(p)], theta = psi[p + seq_len(nt)], aux = psi[p + nt + seq_len(length(psi) - p - nt)]) # not psi[-seq_len(.)], which is empty for 0
 }
 aux_index <- function(M) {
     f <- M$data$family; i <- 0L; out <- list()
@@ -574,6 +576,7 @@ aux_index <- function(M) {
     if (f$shape) { out$shape <- i + 1L; i <- i + 1L }
     if (f$zi) { out$zi <- i + seq_len(ncol(M$oz$B)) }
     if (f$ncat > 0L) out$cuts <- seq_len(f$ncat - 1L)
+    if (isTRUE(f$bounds > 0L)) out$cuts <- i + seq_len(if (f$bounds == 3L) 2L else 1L)
     out
 }
 
@@ -684,6 +687,11 @@ make_fit <- function(M, spec, frame, call, formula, REML, nAGQ, r, ptr, control,
         x <- matrix(0, K, p + nt + na); x[, p + nt + seq_len(K)] <- J
         if (p) x[, seq_len(p)] <- rep(as.numeric(M$center[keep] %*% B), each = K)
         Tm <- rbind(Tm, x); tn <- c(tn, nm); part <- c(part, rep("threshold", K))
+    }
+    if (isTRUE(f$bounds > 0L)) { # cutpoints of ordered beta: c1 and c1 + exp(.)
+        g <- pp$aux[ai$cuts]; J <- if (length(g) == 2L) rbind(c(1, 0), c(1, exp(g[2L]))) else matrix(1)
+        nm <- c("lower", "upper")[bitwAnd(f$bounds, 1:2) > 0L]; aux_out$cuts <- stats::setNames(if (length(g) == 2L) c(g[1L], g[1L] + exp(g[2L])) else g, nm)
+        add(J, p + nt + ai$cuts, nm); part <- c(part, rep("threshold", length(g)))
     }
     lin_V <- function(Tm, V) { bad <- is.na(diag(V)); V[is.na(V)] <- 0; out <- Tm %*% V %*% t(Tm); b <- rowSums(abs(Tm[, bad, drop = FALSE])) > 0; out[b, ] <- NA; out[, b] <- NA; out }
     V <- lin_V(Tm, Vfull); dimnames(V) <- list(tn, tn)

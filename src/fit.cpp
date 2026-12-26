@@ -39,7 +39,7 @@ static FamilySpec read_family(const List& f) {
     FamilySpec s;
     s.fam = as<int>(f["code"]); s.link = as<int>(f["link_code"]);
     s.disp = as<bool>(f["disp"]); s.shape = as<bool>(f["shape"]); s.zi = as<bool>(f["zi"]);
-    s.ncat = as<int>(f["ncat"]);
+    s.ncat = as<int>(f["ncat"]); if (f.containsElementNamed("bounds")) s.bounds = as<int>(f["bounds"]);
     return s;
 }
 
@@ -486,6 +486,7 @@ Mat engine_scores_cpp(SEXP ptr, Vec psi, Vec node, Vec lweight, Rcpp::IntegerVec
         if (p) for (Index r = i * E.P.nrow; r < (i + 1) * E.P.nrow; ++r) out.row(j).head(p) += z[r] * E.P.X.row(r);
         if (nc) { const int c = static_cast<int>(E.P.y[i]); if (c <= nc) gc(c - 1, j) += a[0][i]; if (c > 1) gc(c - 2, j) += a[1][i]; continue; }
         if (nd) out.row(j).segment(o, nd) += a[0][i] * E.P.Ad.row(i);
+        if (E.P.fs.fam == ORDBETA) { double g[2] = {0, 0}; E.cut_gradient(a[1][i], a[2][i], psi.data() + o + nd, g); for (int k = 0; k < ns; ++k) out(j, o + nd + k) += g[k]; continue; }
         if (ns) out(j, o + nd) += a[1][i];
         if (nz) out.row(j).segment(o + nd + ns, nz) += a[2][i] * E.P.Az.row(i);
     }

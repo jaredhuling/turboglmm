@@ -207,13 +207,20 @@ make_response <- function(y, w, family) {
     if (any(!is.finite(y))) stop("the response has non-finite values", call. = FALSE)
     list(y = as.numeric(y), size = as.numeric(size), wt = w, ncat = ncat, levels = lev)
 }
+# Which bounds occur in an ordered beta response: 1 for 0, 2 for 1, 3 for both.
+bounds_in <- function(y, name) if (name == "ordbeta") as.integer(any(y == 0) + 2L * any(y == 1)) else 0L
 check_support <- function(resp, name, zi) {
     y <- resp$y
     if ((is_count(name) || name == "tweedie") && all(y == 0)) warning("every response is zero, so the estimates are at the limit of their range and have no meaning", call. = FALSE)
-    if (name %in% c("Gamma", "inverse.gaussian") && any(if (zi) y < 0 else y <= 0))
+    if (name %in% c("Gamma", "inverse.gaussian", "lognormal") && any(if (zi) y < 0 else y <= 0))
         stop(sprintf("the %s family needs a positive response%s", name, if (any(y < 0)) "" else "; for exact zeros add ziformula = ~ 1 or use family = tweedie()"), call. = FALSE)
+    if (name == "ordbeta") {
+        if (any(y < 0 | y > 1)) stop("the ordbeta family needs values from 0 to 1; a response between a and b can be rescaled as (y - a) / (b - a)", call. = FALSE)
+        if (all(y == 0 | y == 1)) stop("every response is 0 or 1; use family = binomial", call. = FALSE)
+        if (all(y > 0 & y < 1)) message("no response equals 0 or 1, so the ordbeta family is the same as beta_family()")
+    }
     if (name == "beta" && any(y >= 1 | (if (zi) y < 0 else y <= 0)))
-        stop("the beta family needs values strictly between 0 and 1", if (all(y < 1 & y >= 0)) "; for exact zeros add ziformula = ~ 1" else "", call. = FALSE)
+        stop("the beta family needs values strictly between 0 and 1", if (all(y <= 1 & y >= 0)) "; for exact zeros or ones use family = ordbeta()" else "", call. = FALSE)
     if (is_truncated(name) && !zi && any(y == 0))
         stop("truncated count families need positive counts; add ziformula = ~ 1 for a hurdle model", call. = FALSE)
 }
@@ -265,7 +272,7 @@ engine_data <- function(resp, offset, X, Xdisp, Xzi, terms, family, prior) {
     data <- list(y = resp$y[perm], size = resp$size[perm], wt = resp$wt[perm], offset = offset[perm],
                  X = unname(ox$X[perm, , drop = FALSE]),
                  logdet_x = if (ncol(ox$B)) sum(log(abs(diag(ox$B)))) else 0,
-                 family = list(code = tab$code, link_code = link_codes[[family$link]], disp = disp, shape = isTRUE(tab$shape), zi = zi, ncat = resp$ncat),
+                 family = list(code = tab$code, link_code = link_codes[[family$link]], disp = disp, shape = isTRUE(tab$shape), zi = zi, ncat = resp$ncat, bounds = bounds_in(resp$y, name)),
                  Xdisp = if (disp) unname(od$X[perm, , drop = FALSE]) else matrix(0, 0L, 0L),
                  Xzi = if (zi) unname(oz$X[perm, , drop = FALSE]) else matrix(0, 0L, 0L),
                  beta_prec = prior$beta_prec, beta_pen = rep(if (pen) 1 else 0, ncol(ox$B)), cov_shape = prior$cov_shape,
@@ -337,6 +344,9 @@ start_values <- function(resp, offset, E, family) {
         # Starting values affect the number of iterations, not the solution.
         f <- if (length(E$factors)) E$factors[[1L]] else NULL
         use <- if (!is.null(f) && f$m > 200L) f$lev %% ceiling(f$m / max(100, as.numeric(f$m) * limit / n)) == 0L else rep_len(c(TRUE, rep(FALSE, ceiling(n / limit) - 1L)), n)
+        # With large groups, a subset of the levels can still have too many rows. Every k-th of them is kept,
+        # so that the subset is never subsampled again.
+        kept <- sum(use); if (kept > 2L * limit) use[use] <- rep_len(c(TRUE, rep(FALSE, ceiling(kept / limit) - 1L)), kept)
         Xs <- E$ox$X[use, , drop = FALSE]
         if (qr(Xs)$rank == ncol(Xs) && sum(use) > 10L * ncol(Xs)) {
             r <- resp; for (v in c("y", "size", "wt")) r[[v]] <- resp[[v]][use]
@@ -352,7 +362,7 @@ start_values <- function(resp, offset, E, family) {
     p <- ncol(X)
     lin <- family$linkfun
     base <- switch(name, poisson = , nbinom2 = , nbinom1 = , truncated_poisson = , truncated_nbinom2 = , truncated_nbinom1 = , tweedie = "count",
-                   binomial = , betabinomial = , beta = "prob", Gamma = , inverse.gaussian = "positive", cumulative = "ordinal", "real")
+                   binomial = , betabinomial = , beta = , ordbeta = "prob", Gamma = , inverse.gaussian = , lognormal = "positive", cumulative = "ordinal", "real")
     pos <- if (d$family$zi && base != "real") y > 0 else rep(TRUE, n)
     if (sum(pos) < p + 1L) pos <- rep(TRUE, n)
     fam0 <- switch(base,
@@ -385,18 +395,24 @@ start_values <- function(resp, offset, E, family) {
     mu <- if (base == "ordinal") NULL else family$linkinv(eta)
     # dispersion by moments, on the log scale
     aux <- numeric(); pscale <- 1
+    if (name == "ordbeta") pos <- y > 0 & y < 1
     r2 <- if (is.null(mu)) NULL else (y / (if (base == "prob") pmax(resp$size, 1e-300) else 1) - mu)[pos]^2; m <- mu[pos]
     if (d$family$disp) {
-        v <- switch(name, gaussian = mean(r2 * resp$wt[pos]), t = 0.5 * mean(r2), Gamma = mean(r2 / m^2), inverse.gaussian = mean(r2 / m^3),
-                    beta = max(1, mean(m * (1 - m)) / mean(r2) - 1), betabinomial = 5, tweedie = mean(r2 / m^1.5),
+        v <- switch(name, gaussian = mean(r2 * resp$wt[pos]), t = 0.5 * mean(r2), Gamma = mean(r2 / m^2), inverse.gaussian = mean(r2 / m^3), lognormal = log1p(mean(r2 / m^2)),
+                    beta = , ordbeta = max(1, mean(m * (1 - m)) / mean(r2) - 1), betabinomial = 5, tweedie = mean(r2 / m^1.5),
                     nbinom1 = , truncated_nbinom1 = max(0.2, mean(r2 / m) - 1), max(0.5, min(50, sum(m^2) / max(sum(r2 - m), 1e-3 * sum(m^2)))))
         v <- min(max(v, 1e-10), 1e10)
-        if (name %in% c("gaussian", "t", "Gamma", "inverse.gaussian", "tweedie")) v <- 0.6 * v
+        if (name %in% c("gaussian", "t", "Gamma", "inverse.gaussian", "lognormal", "tweedie")) v <- 0.6 * v
         pscale <- v
         a <- numeric(ncol(E$od$X)); a <- as.numeric(crossprod(E$od$X, rep(log(v), n))) / n
         aux <- c(aux, a)
     }
     if (d$family$shape) aux <- c(aux, if (name == "t") log(6) else 0)
+    bounds <- d$family$bounds; c12 <- c(0, 0)
+    if (bounds > 0L) {
+        c12 <- mean(eta) + stats::qlogis(c(max(mean(y == 0), 1e-6), 1 - max(mean(y == 1), 1e-6)))
+        aux <- c(aux, switch(bounds, c12[1L], c12[2L], c(c12[1L], log(diff(c12)))))
+    }
     if (d$family$zi) {
         p0 <- mean(y == 0)
         if (!is_truncated(name) && is_count(name)) p0 <- max(0.05, p0 - mean(exp(-mu)))
@@ -409,8 +425,8 @@ start_values <- function(resp, offset, E, family) {
     sds <- rep(0.5, length(E$factors))
     if (base != "ordinal") {
         ev <- family_eval_cpp(E$data$family, resp$y, resp$size, resp$wt, eta,
-                              if (d$family$disp) rep(log(pscale), n) else rep(0, n), rep(if (d$family$shape) aux[ncol(E$od$X) + 1L] else 0, n),
-                              rep(if (d$family$zi) stats::qlogis(p0) else 0, n), TRUE)
+                              if (d$family$disp) rep(log(pscale), n) else rep(0, n), rep(if (d$family$shape) aux[ncol(E$od$X) + 1L] else c12[1L], n),
+                              rep(if (d$family$zi) stats::qlogis(p0) else c12[2L], n), TRUE)
         s <- ev$deriv[, 1L]; w <- pmax(ev$deriv[, 2L], 0); ok <- is.finite(s) & is.finite(w); s[!ok] <- 0; w[!ok] <- 0
         unit <- 1 / sqrt(max(stats::median(w[w > 0]), 1e-12))
         for (f in seq_along(E$factors)) {

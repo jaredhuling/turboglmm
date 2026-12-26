@@ -1,0 +1,152 @@
+---
+title: "Computing time and large data"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Computing time and large data}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r, include = FALSE}
+knitr::opts_chunk$set(echo = FALSE, warning = FALSE, message = FALSE, fig.path = "speed-figs/", fig.cap = "", fig.width = 7, fig.height = 3.1, dpi = 110, dev = "ragg_png")
+source("figures.R"); get <- function(f) readRDS(file.path("../bench/results", f))
+size <- get("speed_size.rds"); crossed <- get("speed_crossed.rds"); options <- get("speed_options.rds"); gaussian <- get("speed_gaussian.rds"); memory <- read.table("../bench/results/speed_memory.txt", col.names = c("q", "package", "bytes"), fill = TRUE)
+time <- function(s, f, z, p) size$time[size$study == s & size$family == f & size$size == z & size$package == p]
+times_faster <- function(s, f, p) { a <- merge(size[size$study == s & size$family == f & size$package == p, ], size[size$study == s & size$family == f & size$package == "turboglmm", ], by = "size"); a$time.x / a$time.y }
+```
+
+This vignette reports how long mixed models of different sizes take to fit, which settings affect the time, and what is possible with very large data. It also describes the situations in which another package is as fast or faster, since these are relevant to the decision whether to switch.
+
+All times are CPU seconds with one thread on an Apple M4 Max computer, for the function call as a user would write it, including the calculation of standard errors. Each package uses its default settings, except that *turboglmm* uses the Laplace approximation (`nAGQ = 1`) as the others do, and *glmmTMB* uses REML for Gaussian responses, so that all packages maximize the same function. The section on default settings reports the cost of the quadrature that *turboglmm* uses by default. The data are simulated. Times on other computers will differ, but we expect the comparisons to be similar. The scripts are in the folder `bench/study` of the source repository.
+
+| Situation | What to expect |
+|:--|:--|
+| Up to 10,000 rows, one random intercept, Gaussian or binary response | Less than `r num(ceiling(10 * max(size$time[size$study == "rows" & size$size <= 1e4])) / 10)` seconds in all three packages, so that speed is not a reason to change |
+| Gaussian model with one random intercept | *lme4* is also fast; `r num(time("rows", "gaussian", 1e6, "lme4"))` seconds for a million rows |
+| Binary response with 100,000 to 1,000,000 rows | `r span(size$time[size$study == "rows" & size$family == "binomial" & size$size >= 1e5 & size$package == "turboglmm"])` seconds, compared with `r span(size$time[size$study == "rows" & size$family == "binomial" & size$size >= 1e5 & size$package != "turboglmm"])` |
+| Negative binomial, Gamma, or beta response | The differences are large even with 20,000 rows |
+| Several random slopes | Time increases slowly with the number of slopes |
+| Crossed factors with thousands of levels | Seconds to about a minute, through an iterative method with a small Monte Carlo error |
+
+## Number of rows and groups
+
+We consider a model with two covariates and one random intercept, with 50 observations in each group. The time increases approximately in proportion to the number of rows for all three packages.
+
+```{r rows, fig.alt = "Computing time against the number of rows for binary and Gaussian responses"}
+d <- by_package(size[size$study == "rows", ]); d$family <- factor(d$family, c("binomial", "gaussian"), c("Binary response", "Gaussian response (REML)"))
+ggplot(d, aes(size, time, color = package, linewidth = package, shape = package)) + geom_line() + geom_point(size = 2) + facet_wrap(~ family) + scale_x_log10("Number of rows", breaks = 10^(3:6), labels = count(10^(3:6))) + seconds + package_scales + paper + theme(panel.spacing = unit(2.2, "lines"))
+```
+
+For binary data, *glmmTMB* required `r span(times_faster("rows", "binomial", "glmmTMB"))` times and *lme4* `r span(times_faster("rows", "binomial", "lme4"))` times the computing time of *turboglmm*. For Gaussian data, *lme4* is much closer, with `r span(times_faster("rows", "gaussian", "lme4"))` times. For a linear mixed model with a simple structure, the choice between these two packages therefore matters little for speed unless the data are very large or the model is fitted many times.
+
+With the number of rows fixed at 100,000, the number of groups has a smaller effect.
+
+```{r groups, fig.width = 4.6, fig.alt = "Computing time against the number of groups"}
+d <- by_package(size[size$study == "groups", ])
+ggplot(d, aes(size, time, color = package, linewidth = package, shape = package)) + geom_line() + geom_point(size = 2) + scale_x_log10("Number of groups (100,000 rows, binary response)", breaks = c(100, 1000, 10000, 30000), labels = count(c(100, 1000, 10000, 30000))) + seconds + package_scales + paper
+```
+
+## Number of random coefficients
+
+Random slopes add variances and correlations to the model, and k random coefficients have k(k + 1)/2 of these. Methods that approximate derivatives by repeated evaluation of the likelihood therefore become slow as k increases. Both *turboglmm* and *glmmTMB* compute exact derivatives.
+
+```{r coefficients, fig.width = 4.6, fig.alt = "Computing time against the number of random coefficients"}
+d <- by_package(size[size$study == "coefficients", ])
+ggplot(d, aes(size, time, color = package, linewidth = package, shape = package)) + geom_line() + geom_point(size = 2) + scale_x_continuous("Random coefficients per group (20,000 rows, 500 groups)", breaks = 1:6) + seconds + package_scales + paper
+```
+
+With one random coefficient *lme4* required `r num(time("coefficients", "binomial", 1, "lme4"))` seconds and with six `r num(time("coefficients", "binomial", 6, "lme4"))` seconds. The corresponding times are `r num(time("coefficients", "binomial", 1, "glmmTMB"))` and `r num(time("coefficients", "binomial", 6, "glmmTMB"))` for *glmmTMB*, and `r num(time("coefficients", "binomial", 1, "turboglmm"))` and `r num(time("coefficients", "binomial", 6, "turboglmm"))` for *turboglmm*.
+
+## Response distribution
+
+The table reports seconds for 20,000 rows and 500 groups. The negative binomial, Gamma, and beta distributions require more time than the binary and Poisson models in every package that supports them. Their likelihoods contain gamma functions, and an additional parameter is estimated.
+
+```{r family}
+d <- size[size$study == "family", ]; w <- reshape(d[c("family", "package", "time")], idvar = "family", timevar = "package", direction = "wide"); names(w) <- sub("time.", "", names(w), fixed = TRUE)
+w$family <- c(gaussian = "Gaussian (REML)", binomial = "binary", poisson = "Poisson", nbinom2 = "negative binomial", Gamma = "Gamma, log link", beta = "beta", zip = "zero-inflated Poisson")[w$family]
+w[-1] <- lapply(w[-1], function(v) ifelse(is.na(v), "not available", num(v))); knitr::kable(w[c("family", names(shades))], row.names = FALSE, col.names = c("Response", names(shades)), align = "lrrr")
+```
+
+## Crossed random effects
+
+When two grouping factors are crossed, for example subjects and items, the random effects cannot be processed one group at a time. Most software then factorizes a matrix whose dimension is the number of levels of one or both factors. The time for this increases with up to the cube of the number of levels, and the memory with its square. The figure is for two factors with the same number of levels and 10 observations per level.
+
+```{r crossed, fig.width = 5.2, fig.alt = "Computing time against the number of levels of two crossed factors"}
+s <- crossed$solver; a <- s[s$solver == "auto", ]; d <- by_package(rbind(crossed$packages[crossed$packages$package != "turboglmm", c("size", "package", "time")], data.frame(size = a$q, package = "turboglmm", time = a$time))); x <- s[s$solver == "direct" & s$q >= 1000, ]
+ggplot(d, aes(size, time, color = package, linewidth = package, shape = package)) + geom_line(data = x, aes(q, time), inherit.aes = FALSE, color = shades[[1]], linetype = "22") + geom_point(data = x, aes(q, time), inherit.aes = FALSE, color = shades[[1]], shape = 1, size = 2) + geom_line() + geom_point(size = 2) +
+  scale_x_log10("Levels of each factor (Poisson response, 10 rows per level)", breaks = c(100, 1000, 10000, 1e5), labels = count(c(100, 1000, 10000, 1e5))) + seconds + package_scales + paper
+```
+
+The dashed line is the direct method of *turboglmm*. When this method is predicted to require more than about 10 seconds, or more than 70% of the installed memory, *turboglmm* uses an iterative method that does not need the factorization. With `r count(max(a$q))` levels for each factor and `r count(max(a$rows))` rows, the fit required `r num(a$time[which.max(a$q)])` seconds. The comparison with *glmmTMB* and *lme4* ends at `r count(max(crossed$packages$size[crossed$packages$package != "turboglmm"]))` levels, because we did not time fits that were predicted to exceed 100 seconds.
+
+### Monte Carlo error of the iterative method
+
+The iterative method estimates the log determinant in the likelihood with random vectors, so that its estimates have a Monte Carlo error. The number of vectors is increased, up to 512, until this error is estimated to be at most 5% of each standard error. The table compares both methods where both were run, with one data set of each size.
+
+```{r mc}
+i <- s[s$solver == "iterative", ]; m <- merge(i, s[s$solver == "direct", ], by = "q"); dif <- pmax(abs(m$b.x - m$b.y) / m$seb.y, abs(m$sda.x - m$sda.y) / m$sesa.y, abs(m$sdb.x - m$sdb.y) / m$sesb.y)
+knitr::kable(data.frame(count(m$q), num(m$time.y), num(m$time.x), sprintf("%.3f", dif), sprintf("%.3f", m$mc.x), sprintf("%.2f", abs(m$ll.x - m$ll.y))), align = "r", col.names = c("Levels", "Seconds, direct", "Seconds, iterative", "Largest difference (standard errors)", "Reported error (standard errors)", "Difference in log likelihood"))
+```
+
+The differences between the methods are small relative to the uncertainty of the estimates. For more levels the direct method was not run, and the accuracy there rests on the estimated error, which was at most `r sprintf("%.3f", max(i$mc[i$q > 3000]))` standard errors. The log likelihood is less precise, with an estimated error of up to `r sprintf("%.2f", max(i$mcll))`, which matters if models are compared. The functions `summary()` and `anova()` report the size of the error. `check_laplace()`, `correct_laplace()`, and `cluster_robust()` are not available with the iterative method, and random effects for zero inflation or dispersion always use the direct method. The method can be selected with `turboglmm_control(solver = "iterative")` or `"direct"`. The direct method remains the default for moderate problems although it can be slower, as with 1,000 levels in the table, because it has no Monte Carlo error.
+
+### Memory
+
+```{r memory}
+z <- memory[!is.na(memory$bytes), ]; g <- function(p) z$bytes[match(paste(sort(unique(z$q)), p), paste(z$q, z$package))] / 1e9; k <- sort(unique(z$q)); f <- function(v) ifelse(is.na(v), "not run", sprintf("%.1f", v))
+knitr::kable(data.frame(count(k), count(10 * k), f(g("none")), f(g("turboglmm")), f(g("glmmTMB")), f(g("lme4"))), align = "r", col.names = c("Levels", "Rows", "Data only", names(shades)))
+```
+
+The table reports the largest amount of memory in gigabytes that the whole R process used for the models of the figure. The column *Data only* is a process that only creates the data. The *glmmTMB* process for 3,000 levels required `r num(scan("../bench/results/speed_glmmTMB_3000_cpu.txt", quiet = TRUE), 3)` CPU seconds, compared with `r num(a$time[a$q == 3000])` seconds for the fit with *turboglmm*. The entries *not run* were omitted because of their expected computing time. If the direct method would require more than 70% of the installed memory, the iterative method is used, or the fit is stopped before the memory is allocated if that method is not available. The limit can be changed with `options(turboglmm.memory_gb = )`.
+
+## Gaussian models with many rows
+
+For Gaussian models, *turboglmm* replaces rows that belong to the same combination of groups by a smaller data set with the same likelihood. The number of rows then affects only the preparation of the data. The table reports seconds for two crossed factors with 500 and 100 levels, which have 50,000 combinations. The entry *not run* indicates a predicted time of more than 100 seconds.
+
+```{r gaussian}
+w <- reshape(gaussian$shared[c("rows", "package", "time")], idvar = "rows", timevar = "package", direction = "wide"); names(w) <- sub("time.", "", names(w), fixed = TRUE); w[-1] <- lapply(w[-1], function(v) ifelse(is.na(v), "not run", num(v))); knitr::kable(data.frame(count(w$rows), w[names(shades)]), row.names = FALSE, align = "r", col.names = c("Rows", names(shades)))
+z <- gaussian$large
+```
+
+If nearly every row has its own combination of groups, no rows can be combined, and the iterative method is used when there are many levels. With `r count(z$rows[2])` rows and factors with `r count(z$a[2])` and `r count(z$b[2])` levels, the fit required `r num(z$time[2])` seconds.
+
+## Threads
+
+```{r threads}
+t <- options$threads; w <- reshape(t[c("model", "threads", "elapsed")], idvar = "model", timevar = "threads", direction = "wide"); lab <- c("one factor" = "One random intercept, 20,000 groups, 1,000,000 rows", "crossed, direct" = "Two crossed factors, 20,000 and 1,000 levels, 1,000,000 rows", "crossed, iterative" = "Two crossed factors, 30,000 levels each, 300,000 rows")
+sp <- t$elapsed[t$threads == 1] / t$elapsed[t$threads == 4]; knitr::kable(data.frame(lab[w$model], num(w[[2]]), num(w[[3]]), num(w[[4]])), row.names = FALSE, align = "lrrr", col.names = c("Model", "1 thread", "2 threads", "4 threads"))
+```
+
+These are elapsed seconds. Four threads reduced the time by a factor of `r span(sp)`. Part of each fit, such as the construction of the design matrices, uses one thread. In our checks the estimates were identical with one and with three threads. The function `turboglmm_threads()` sets the number for a session. For many small models it is preferable to use several processes with one thread each.
+
+## Cost of the default settings
+
+For models with one grouping factor, *turboglmm* by default compares the Laplace approximation with adaptive quadrature and uses quadrature if the estimates differ. The table shows the time for binary data with 100,000 rows and 2,000 groups.
+
+```{r options}
+o <- options$options; w <- reshape(o[c("k", "setting", "time")], idvar = "k", timevar = "setting", direction = "wide"); q <- o$time[o$setting == "default"] / o$time[o$setting == "nAGQ = 1"]; h <- o$time[o$setting == "nAGQ = 1"] / o$time[o$setting == "nAGQ = 1, hessian = FALSE"]
+knitr::kable(data.frame(w$k, num(w[[2]]), num(w[[3]]), num(w[[4]])), align = "r", col.names = c("Random coefficients", "Default", "`nAGQ = 1`", "`nAGQ = 1`, no Hessian"))
+```
+
+The comparison with quadrature increased the time by factors of `r num(q[1])`, `r num(q[2])`, and `r num(q[3])` for one, two, and three random coefficients. With `nAGQ = 1` it is omitted, which is reasonable when groups are large; the vignette on accuracy describes when the approximation matters. The exact Hessian provides the standard errors and the assessment of convergence, and `turboglmm_control(hessian = FALSE)` omits it, which is useful in a bootstrap.
+
+## Many responses
+
+In studies of gene expression the same model is fitted to thousands of responses. The table reports milliseconds for each response, for a negative binomial model with 100 rows and 25 groups.
+
+```{r many}
+m <- options$many; knitr::kable(data.frame(c(turboglmm_many = "`turboglmm_many()`", turboglmm = "`turboglmm()` in a loop", glmmTMB = "`glmmTMB()` in a loop", lme4 = "`lme4::glmer.nb()` in a loop")[m$what], num(m$ms)), row.names = FALSE, align = "lr", col.names = c("Function", "Milliseconds"))
+```
+
+On one processor, `turboglmm_many()` is only `r sprintf("%.0f%%", 100 * (1 - m$ms[1] / m$ms[2]))` faster than a loop, because most of the time is spent on the fits. Its main advantages are the collected results and the use of several processes. With four processes (`cores = 4`), `r count(1000)` responses required `r num(options$elapsed[["four"]])` seconds, compared with `r num(options$elapsed[["one"]])` with one.
+
+## Recommendations for large data
+
+* The first fit of a large model can use `nAGQ = 1`, and the default can be used for the final model.
+* Rows of a binary or count response that share all covariate values and groups can be combined, as `cbind(successes, failures)` for binary data. The likelihood is unchanged up to a constant, and the time decreases in proportion to the number of rows. For Gaussian models this is not necessary, as described above.
+* With crossed factors, the number of levels of the smaller factors determines the time of the direct method. A factor with a small number of levels, such as a study site, adds little.
+* A message states the expected time if a fit with the direct method may take more than two minutes.
+
+## Limitations of this comparison
+
+The data are simulated from the fitted models, and the packages were run with one thread and, apart from the changes named at the beginning, their default settings. *lme4* has options, such as other optimizers and `nAGQ = 0`, that reduce its time at some loss of accuracy. Each time is for one simulated data set, and it is the shortest of three runs if a run took less than 1.5 seconds. *MixedModels.jl* for Julia was not available for this study; in an earlier comparison, reported in the README, it was faster than *glmmTMB* and *lme4* and slower than *turboglmm*. In the settings above, *turboglmm* was the fastest package, but its advantage is small in absolute terms when data are small, and the function `bam()` of *mgcv* can be faster for models with smooth terms and few groups (see the README).

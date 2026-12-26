@@ -1,0 +1,2 @@
+suppressMessages(library(turboglmm)); set.seed(5); q<-4000; n<-40000; d<-data.frame(a=factor(sample(q,n,TRUE)),b=factor(sample(q,n,TRUE)),x=rnorm(n)); d$y<-rpois(n,exp(.3*d$x+rnorm(q,sd=.5)[d$a]+rnorm(q,sd=.4)[d$b]))
+for (s in c("iterative","direct")) { e <- if (s=="direct") d[as.integer(d$a)<=500 & as.integer(d$b)<=500,] else d; r <- lapply(c(1,3),function(t){turboglmm_threads(t); m<-turboglmm(y~x+(1|a)+(1|b),e,poisson,control=turboglmm_control(solver=s)); c(m$loglik,fixef(m),m$varpar)}); print(max(abs(r[[1]]-r[[2]]))) }

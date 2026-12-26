@@ -90,7 +90,7 @@ get_variance.turboglmm <- function(x, component = "all", verbose = TRUE, ...) {
     }
     residual <- if (fam == "gaussian" && link == "identity") phi
         else if (fam == "binomial") switch(link, logit = pi^2 / 3, probit = 1, cloglog = pi^2 / 6, NA)
-        else if (link == "log" && is.null(x$spec$ziformula)) switch(fam, poisson = log1p(1 / mean0()), nbinom2 = log1p(1 / mean0() + 1 / phi), nbinom1 = log1p((1 + phi) / mean0()), Gamma = log1p(phi), NA) else NA
+        else if (link == "log" && is.null(x$spec$ziformula)) switch(fam, poisson = log1p(1 / mean0()), nbinom2 = log1p(1 / mean0() + 1 / phi), nbinom1 = log1p((1 + phi) / mean0()), Gamma = log1p(phi), lognormal = phi, NA) else NA
     if (is.na(residual) && isTRUE(verbose)) warning(sprintf("no residual variance is defined here for the %s family with the %s link", fam, link), call. = FALSE)
     keep <- which(!x$smooth & x$component == "cond"); int <- vapply(x$Sigma[keep], function(S) if ("(Intercept)" %in% rownames(S)) S["(Intercept)", "(Intercept)"] else NA_real_, 0)
     out <- list(var.fixed = stats::var(fixed), var.random = random(x), var.residual = residual, var.intercept = int[!is.na(int)])
@@ -110,6 +110,10 @@ getME.turboglmm <- function(object, name, ...) { # lme4::isSingular() uses "thet
         theta = , lower = unlist(lapply(object$Sigma, function(S) { L <- chol_psd(S) / s; k <- lower.tri(L, TRUE); if (name == "theta") L[k] else ifelse(row(L) == col(L), 0, -Inf)[k] }), use.names = FALSE),
         stop("getME() does not provide '", name, "' for turboglmm models", call. = FALSE))
     if (length(name) == 1L) one(name) else stats::setNames(lapply(name, one), name)
+}
+#' @exportS3Method lme4::isSingular
+isSingular.turboglmm <- function(x, tol = 1e-4, ...) { # a generic function in lme4 2.1; in version 1.1 it calls getME()
+    v <- getME.turboglmm(x, c("theta", "lower")); any(v$theta[v$lower == 0] < tol)
 }
 #' @exportS3Method lme4::ngrps
 ngrps.turboglmm <- function(object, ...) object$groups

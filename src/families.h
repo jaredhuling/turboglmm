@@ -5,6 +5,7 @@
 //   slot 0: dispersion on the log scale (or the upper threshold, ordinal)
 //   slot 1: family shape parameter      (or the lower threshold, ordinal)
 //   slot 2: zero-inflation probability on the logit scale
+// Ordered beta uses slots 1 and 2 for its lower and upper cutpoints.
 // Terms that depend on the data only are omitted here and returned by
 // data_constant(), which is evaluated once per fit.
 #include "jet.h"
@@ -14,7 +15,7 @@
 namespace fgmm {
 
 enum Fam { GAUSSIAN = 0, BINOMIAL, POISSON, GAMMA, INVGAUSS, NB2, NB1, BETA, BETABINOM,
-           STUDENT, TRUNC_POISSON, TRUNC_NB2, TRUNC_NB1, TWEEDIE, ORDINAL };
+           STUDENT, TRUNC_POISSON, TRUNC_NB2, TRUNC_NB1, TWEEDIE, ORDINAL, LOGNORMAL, ORDBETA };
 enum Link { IDENTITY = 0, LOG, LOGIT, PROBIT, CLOGLOG, CAUCHIT, INVERSE, SQRT, INVSQ };
 
 template <class T> inline T bad(const T& e) {
@@ -109,7 +110,7 @@ struct Obs { double y, size, wt; };
 // In the others the weight divides the dispersion, as in glm().
 constexpr bool frequency_weights(int F) {
     return F == POISSON || F == NB2 || F == NB1 || F == BETA || F == TRUNC_POISSON ||
-           F == TRUNC_NB2 || F == TRUNC_NB1 || F == BETABINOM || F == BINOMIAL;
+           F == TRUNC_NB2 || F == TRUNC_NB1 || F == BETABINOM || F == BINOMIAL || F == ORDBETA;
 }
 
 // log density without data constants. `possible` is set to false when the
@@ -177,6 +178,10 @@ inline T log_density(int link, const Obs& o, const T& e, const T& a0, const T& a
         if (link != LOG && !(val(e) > 0)) return bad(e);
         const T r = -1.0 + y * jexp(neg(log_mean(link, e))); // y / m - 1
         return -0.5 * (a0 + (o.wt / y) * (r * r * jexp(neg(a0))));
+    } else if constexpr (F == LOGNORMAL) { // a0 = log(phi), log(y) is N(log(m) - phi / (2 wt), phi / wt)
+        if (!(y > 0)) { possible = false; return Make<T>::cst(0); }
+        const T ph = jexp(a0), r = std::log(y) + neg(log_mean(link, e)) + (0.5 / o.wt) * ph;
+        return -0.5 * (o.wt * (r * r * jexp(neg(a0))) + a0);
     } else if constexpr (F == BETA) { // a0 = log(phi), Var = m (1 - m) / (1 + phi)
         if (!(y > 0 && y < 1)) { possible = false; return Make<T>::cst(0); }
         const T ph = jexp(a0);
@@ -220,6 +225,18 @@ template <class T> inline T ordinal_density(int link, bool lo, bool hi, const T&
     }
 }
 
+// Ordered beta: P(Y = 0) = F(c1 - eta), P(Y = 1) = 1 - F(c2 - eta), and a beta density with mean
+// F(eta) in between. A bound that does not occur in the data has no cutpoint (bit 0 of `bounds`
+// for 0, bit 1 for 1), which is the limit of c1 -> -Inf or c2 -> Inf.
+template <class T> inline T ordbeta_density(int link, int bounds, const Obs& o, const T& e, const T& a0, const T& c1, const T& c2) {
+    if (o.y <= 0) return ordinal_density(link, false, true, e, c1, c1);
+    if (o.y >= 1) return ordinal_density(link, true, false, e, c2, c2);
+    bool possible = true;
+    const T l = log_density<BETA, T>(link, o, e, a0, a0, possible);
+    if (!bounds) return l;
+    return l + ordinal_density(link, (bounds & 1) != 0, (bounds & 2) != 0, e, c2, c1);
+}
+
 inline double data_constant(int fam, const Obs& o) {
     double g[4], h[4], k[4];
     const double y = o.y;
@@ -233,7 +250,8 @@ inline double data_constant(int fam, const Obs& o) {
         lgamma_derivs(y + 1, g); return -o.wt * g[0];
     case GAMMA:    return y > 0 ? -std::log(y) : 0;
     case INVGAUSS: return y > 0 ? 0.5 * std::log(o.wt) - 0.9189385332046727 - 1.5 * std::log(y) : 0;
-    case BETA:     return y > 0 && y < 1 ? -o.wt * (std::log(y) + std::log1p(-y)) : 0;
+    case LOGNORMAL: return y > 0 ? 0.5 * std::log(o.wt) - 0.9189385332046727 - std::log(y) : 0;
+    case BETA: case ORDBETA: return y > 0 && y < 1 ? -o.wt * (std::log(y) + std::log1p(-y)) : 0;
     case TWEEDIE:  return y > 0 ? -std::log(y) : 0;
     }
     return 0;
@@ -243,9 +261,10 @@ struct FamilySpec {
     int fam = 0, link = 0;
     bool disp = false, shape = false, zi = false;
     int ncat = 0;
+    int bounds = 0;              // ordered beta: which of 0 (bit 0) and 1 (bit 1) occur
     bool multi = false;          // random effects in more than one linear predictor
     bool constant_weight() const { return fam == GAUSSIAN && link == IDENTITY && !zi && !multi; }
-    int naux() const { return zi ? 3 : (shape || fam == ORDINAL) ? 2 : disp ? 1 : 0; }
+    int naux() const { return zi || fam == ORDBETA ? 3 : (shape || fam == ORDINAL) ? 2 : disp ? 1 : 0; }
 };
 
 // Per-observation output arrays for rows [0, k). s = dl/deta, w = -d2l/deta2,
@@ -270,6 +289,7 @@ template <int NA> inline void put(const Jet<NA>& l, const EvalOut& o, Index i) {
 // Log likelihood of one observation, with zero inflation and frequency weights.
 template <int F, class T>
 inline T row_density(const FamilySpec& fs, const Obs& o, const T& e, const T& a0, const T& a1, const T& z) {
+    if constexpr (F == ORDBETA) return o.wt * ordbeta_density(fs.link, fs.bounds, o, e, a0, a1, z);
     bool possible = true;
     T l = log_density<F, T>(fs.link, o, e, a0, a1, possible);
     if (fs.zi) {
@@ -294,7 +314,7 @@ double eval_rows(const FamilySpec& fs, const EvalIn& in, Index k, const EvalOut&
             const int cat = static_cast<int>(in.y[i]);
             l = in.wt[i] * ordinal_density(fs.link, cat > 1, cat < fs.ncat, e, a0, a1);
         } else {
-            l = row_density<F, T>(fs, Obs{in.y[i], in.size[i], in.wt[i]}, e, a0, a1, fs.zi ? Make<T>::aux(in.a[2][i], 2) : zero);
+            l = row_density<F, T>(fs, Obs{in.y[i], in.size[i], in.wt[i]}, e, a0, a1, fs.zi || F == ORDBETA ? Make<T>::aux(in.a[2][i], 2) : zero);
         }
         total += val(l);
         put(l, out, i);
@@ -308,6 +328,7 @@ template <class T> double eval_family(const FamilySpec& fs, const EvalIn& in, In
     FGMM_CASE(GAUSSIAN) FGMM_CASE(BINOMIAL) FGMM_CASE(POISSON) FGMM_CASE(GAMMA) FGMM_CASE(INVGAUSS)
     FGMM_CASE(NB2) FGMM_CASE(NB1) FGMM_CASE(BETA) FGMM_CASE(BETABINOM) FGMM_CASE(STUDENT)
     FGMM_CASE(TRUNC_POISSON) FGMM_CASE(TRUNC_NB2) FGMM_CASE(TRUNC_NB1) FGMM_CASE(TWEEDIE) FGMM_CASE(ORDINAL)
+    FGMM_CASE(LOGNORMAL) FGMM_CASE(ORDBETA)
 #undef FGMM_CASE
     }
     return std::numeric_limits<double>::quiet_NaN();
@@ -321,7 +342,7 @@ template <class T> T eval_poly(const FamilySpec& fs, const Obs& o, const double*
 #define FGMM_CASE(F) case F: return row_density<F, T>(fs, o, v[0], v[1], v[2], v[3]);
     FGMM_CASE(GAUSSIAN) FGMM_CASE(BINOMIAL) FGMM_CASE(POISSON) FGMM_CASE(GAMMA) FGMM_CASE(INVGAUSS)
     FGMM_CASE(NB2) FGMM_CASE(NB1) FGMM_CASE(BETA) FGMM_CASE(BETABINOM) FGMM_CASE(STUDENT)
-    FGMM_CASE(TRUNC_POISSON) FGMM_CASE(TRUNC_NB2) FGMM_CASE(TRUNC_NB1)
+    FGMM_CASE(TRUNC_POISSON) FGMM_CASE(TRUNC_NB2) FGMM_CASE(TRUNC_NB1) FGMM_CASE(LOGNORMAL) FGMM_CASE(ORDBETA)
 #undef FGMM_CASE
     }
     return bad(v[0]);

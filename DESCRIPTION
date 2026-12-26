@@ -21,6 +21,8 @@ Depends:
     R (>= 4.1.0)
 Imports:
     fastglm (>= 0.1.4),
+    graphics,
+    grDevices,
     methods,
     nlme,
     parallel,
@@ -32,6 +34,7 @@ LinkingTo:
     Rcpp,
     RcppEigen
 Suggests:
+    car,
     DHARMa,
     emmeans,
     estimability,

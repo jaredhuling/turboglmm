@@ -1,0 +1,3 @@
+# Peak memory of a whole R process, measured from outside: /usr/bin/time -l Rscript study/speed_memory.R <q> <package>
+a <- commandArgs(TRUE); q <- as.numeric(a[1]); n <- 10 * q; set.seed(3); d <- data.frame(a = factor(sample(q, n, TRUE)), b = factor(sample(q, n, TRUE)), x = rnorm(n)); d$y <- rpois(n, exp(0.5 + 0.3 * d$x + rnorm(q, sd = 0.5)[as.integer(d$a)]))
+f <- y ~ x + (1 | a) + (1 | b); if (a[2] == "none") quit(); suppressMessages(suppressWarnings(switch(a[2], turboglmm = { library(turboglmm); turboglmm_threads(1); turboglmm(f, d, poisson, nAGQ = 1) }, glmmTMB = glmmTMB::glmmTMB(f, data = d, family = poisson()), lme4 = lme4::glmer(f, d, poisson)))) -> m

@@ -40,6 +40,8 @@ Several tasks that require other packages with lme4 are included.
 | Bootstrap tests | `pbkrtest::PBmodcomp()` | `test_effects(method = "bootstrap")` |
 | Robust standard errors | clubSandwich, merDeriv | `cluster_robust()` |
 | Effects on the scale of the response | marginaleffects | `average_effects()` |
+| Influence of groups | `influence()`, influence.ME | `influence()`, with the result shown by `plot()` |
+| Type II and III tests | `car::Anova()` | the same function, with F tests by default |
 | Convergence problems | `allFit()` | several sets of starting values are tried when needed; `check_fit()` |
 
 ## An example in which the results differ
@@ -107,6 +109,10 @@ For linear models, the defaults correspond to `lmerTest::lmer()`. The results of
 * Covariates need not be centered or scaled to achieve convergence, since this is done internally.
 * A term such as `(1 + f || id)` with a factor `f` yields independent coefficients. In version 1.1 of lme4 the coefficients of a factor remain correlated.
 
+* In `dispformula`, glmmTMB interprets `~ 0` as a residual variance of zero. This is not available in turboglmm, which reports an error, because the residual variance is always estimated.
+* For the ordered beta distribution, `predict(fit)` and `fitted(fit)` return the mean of the response, which includes the values 0 and 1. The corresponding prediction of glmmTMB is the mean of the beta part. The estimates of the two packages are the same.
+* The lognormal distribution of turboglmm assumes a constant variance of the logarithm of the response, as in a linear model for `log(y)`. In glmmTMB the standard deviation of the response itself is constant, so the two are different models.
+
 ## Features that are not available
 
-The following features of other packages have no counterpart at present: nonlinear mixed models (`nlmer()`), Kenward-Roger degrees of freedom, and, from glmmTMB, the generalized Poisson, Conway-Maxwell-Poisson, lognormal, skew-normal, and ordered beta distributions and the reduced-rank, Matérn, and Ornstein-Uhlenbeck covariance structures.
+The following features of other packages have no counterpart at present: nonlinear mixed models (`nlmer()`), Kenward-Roger degrees of freedom, and, from glmmTMB, the generalized Poisson, Conway-Maxwell-Poisson, and skew-normal distributions and the reduced-rank, Matérn, and Ornstein-Uhlenbeck covariance structures.

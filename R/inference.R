@@ -52,7 +52,7 @@ confint.turboglmm <- function(object, parm, level = 0.95, method = c("wald", "pr
         stat <- function(f) c(f$coefficients[names(beta)], back(f$varpar))
         b <- bootstrap(object, stat, nsim)
         m <- t(apply(b, 1L, stats::quantile, probs = a, na.rm = TRUE)); rownames(m) <- c(names(beta), names(vp))
-        return(pick(switch(component, cond = m[seq_along(beta), , drop = FALSE], varpar = m[-seq_along(beta), , drop = FALSE], m)))
+        return(pick(switch(component, cond = m[seq_along(beta), , drop = FALSE], varpar = m[seq_len(nrow(m)) > length(beta), , drop = FALSE], m)))
     }
     if (method == "profile") {
         if (isTRUE(object$corrected)) stop("profile intervals are not available after correct_laplace()", call. = FALSE)

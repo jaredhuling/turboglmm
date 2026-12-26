@@ -1,0 +1,113 @@
+---
+title: "Robustness, convergence, and accuracy"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Robustness, convergence, and accuracy}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+
+
+A mixed model is fitted by a numerical search for the maximum of an approximate likelihood, and three things can go wrong. The search can stop before it reaches the maximum. The approximation can be inaccurate, so that its maximum is far from that of the likelihood. Finally, the data may contain so little information that the maximum itself is not a sensible estimate. This vignette examines *turboglmm* with respect to each of these problems, including the cases in which it did not succeed. All results come from scripts in the source repository (`bench/` and `bench/study`), and the numbers in the text are computed from their output.
+
+| Question | Main result |
+|:--|:--|
+| Do the results agree with other packages on real data? | Yes, for 48 published models |
+| Does the search reach the maximum in difficult data? | In 99.5% of 998 data sets, the highest likelihood that any package found was attained |
+| Is the approximation accurate? | Not for binary data with small groups; quadrature is then used by default. With crossed factors it is a real limitation |
+| Do the tests have the stated error rates? | Approximately, if the model is correct and there are more than a few groups. If the model omits an important random slope, most tests do not |
+
+## Agreement on published data sets
+
+We fitted 48 models from the help pages and books that accompany public data sets, for Gaussian, binary, and count responses, with *turboglmm*, *glmmTMB*, and, where the model is available, *lme4*. With `nAGQ = 1` the packages maximize the same function, so that their log likelihoods should be equal.
+
+*glmmTMB* provided a log likelihood for 47 of the models, and the largest difference from *turboglmm* was less than 0.000001. In the remaining model *glmmTMB* did not converge, and *turboglmm* agrees with *lme4* there. *lme4* attained a log likelihood that was lower by more than 0.01 in 3 models, by as much as 42.6. It gave a warning or message in 8 models, *glmmTMB* in 1, and *turboglmm* in 0. The rule that detects separation was adjusted with the help of these data, so that the last number is not independent evidence for that rule.
+
+## Assessment of convergence
+
+The gradient of the log likelihood is computed exactly, up to rounding, and the Hessian is obtained from it. A fit is accepted if the Hessian has no direction of negative curvature and if the improvement that a further Newton step would yield, half of the squared gradient in the metric of the inverse Hessian, is below 1e-8 log-likelihood units. This quantity does not depend on the units of the covariates. A fit that fails is repeated from other starting values before a warning is given.
+
+The criterion establishes that the solution is a local maximum. It does not establish that no higher maximum exists elsewhere. The following section shows how often this occurs in difficult data. In addition, the criterion refers to the approximate likelihood, so that it provides no information about the accuracy of the approximation.
+
+## Data with little information
+
+To examine difficult cases we simulated 998 data sets with 40 to 500 rows, few groups, covariates in very different units, rare characteristics, and variances that are often zero. Many contain too little information for the model. Each package maximized the same function, without the penalty that *turboglmm* uses by default for separated data. We compared the log likelihood of each fit with the highest value that any of the three packages found.
+
+
+|Package   | Errors| No log likelihood| Below the best by more than 0.001| of these, without a warning| Largest difference| Fits with a warning|
+|:---------|------:|-----------------:|---------------------------------:|---------------------------:|------------------:|-------------------:|
+|turboglmm |      0|                 0|                                 5|                           2|                3.8|                 15%|
+|glmmTMB   |      0|               175|                                18|                          13|                3.6|                 41%|
+|lme4      |     29|                 0|                                43|                          35|                9.8|                 20%|
+
+*turboglmm* returned a fit with a log likelihood for each data set, but in 5 of them another package found a higher value, and in 2 of these *turboglmm* gave no warning. In all 5, the better solution has a random-effect standard deviation between 49 and 234 on the logit scale, whereas the data were generated with standard deviations of at most 2. Such solutions correspond to groups in which the outcome is predicted almost perfectly, and the Laplace approximation is not reliable for them. In 3 of the cases the solution of *turboglmm* has standard deviations below 5 and appears more plausible, but this does not change the fact that a higher maximum was not found or reported. When *turboglmm* does find both kinds of solutions, it rejects a solution with a standard deviation above 20 in favor of a moderate one if the log likelihood of the latter is at most 5 lower (see `?turboglmm`). This rule is a judgment, and other choices are defensible.
+
+A warning appeared in 15% of the *turboglmm* fits, compared with 41% for *glmmTMB* and 20% for *lme4*. The frequency of warnings is not a measure of quality by itself, since many of these data sets merit one.
+
+### Random effects for zero inflation and dispersion
+
+Random effects in the zero-inflation or dispersion model are more difficult to estimate. We simulated 400 data sets with few groups or few zeros. Because the Laplace approximation can be inaccurate for these models, we evaluated the exact log likelihood at the estimates of each package by numerical integration.
+
+
+|Package   | No log likelihood| Exact log likelihood below the other by more than 0.05| Largest difference| Fits with a warning| Median seconds| 95% of fits| Longest|
+|:---------|-----------------:|------------------------------------------------------:|------------------:|-------------------:|--------------:|-----------:|-------:|
+|turboglmm |                 0|                                                      3|                1.9|                  15|          0.036|         1.7|      75|
+|glmmTMB   |                70|                                                     87|                4.7|                  71|          0.061|        0.41|     1.8|
+
+*turboglmm* attains the higher exact likelihood more often. One reason is that it can change to quadrature when the Laplace approximation is not adequate. In 3 data sets it did not, and in 1 of these it gave no warning. The use of quadrature has a cost, since its longest fit required 75 seconds and the longest of *glmmTMB* 1.8. In addition, 2 fits of *turboglmm* did not meet the convergence criterion, and it gave a warning for these.
+
+## Accuracy of the Laplace approximation
+
+The Laplace approximation is accurate if each group contains sufficient information about its random effect. With binary data and small groups it does not, and the standard deviation of the random effects is then underestimated. The figure shows the average estimate for 200 groups of different sizes.
+
+<img src="accuracy-figs/laplace-1.png" alt="Average estimated standard deviation relative to the true value against group size, for the Laplace approximation and the default of turboglmm"  />
+
+With two observations per group and a true standard deviation of 1, the average estimate was 0.72 with the Laplace approximation and 0.99 with the default of *turboglmm*. With 50 observations per group the two were 0.99 and 0.99. The same applies to other packages that use the Laplace approximation, as *lme4* and *glmmTMB* do by default.
+
+The default, `nAGQ = "auto"`, starts with the Laplace approximation and increases the number of quadrature points until a further increase would change no parameter by more than 0.05 standard errors. In these data it selected 4 points in 88% of the fits and more than 4 in 3%. Compared with 31 points, the coefficient of the covariate differed by at most 0.026 standard errors, compared with 0.69 for the Laplace approximation.
+
+Quadrature is available for one grouping factor with at most three random coefficients per group. For all other models the Laplace approximation remains, and its error is not removed by a larger sample if the groups remain small.
+
+### Crossed random effects
+
+For crossed factors, `check_laplace()` estimates the size of the error, and `correct_laplace()` adds the next term of the expansion. We simulated binary data with 50 levels of one factor and 30 of another, both with a standard deviation of 1.
+
+<img src="accuracy-figs/correction-1.png" alt="Average and root mean squared error of the estimated standard deviations with and without the correction"  />
+
+With 200 observations, the average estimate was 0.84 without and 0.97 with the correction. The correction also increases the variability of the estimates. The root mean squared error was 0.375 without and 0.387 with the correction for 200 observations, and 0.240 and 0.234 for 400. The correction is therefore useful if an estimate of the variance without systematic error is important, and it does not yield more precise estimates in general. With many observations a small negative bias remains with both methods, which is consistent with the bias of maximum likelihood when a factor has only 30 to 50 levels. With 200 observations it was rejected in 14% of the data sets, because the expansion itself was not reliable, and the original fit was returned with a warning. An accurate method for sparse binary data with crossed factors is not available in the package.
+
+## Separation
+
+If a characteristic occurs only in subjects with the outcome, the maximum likelihood estimate of its coefficient is infinite. We simulated data with a characteristic that 8 of 300 subjects have and whose log odds ratio is 3.5. In 185 of 300 data sets all of these subjects had the outcome. The table refers to those data sets.
+
+
+|Package   | Median estimate| Median standard error| Fits with a warning or message|
+|:---------|---------------:|---------------------:|------------------------------:|
+|turboglmm |             5.1|                   3.2|                           100%|
+|glmmTMB   |            20.6|               7,400.0|                             0%|
+|lme4      |            19.4|               3,100.0|                           100%|
+
+The estimates of *glmmTMB* and *lme4* in these cases are finite only because the search stopped. *turboglmm* detects the separation, adds the penalty of Sterzinger and Kosmidis (2023), and reports this in a message. The resulting estimate is finite, but it depends on the penalty, since the data contain no information about an upper limit of the effect. In the 115 data sets without separation, *turboglmm* gave a message or warning in 0.
+
+## Error rates of tests
+
+The previous sections concern estimates. We now consider tests. We simulated data in which a tested effect is zero and recorded how often each method of `test_effects()` rejects at the 5% level, for binary and Poisson responses with 8 to 40 groups. Each point is one design with about 1,000 data sets. In the lower panels the fitted model is wrong, because it omits a random slope and, for counts, overdispersion.
+
+<img src="accuracy-figs/tests-1.png" alt="Rejection rates of five tests at the 5 percent level under correct and wrong models"  />
+
+When the model is correct, the default Wald test rejected in 2.6 to 8.0% of the data sets for a treatment of whole groups, and the likelihood ratio test in 5.6 to 10.4%. The likelihood ratio test thus rejects too often when there are few groups. Cluster-robust standard errors were not reliable with 8 groups or with few treated groups, with rates of 4.8 to 14.9%.
+
+When the Poisson model omits a random slope and overdispersion, all tests that rely on the model fail for a covariate within groups. The Wald test rejected in 64.2 to 73.0% of the data sets, cluster-robust standard errors in 8.4 to 14.5%, and the sign-flip test in 4.1 to 6.5%. No default can compensate for a model that is wrong in this way. The function `check_fit()` reports overdispersion, but it does not detect an omitted random slope, which `test_random()` can assess after the slope has been added. The sign-flip test is very conservative if few groups are treated, so that it will rarely detect a real effect. With 2 of 8 groups treated and no effect it rejected in at most 0.8% of the data sets.
+
+## Settings in which results require caution
+
+* Binary data with few observations per level and crossed factors. The variances are underestimated, and `check_laplace()` estimates by how much.
+* Fewer than about 10 groups, or very few treated groups. No test in the package is reliable in all such designs.
+* A few dozen binary observations. The likelihood can have several maxima, and the highest one can correspond to an implausible model.
+* Random effects for zero inflation or dispersion with little information. Fits can be slow, and with several grouping factors they can fail.
+* A model that omits an important random slope. Convergence and agreement between packages provide no protection, because each package then fits the same wrong model.
+
+## Reference
+
+Sterzinger, P. and Kosmidis, I. (2023). Maximum softly-penalized likelihood for mixed effects logistic regression. *Statistics and Computing*, 33(2), 53.

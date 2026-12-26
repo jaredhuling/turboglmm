@@ -60,22 +60,22 @@ cluster_robust <- function(object, cluster = NULL) {
 }
 
 # Clusters of a fit: a factor, its label, and the number of levels.
-cluster_ids <- function(object, cluster) {
+cluster_ids <- function(object, cluster, independent = TRUE) {
     M <- engine_of(object)$model; n <- object$nobs
     if (is.null(cluster)) {
         if (!length(M$terms)) stop("'cluster' is needed for a model without random effects", call. = FALSE)
-        if (any(vapply(M$terms, `[[`, TRUE, "known"))) stop("with a known covariance matrix between levels, levels are not independent; give 'cluster'", call. = FALSE)
+        if (independent && any(vapply(M$terms, `[[`, TRUE, "known"))) stop("with a known covariance matrix between levels, levels are not independent; give 'cluster'", call. = FALSE)
         i <- which.min(vapply(M$terms, function(t) nlevels(t$f), 1L)); f <- M$terms[[i]]$f; label <- M$terms[[i]]$name
     } else if (inherits(cluster, "formula")) {
         label <- deparse1(cluster[[length(cluster)]]); env <- environment(object$formula); data <- eval(object$call$data, env)
         v <- all.vars(cluster); fr <- object$frame
         f <- if (all(v %in% names(fr))) group_factor(cluster[[length(cluster)]], fr)
              else { g <- group_factor(cluster[[length(cluster)]], as.data.frame(data)); if (!is.null(object$na.action)) g <- g[-object$na.action]; if (length(g) != n) stop("the variable in 'cluster' does not match the data of the fit; pass it as a vector", call. = FALSE); droplevels(g) }
-    } else { f <- droplevels(as.factor(cluster)); label <- "cluster" }
+    } else { f <- droplevels(as.factor(cluster)); label <- if (independent) "cluster" else "group" }
     if (length(f) != n) stop(sprintf("'cluster' has %d elements but the fit used %d observations", length(f), n), call. = FALSE)
     if (anyNA(f)) stop("'cluster' has missing values", call. = FALSE)
     m <- nlevels(f); if (m < 2L) stop("at least 2 clusters are needed", call. = FALSE)
-    for (t in M$terms) {
+    if (independent) for (t in M$terms) {
         id <- if (t$known) factor(rep(1L, n)) else t$f
         first <- match(levels(id), id)
         if (any(f != f[first][as.integer(id)])) stop(sprintf("levels of '%s' are in more than one cluster of '%s', so the clusters are not independent", t$name, label), call. = FALSE)
@@ -87,14 +87,14 @@ cluster_ids <- function(object, cluster) {
 # fixed effects). Inf gives normal tests.
 default_ddf <- function(object) {
     if (!is.null(object$robust)) return("clusters")
-    if (!object$control$hessian || !length(object$Sigma)) return("asymptotic")
+    if (!object$control$hessian || (!length(object$Sigma) && !(object$REML && exact_gaussian(object)))) return("asymptotic")
     if (exact_gaussian(object)) return("satterthwaite")
     plain <- vapply(engine_of(object)$model$terms, function(t) !t$known && !is_smooth(t) && term_part(t) == "cond", TRUE)
     if (any(plain)) "between-within" else "asymptotic"
 }
 coef_df <- function(object, L, ddf = "auto") {
     if (ddf == "auto") ddf <- default_ddf(object)
-    switch(ddf, clusters = rep(object$robust$m - 1, nrow(L)), satterthwaite = satterthwaite_df(object, L),
+    switch(ddf, clusters = rep(object$robust$m - 1, nrow(L)), satterthwaite = if (length(object$Sigma)) satterthwaite_df(object, L) else rep(object$nobs - length(object$internal$beta), nrow(L)), # exact without random effects
            "between-within" = between_within_df(object, L), asymptotic = rep(Inf, nrow(L)))
 }
 

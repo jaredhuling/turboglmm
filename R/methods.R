@@ -146,7 +146,7 @@ sigma.turboglmm <- function(object, ...) {
     if (is.null(object$aux$disp)) return(1)
     if (length(object$aux$disp) > 1L || any(object$component == "disp")) return(NA_real_)
     phi <- exp(object$aux$disp[[1L]])
-    if (object$family$family %in% c("gaussian", "t", "Gamma", "inverse.gaussian")) sqrt(phi) else phi
+    if (object$family$family %in% c("gaussian", "t", "Gamma", "inverse.gaussian", "lognormal")) sqrt(phi) else phi
 }
 
 # Row-level quantities at the fitted values.
@@ -157,7 +157,7 @@ row_info <- function(object) {
     e <- object$random_parts; phi <- exp(if (is.null(e$disp)) ld else ld + e$disp)
     list(y = r$y, size = r$size, wt = r$wt, phi = phi, pzi = if (!is.null(lz)) stats::plogis(if (is.null(e$zi)) lz else lz + e$zi), shape = shape_value(object), fixed_disp = ld, fixed_zi = lz)
 }
-shape_value <- function(object) switch(object$family$family, t = exp(object$aux$shape), tweedie = 1 + stats::plogis(object$aux$shape), NA_real_)
+shape_value <- function(object) switch(object$family$family, t = exp(object$aux$shape), tweedie = 1 + stats::plogis(object$aux$shape), ordbeta = object$aux$cuts, NA_real_)
 
 category_probs <- function(object, eta) {
     cuts <- object$aux$cuts; F <- object$family$linkinv
@@ -172,7 +172,7 @@ fitted.turboglmm <- function(object, ...) {
     out <- if (object$family$family == "cumulative") category_probs(object, object$linear.predictors)
     else {
         i <- row_info(object)
-        mu <- response_mean(object$family$family, object$family$linkinv(object$linear.predictors), i$phi)
+        mu <- response_mean(object$family$family, object$family$linkinv(object$linear.predictors), i$phi, i$shape)
         if (is.null(i$pzi)) mu else mu * (1 - i$pzi)
     }
     stats::napredict(object$na.action, if (is.matrix(out)) out else stats::setNames(out, rownames(object$frame)))
@@ -199,7 +199,7 @@ residuals.turboglmm <- function(object, type = c("pearson", "response", "quantil
     else {
         mu0 <- object$family$linkinv(object$linear.predictors)
         y <- if (is_binomial(name)) i$y / i$size else i$y
-        m <- response_mean(name, mu0, i$phi); mean <- if (is.null(i$pzi)) m else m * (1 - i$pzi)
+        m <- response_mean(name, mu0, i$phi, i$shape); mean <- if (is.null(i$pzi)) m else m * (1 - i$pzi)
         r <- y - mean
         if (type == "pearson") {
             v <- response_var(name, mu0, i$phi, i$shape, i$wt, i$size)
@@ -220,7 +220,8 @@ quantile_residuals <- function(object, i) {
         cdf <- function(q) switch(name,
             gaussian = stats::pnorm(q, mu, sqrt(phi / i$wt)), t = stats::pt((q - mu) / sqrt(phi / i$wt), i$shape),
             binomial = stats::pbinom(q, i$size, mu), Gamma = stats::pgamma(q, shape = i$wt / phi, scale = mu * phi / i$wt),
-            beta = stats::pbeta(q, mu * phi, (1 - mu) * phi),
+            beta = stats::pbeta(q, mu * phi, (1 - mu) * phi), lognormal = stats::plnorm(q, log(mu) - phi / (2 * i$wt), sqrt(phi / i$wt)),
+            ordbeta = { p <- bound_probs(mu, i$shape); ifelse(q >= 1, 1, p$zero + (1 - p$zero - p$one) * stats::pbeta(q, mu * phi, (1 - mu) * phi)) },
             poisson = , truncated_poisson = stats::ppois(q, mu), nbinom2 = , truncated_nbinom2 = stats::pnbinom(q, mu = mu, size = phi),
             nbinom1 = , truncated_nbinom1 = stats::pnbinom(q, mu = mu, size = mu / phi),
             inverse.gaussian = { l <- i$wt / phi; s <- sqrt(l / q); ifelse(q <= 0, 0, stats::pnorm(s * (q / mu - 1)) + exp(2 * l / mu + stats::pnorm(-s * (q / mu + 1), log.p = TRUE))) },
@@ -228,7 +229,7 @@ quantile_residuals <- function(object, i) {
             tweedie = { ph <- phi / i$wt; p <- i$shape; lam <- mu^(2 - p) / (ph * (2 - p)); a <- (2 - p) / (p - 1); sc <- ph * (p - 1) * mu^(p - 1)
                 vapply(seq_len(n), function(j) { if (q[j] < 0) return(0); k <- seq_len(stats::qpois(1 - 1e-13, lam[j]) + 1L); stats::dpois(0, lam[j]) + if (q[j] > 0) sum(stats::dpois(k, lam[j]) * stats::pgamma(q[j], k * a, scale = sc[j])) else 0 }, 0) })
         discrete <- is_count(name) || is_binomial(name)
-        hi <- cdf(y); lo <- if (discrete) cdf(y - 1) else if (name == "tweedie") ifelse(y == 0, 0, hi) else hi
+        hi <- cdf(y); lo <- if (discrete) cdf(y - 1) else if (name == "tweedie") ifelse(y == 0, 0, hi) else if (name == "ordbeta") ifelse(y == 0, 0, ifelse(y == 1, 1 - bound_probs(mu, i$shape)$one, hi)) else hi
         if (is_truncated(name)) { p0 <- zero_prob(name, mu, phi); hi <- pmax(0, (hi - p0) / (1 - p0)); lo <- pmax(0, (lo - p0) / (1 - p0)) }
         if (!is.null(i$pzi)) { lo <- ifelse(y == 0, 0, i$pzi + (1 - i$pzi) * lo); hi <- ifelse(y == 0, i$pzi + (1 - i$pzi) * hi, i$pzi + (1 - i$pzi) * hi) }
     }
@@ -258,7 +259,9 @@ quantile_residuals <- function(object, i) {
 #' @export
 predict.turboglmm <- function(object, newdata = NULL, type = c("response", "link", "conditional", "zprob", "disp"),
                              re.form = NULL, se.fit = FALSE, allow.new.levels = FALSE, marginal = FALSE, ...) {
-    type <- match.arg(type); name <- object$family$family
+    type <- match.arg(type); name <- object$family$family; extra <- setdiff(names(list(...)), "design")
+    if ("interval" %in% extra) stop("predict() has no argument 'interval'; use se.fit = TRUE for standard errors of the mean, or simulate() for the distribution of new observations", call. = FALSE)
+    if (length(extra)) warning("arguments that predict() does not have were ignored: ", paste(extra, collapse = ", "), call. = FALSE)
     if (isTRUE(marginal)) {
         if (!is.null(re.form) && !identical(re.form, NA)) stop("with marginal = TRUE the random effects are averaged over; leave out 're.form'", call. = FALSE)
         if (!type %in% c("response", "conditional")) stop("marginal predictions are available for type \"response\" and \"conditional\"", call. = FALSE)
@@ -315,7 +318,7 @@ predict.turboglmm <- function(object, newdata = NULL, type = c("response", "link
     bn <- names(object$coefficients)[!is.na(object$coefficients)]
     eta <- off + as.numeric(X[, bn, drop = FALSE] %*% object$coefficients[bn]) + re$cond
     linkinv <- object$family$linkinv
-    to_mean <- function(eta) switch(type, link = eta, { m <- response_mean(name, linkinv(eta), phi); if (type == "response") m * (1 - pz) else m })
+    to_mean <- function(eta) switch(type, link = eta, { m <- response_mean(name, linkinv(eta), phi, object$aux$cuts); if (type == "response") m * (1 - pz) else m })
     fit <- if (name == "cumulative" && type != "link") category_probs(object, eta) else to_mean(eta)
     if (is.null(newdata)) { rn <- rownames(object$frame) } else rn <- rownames(newdata)
     if (is.matrix(fit)) rownames(fit) <- rn else names(fit) <- rn
@@ -365,15 +368,17 @@ marginal_function <- function(object, X, off, Z, Xd, Xz, type, average = TRUE) {
             cuts <- est[part == "threshold"]; F <- vapply(cuts, function(k) { a <- 0; for (g in seq_along(x)) a <- a + w[g] * inv(k - eta - s * x[g]); a }, numeric(n))
             P <- cbind(matrix(F, n), 1); P <- P - cbind(0, P[, -ncol(P), drop = FALSE]); return(P)
         }
-        m <- 0; for (g in seq_along(x)) m <- m + w[g] * response_mean(name, inv(eta + s * x[g]), phi)
+        k <- stats::setNames(est[part == "threshold"], names(object$aux$cuts)) # of ordered beta
+        m <- 0; for (g in seq_along(x)) m <- m + w[g] * response_mean(name, inv(eta + s * x[g]), phi, k)
         if (type == "response" && any(part == "zi")) { # the random effects of the two predictors are independent
             lz <- as.numeric(Xz[, names(object$aux$zi), drop = FALSE] %*% est[part == "zi"]); a <- 0; for (g in seq_along(x)) a <- a + w[g] * stats::plogis(-lz - sz * x[g]); m <- m * a }
         m
     }
     k <- p + seq_len(nt); T <- rbind(it$map, diag(p + nt + na)[k, , drop = FALSE]); V <- it$V; V[is.na(V)] <- 0
     V <- T %*% V %*% t(T); a <- seq_along(est)
-    if (!is.null(object$robust)) { V[a, a] <- object$vcov; if (!is.null(object$robust$theta)) { V[-a, -a] <- object$robust$theta; V[a, -a] <- object$robust$cross; V[-a, a] <- t(object$robust$cross) } }
-    list(mean = function(v) f(v[a], v[-a]), par = c(est, it$theta), V = V, categories = if (ordinal) M$resp$levels)
+    z <- length(est) + seq_len(nt)
+    if (!is.null(object$robust)) { V[a, a] <- object$vcov; if (!is.null(object$robust$theta)) { V[z, z] <- object$robust$theta; V[a, z] <- object$robust$cross; V[z, a] <- t(object$robust$cross) } }
+    list(mean = function(v) f(v[a], v[z]), par = c(est, it$theta), V = V, categories = if (ordinal) M$resp$levels)
 }
 
 # Variance of x'(beta_hat - beta) + z'(b_hat - b). With t the row of Z Lambda and
@@ -383,10 +388,12 @@ marginal_function <- function(object, X, off, Z, Xd, Xz, type, average = TRUE) {
 # of the predicted random effects: x - K't for beta, numerical derivatives for the
 # others. The prior variance is added for new levels.
 # A level of 0 leaves the term out. With theta = FALSE the variance parameters are taken as known.
-newrow_variance <- function(object, Xb, Z, lev, theta = TRUE) {
+# With known = TRUE, the covariance matrix of the fixed effects is also conditional on the variance
+# parameters, and the curvature at the mode is used after quadrature.
+newrow_variance <- function(object, Xb, Z, lev, theta = TRUE, known = FALSE) {
     e <- engine_of(object); M <- e$model; it <- object$internal; n <- nrow(Xb); p <- length(it$beta)
     engine_set_state_cpp(e$ptr, it$u, it$beta)
-    engine_joint_cpp(e$ptr, c(it$beta, it$theta, it$aux))
+    V0 <- engine_joint_cpp(e$ptr, c(it$beta, it$theta, it$aux))
     Zs <- lapply(seq_along(M$factors), function(f) matrix(0, n, M$factors[[f]]$K)); ls <- rep(list(rep(-1L, n)), length(M$factors)); extra <- numeric(n)
     for (i in seq_along(M$terms)) {
         if (term_part(M$terms[[i]]) != "cond") next # these do not enter the predictor of the mean
@@ -400,7 +407,7 @@ newrow_variance <- function(object, Xb, Z, lev, theta = TRUE) {
             if (any(new)) extra[new] <- extra[new] + rowSums((Z[[i]][new, , drop = FALSE] %*% object$Sigma[[i]]) * Z[[i]][new, , drop = FALSE])
         }
     }
-    quad <- object$nAGQ > 1L # conditional covariances and the derivatives of the conditional means by quadrature
+    quad <- object$nAGQ > 1L && !known # conditional covariances and the derivatives of the conditional means by quadrature
     r <- if (quad) {
         cv <- moments(e$ptr, c(it$beta, it$theta, it$aux), M, object$nAGQ)$condvar[[1L]]; z <- Zs[[1L]]; l <- ls[[1L]]; k <- which(l >= 0L); q <- numeric(n)
         for (a in seq_len(ncol(z))) for (b in seq_len(ncol(z))) q[k] <- q[k] + z[k, a] * z[k, b] * cv[a, b, l[k] + 1L]
@@ -411,7 +418,7 @@ newrow_variance <- function(object, Xb, Z, lev, theta = TRUE) {
         Xi <- (if (is.null(M$center)) Xb else sweep(Xb, 2L, M$center[M$ox$keep])) %*% M$ox$B # internal scale
         D <- Xi - r$D
     } else D <- matrix(0, n, 0L)
-    V <- it$V; rest <- seq_len(ncol(V) - p) + p; full <- theta && length(rest) && !anyNA(V) && !object$REML
+    V <- it$V; rest <- seq_len(ncol(V) - p) + p; full <- theta && !known && length(rest) && !anyNA(V) && !object$REML
     if (full || quad) {
         move <- c(if (quad) seq_len(p), if (full) rest); dT <- matrix(0, n, length(move))
         predictor <- function(psi) {
@@ -425,7 +432,7 @@ newrow_variance <- function(object, Xb, Z, lev, theta = TRUE) {
         if (quad && p) { D <- D + dT[, seq_len(p), drop = FALSE]; dT <- dT[, -seq_len(p), drop = FALSE] }
         if (full) D <- cbind(D, dT)
     }
-    if (!full) V <- V[seq_len(p), seq_len(p), drop = FALSE]
+    if (!full) V <- if (known) V0 else V[seq_len(p), seq_len(p), drop = FALSE]
     v + rowSums((D %*% V) * D)
 }
 
@@ -484,6 +491,7 @@ refit_response <- function(object, newresp, hessian = object$control$hessian) {
     M <- engine_of(object)$model
     M$resp <- make_response(newresp, stats::model.weights(frame), object$family)
     if (M$resp$ncat != M$data$family$ncat) stop("the new response has a different number of categories", call. = FALSE)
+    M$data$family$bounds <- bounds_in(M$resp$y, object$family$family)
     M$data$y <- M$resp$y[M$perm]; M$data$size <- M$resp$size[M$perm]; M$data$wt <- M$resp$wt[M$perm]
     ctl <- object$control; ctl$hessian <- hessian
     if (isTRUE(object$corrected)) ctl$hessian <- TRUE
@@ -504,9 +512,9 @@ print.turboglmm <- function(x, digits = max(3L, getOption("digits") - 3L), ...) 
 }
 # The layout follows lme4 and glmmTMB.
 print_header <- function(x, tests = NULL) {
-    linear <- exact_gaussian(x) && length(x$Sigma); mixed <- length(x$Sigma) > 0L
-    meth <- paste0(if (linear) "Linear mixed model" else if (mixed) "Generalized linear mixed model" else "Generalized linear model", " fit by ",
-                   if (x$REML && mixed) "REML" else "maximum likelihood",
+    linear <- exact_gaussian(x); mixed <- length(x$Sigma) > 0L
+    meth <- paste0(if (linear) (if (mixed) "Linear mixed model" else "Linear model") else if (mixed) "Generalized linear mixed model" else "Generalized linear model", " fit by ",
+                   if (x$REML && (mixed || linear)) "REML" else "maximum likelihood",
                    if (mixed && !linear) paste0(" (", if (x$nAGQ > 1L) sprintf("Adaptive Gauss-Hermite Quadrature, nAGQ = %d", x$nAGQ) else if (isTRUE(x$corrected)) "second-order Laplace Approximation" else "Laplace Approximation", ")"),
                    if (!is.null(tests)) paste0(". ", tests), " ['turboglmm']")
     cat(strwrap(meth, exdent = 2L), sep = "\n")
@@ -594,7 +602,7 @@ print.summary.turboglmm <- function(x, digits = max(3L, getOption("digits") - 3L
     print_header(o, if (length(o$coefficients) && length(o$Sigma)) switch(x$ddf, satterthwaite = "t-tests use Satterthwaite's method", "between-within" = "t-tests use between-within degrees of freedom", clusters = "t-tests use cluster-robust standard errors"))
     if (!is.null(x$residuals)) { cat("\nScaled residuals:\n"); print(structure(zapsmall(stats::quantile(x$residuals, na.rm = TRUE), digits + 1L), names = c("Min", "1Q", "Median", "3Q", "Max")), digits = digits) }
     print_random(o, digits)
-    ttl <- c(cond = "Fixed effects", zi = "Zero-inflation model (logit scale)", disp = "Dispersion model (log scale)", threshold = "Thresholds")
+    ttl <- c(cond = "Fixed effects", zi = "Zero-inflation model (logit scale)", disp = "Dispersion model (log scale)", threshold = if (o$family$family == "ordbeta") "Cutpoints for 0 (lower) and 1 (upper)" else "Thresholds")
     for (k in names(x$coefficients)) {
         cat("\n", ttl[[k]], ":\n", sep = "")
         if (k == "threshold") print(x$coefficients[[k]][, 1:2, drop = FALSE], digits = digits)
