@@ -101,3 +101,11 @@ cov_npar_cpp <- function(type, k) {
     .Call(`_turboglmm_cov_npar_cpp`, type, k)
 }
 
+kernel_cpp <- function(type, u) {
+    .Call(`_turboglmm_kernel_cpp`, type, u)
+}
+
+nearest_cpp <- function(x) {
+    .Call(`_turboglmm_nearest_cpp`, x)
+}
+

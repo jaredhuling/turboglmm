@@ -342,13 +342,14 @@ check_fit <- function(object) {
         add("variance components", "note", if (k == 1L) sprintf("The variance of (%s) is estimated as zero. The estimates are valid, and the term can be removed without changing the fit.", names(object$Sigma)[i])
             else sprintf("The covariance matrix for '%s' has less than full rank: some combination of its %d coefficients has zero variance. The estimates of the fixed effects are valid. A simpler structure such as (x || %s) or cs() may describe the data as well.", names(object$Sigma)[i], k, names(object$Sigma)[i]))
     } else if (length(object$Sigma)) add("variance components", "ok", "All covariance matrices have full rank.")
+    for (z in position_messages(object)) add("range", "note", z)
     if (!is.null(s <- object$spec$correlation)) {
         R <- residual_correlation(object)
         if (singular_correlation(object)) add("residual correlation", "problem", sprintf("The correlation matrix %s is estimated as singular, where the likelihood has no maximum. This occurs when there are few groups with rows at all positions. Use a structure with fewer parameters, such as cs() or ar1().", s$label))
         else if (length(R) == 1L && s$type %in% c("ar1", "cs") && abs(R) > 0.999) add("residual correlation", "note", sprintf("The correlation %s is %.4f, so the residuals of a group are nearly constant or alternate in sign, and their variance is estimated imprecisely.", s$label, R))
         else add("residual correlation", "ok", sprintf("The correlation matrix %s has full rank.", s$label))
     }
-    few <- object$groups[object$groups < 5L & object$types[!object$smooth] != "fixed"]
+    few <- object$groups[object$groups < 5L & !vapply(engine_of(object)$model$terms, function(t) t$known || is_position(t), TRUE)[!object$smooth]]
     if (length(few)) add("number of levels", "note", sprintf("%s has only %d levels, so its variance is estimated imprecisely; a fixed effect may be preferable.", names(few), few))
     if (is_binomial(name) || name == "cumulative" || is_count(name)) {
         if (separation(object)) add("separation", "problem", "Some coefficients are very large with very large standard errors, and the maximum likelihood estimate is infinite: a covariate (nearly) perfectly predicts a categorical response, or every count is zero for some values of the covariates. Use prior = turboglmm_prior(soft = TRUE) for binary and binomial responses, or turboglmm_prior(beta_sd = 2.5), for finite estimates, or profile likelihood intervals.")
@@ -424,6 +425,8 @@ tidy.turboglmm <- function(x, effects = c("fixed", "ran_pars"), conf.int = FALSE
     if ("ran_pars" %in% effects && length(x$Sigma)) {
         v <- as.data.frame(VarCorr.turboglmm(x, 1)); s <- is.na(v$var2)
         d <- data.frame(effect = "ran_pars", component = "cond", group = v$grp, term = ifelse(s, paste0("sd__", ifelse(is.na(v$var1), "Observation", v$var1)), paste0("cor__", v$var1, ".", v$var2)), estimate = v$sdcor, std.error = NA_real_, statistic = NA_real_, p.value = NA_real_)
+        for (t in Filter(is_position, engine_of(x)$model$terms)) { k <- if (t$type == "ar1") "cor" else "range"; z <- x$varpar[[paste0(k, "(", t$names, "|", t$name, ")")]]
+            d <- rbind(d, data.frame(effect = "ran_pars", component = "cond", group = t$name, term = paste0(k, "__", t$names), estimate = if (k == "cor") tanh(z) else exp(z), std.error = NA_real_, statistic = NA_real_, p.value = NA_real_)) }
         if (conf.int) d$conf.low <- d$conf.high <- NA_real_
         out[[length(out) + 1L]] <- d
     }

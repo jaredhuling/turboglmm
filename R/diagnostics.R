@@ -99,7 +99,7 @@ hatvalues.turboglmm <- function(model, ...) {
     M <- engine_of(model)$model; n <- model$nobs; i <- row_info(model); bn <- names(model$coefficients)[!is.na(model$coefficients)]
     X <- M$fx$X[, bn, drop = FALSE]
     v <- if (length(M$terms)) {
-        Z <- lapply(M$terms, function(t) if (t$known) matrix(1, n, 1L) else t$Z); lev <- lapply(M$terms, function(t) if (t$known) t$index else as.integer(t$f))
+        Z <- lapply(M$terms, function(t) if (t$known) matrix(1, n, 1L) else t$Z); lev <- lapply(M$terms, term_index)
         newrow_variance(model, X, Z, lev, known = TRUE)
     } else { V <- vcov.turboglmm(model); rowSums((X %*% V) * X) }
     f <- M$data$family; cuts <- if (model$family$family == "ordbeta") { k <- c(lower = 0, upper = 0); k[names(model$aux$cuts)] <- model$aux$cuts; k } else c(0, 0)

@@ -27,6 +27,8 @@ Most models written for lme4 or glmmTMB can be fitted with turboglmm after the n
 | Zero inflation | `glmmTMB(..., ziformula = ~ x)` | the same argument |
 | Unequal dispersion | `glmmTMB(..., dispformula = ~ x)` | the same argument |
 | Autoregressive random effects | `glmmTMB(y ~ x + ar1(0 + time \| id))` | the same term |
+| Random effects at irregular times | `glmmTMB(y ~ x + ou(0 + pos \| id))` with `pos = numFactor(time)` | `turboglmm(y ~ x + exp(time \| id))` |
+| Spatial random effects | `glmmTMB(y ~ x + mat(0 + pos \| one))` with `pos = numFactor(u, v)` and a constant factor `one` | `turboglmm(y ~ x + mat(u + v \| 1))` |
 | Autoregressive residuals | `nlme::lme(y ~ x, random = ~ 1 \| id, correlation = corAR1(form = ~ time \| id))` | `turboglmm(y ~ x + (1 \| id), correlation = ~ ar1(time \| id))` |
 | Unstructured covariance of repeated measures | `nlme::gls(y ~ x, correlation = corSymm(form = ~ as.integer(visit) \| id), weights = varIdent(form = ~ 1 \| visit))` | `turboglmm(y ~ x, dispformula = ~ visit, correlation = ~ us(visit \| id))` |
 | Quadrature | `glmer(..., nAGQ = 10)` | the same argument; chosen automatically by default |
@@ -59,7 +61,7 @@ round(cbind(lme4 = coef(summary(old))[, "Estimate"], turboglmm = coef(summary(ne
 round(cbind(lme4 = coef(summary(old))[, "Pr(>|z|)"], turboglmm = coef(summary(new))[, "Pr(>|t|)"]), 3)
 ```
 
-The estimates differ slightly, and the p-value for the drug is `r sprintf("%.3f", coef(summary(old))["trtdrug", 4])` in one analysis and `r sprintf("%.3f", coef(summary(new))["trtdrug", 5])` in the other. Two defaults account for these differences.
+The estimates differ slightly, and the p-value for the drug is `r if (have) sprintf("%.3f", coef(summary(old))["trtdrug", 4])` in one analysis and `r if (have) sprintf("%.3f", coef(summary(new))["trtdrug", 5])` in the other. Two defaults account for these differences.
 
 ### Approximation of the likelihood
 
@@ -117,4 +119,4 @@ For linear models, the defaults correspond to `lmerTest::lmer()`. The results of
 
 ## Features that are not available
 
-The following features of other packages have no counterpart at present: nonlinear mixed models (`nlmer()`), Kenward-Roger degrees of freedom, and, from glmmTMB, the generalized Poisson, Conway-Maxwell-Poisson, and skew-normal distributions and the reduced-rank, Matérn, and Ornstein-Uhlenbeck covariance structures.
+The following features of other packages have no counterpart at present: nonlinear mixed models (`nlmer()`), Kenward-Roger degrees of freedom, and, from glmmTMB, the generalized Poisson, Conway-Maxwell-Poisson, and skew-normal distributions and the reduced-rank covariance structure. The smoothness of the Matérn correlation is a fixed value here, 1.5 or 2.5, whereas glmmTMB estimates it.

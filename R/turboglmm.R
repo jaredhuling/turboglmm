@@ -19,6 +19,9 @@
 #'   \item{`exp()`, `gau()`}{exponential or squared-exponential decay with the distance between
 #'     positions, for example `exp(0 + factor(time) | id)` with numeric levels}
 #' }
+#' If the left-hand side of `exp()`, `gau()`, `mat()`, or `ar1()` contains numeric variables, as in `exp(time | id)`, these are
+#' positions in time or space; see the section on processes below.
+#'
 #' The argument `cov` specifies a known covariance matrix between the levels of
 #' a grouping factor, such as a phylogenetic or kinship matrix.
 #'
@@ -64,6 +67,34 @@
 #' that have additional zeros (or a larger dispersion) either almost always or
 #' almost never. The likelihood is nearly flat in this region, so a penalty limits
 #' the standard deviations in these two parts of the model to about 8.
+#' @section Processes in time and space:
+#' In terms such as `exp(time | id)` and `mat(x + y | site)`, each level of the grouping variable has a random effect at each of its
+#' positions. The positions can be irregular and can differ between levels. The random effects of a level have a common variance, and their
+#' correlation depends on the distance d between the positions and on a parameter that is estimated:
+#' \describe{
+#'   \item{`exp(time | id)`}{exponential, \eqn{\exp(-d / r)}{exp(-d / r)} with range r. In one dimension, this is the
+#'     Ornstein-Uhlenbeck process}
+#'   \item{`mat(x + y | id)`}{Matern with smoothness 1.5, or 2.5 for `mat(x + y | id, nu = 2.5)`. With
+#'     \eqn{a = \sqrt{2\nu} d / r}{a = sqrt(2 nu) d / r}, the correlation is \eqn{(1 + a) e^{-a}}{(1 + a) exp(-a)} or
+#'     \eqn{(1 + a + a^2 / 3) e^{-a}}{(1 + a + a^2 / 3) exp(-a)}}
+#'   \item{`gau(time | id)`}{squared-exponential, \eqn{\exp(-(d / r)^2)}{exp(-(d / r)^2)}}
+#'   \item{`ar1(time | id)`}{autoregressive, \eqn{\rho^d}{rho^d} at whole-number positions, with gaps allowed}
+#' }
+#' These terms are available for each family, also in `ziformula` and `dispformula`, and can be combined with other random effects. The group
+#' `1`, as in `mat(x + y | 1)`, denotes one process for all rows. Realizations of the process are rough for `exp()`, and increasingly smooth for
+#' `mat()` and `gau()`. Rows of one level at the same position share a random effect.
+#'
+#' [predict()] is available at new positions, where the predicted random effect is the conditional mean given the estimated effects at the
+#' observed positions of the same level, and the standard error includes the additional uncertainty. In a simulation of Poisson data with 25 groups
+#' of 4 to 9 observations, 95% intervals for the linear predictor at new times contained the true value in 93% of the cases.
+#'
+#' The likelihood can have several maxima, one for a short and one for a long range, so the model is fitted from several starting values.
+#' If the range is much shorter or longer than the distances in the data, its value is not determined by the data, and [check_fit()]
+#' reports this. Tests of a covariate that varies smoothly over the same region as the process can be somewhat liberal when there is one process with few
+#' locations. The likelihood is the Laplace approximation, since quadrature is not available for these terms.
+#'
+#' The computing time increases with the cube of the number of positions in a level, so many levels with a few positions each are
+#' fast, and one process with more than a few thousand positions is slow.
 #' @section Correlated residuals:
 #' For Gaussian models with the identity link, the argument `correlation` specifies the correlation of the residuals
 #' within groups of rows. Rows in different groups have independent residuals. The formula has the form
@@ -74,6 +105,7 @@
 #'   \item{`exp(time | id)`, `exp(x + y)`}{exponential decay, with correlation \eqn{\exp(-d / r)}{exp(-d / r)} at distance d
 #'     and range r. The positions can be irregular and have several coordinates}
 #'   \item{`gau(time | id)`}{squared-exponential decay, with correlation \eqn{\exp(-(d / r)^2)}{exp(-(d / r)^2)}}
+#'   \item{`mat(x + y)`}{the Matern correlation with smoothness 1.5, or 2.5 with the argument `nu = 2.5`}
 #'   \item{`cs(1 | id)`}{the same correlation, which can be negative, between each pair of rows}
 #'   \item{`toep(time | id)`}{one correlation for each distance between whole-number positions}
 #'   \item{`us(visit | id)`}{one correlation for each pair of positions}
@@ -86,7 +118,7 @@
 #' The computing time for `ar1()` and for `exp()` with one coordinate is proportional to the number of rows. The other
 #' structures factorize a matrix for each group, so the time increases with the cube of the size of the largest groups.
 #'
-#' For other families, a structured random effect such as `ar1(0 + factor(time) | id)` in the main formula describes
+#' For other families, a random effect such as `exp(time | id)` in the main formula describes
 #' correlation over time. In a Gaussian model, such a term adds to the independent residuals, whereas `correlation` replaces them.
 #' @section Relation to other packages:
 #' The Laplace approximation can use either the observed or the expected
@@ -144,6 +176,11 @@
 #' d$y <- rpois(320, exp(0.3 + 0.5 * d$x + rnorm(40, 0, 0.6)[d$id]))
 #' fit <- turboglmm(y ~ x + (1 | id), data = d, family = poisson)
 #' summary(fit)
+#'
+#' # counts at irregular times, with a correlation that decreases with the time between them
+#' d$time <- round(runif(320, 0, 10), 1)
+#' fit <- turboglmm(y ~ x + exp(time | id), data = d, family = poisson)
+#' predict(fit, data.frame(id = 1, time = c(2.5, 12), x = 0), se.fit = TRUE)
 #' @export
 turboglmm <- function(formula, data = NULL, family = stats::gaussian(), ziformula = NULL, dispformula = ~ 1,
                      weights, offset, subset, na.action, contrasts = NULL, REML = NULL, nAGQ = "auto",
@@ -161,7 +198,7 @@ turboglmm <- function(formula, data = NULL, family = stats::gaussian(), ziformul
     if (isTRUE(family_table[[family$family]]$disp) && !length(df$bars) && !length(all.vars(dispformula)) && attr(stats::terms(dispformula), "intercept") == 0L)
         stop("'dispformula = ~ 0' is not available: the dispersion parameter is always estimated. For a Gaussian model whose residuals follow ar1() or another structure, use the argument 'correlation'", call. = FALSE)
     rescor <- parse_correlation(correlation)
-    if (!is.null(rescor) && (family$family != "gaussian" || family$link != "identity")) stop("'correlation' is available only for Gaussian models with the identity link; for other models use a structured random effect such as ar1(0 + factor(time) | id)", call. = FALSE)
+    if (!is.null(rescor) && (family$family != "gaussian" || family$link != "identity")) stop("'correlation' is available only for Gaussian models with the identity link; for other models use a random effect in the main formula such as exp(time | id)", call. = FALSE)
     if (!is.null(rescor) && length(df$bars)) stop("'correlation' cannot be combined with random effects in 'dispformula'", call. = FALSE)
     sm <- extract_smooths(formula) # first, because splitting off the random effects would drop s()
     pf <- parse_formula(sm$fixed)
@@ -230,7 +267,8 @@ build_model <- function(spec, frame) {
         sm <- build_smooths(spec$smooths, frame, environment(spec$fixed)); smooths <- sm$parts; terms <- c(terms, sm$terms)
         if (!is.null(sm$X)) { a <- attributes(fx$X); fx$X <- cbind(fx$X, sm$X); attr(fx$X, "assign") <- c(a$assign, rep(-1L, ncol(sm$X))); attr(fx$X, "contrasts") <- a$contrasts }
     }
-    for (t in terms) if (!t$known && !is_smooth(t)) {
+    if (!is.null(spec$correlation) && any(vapply(terms, is_position, TRUE))) stop("random effects at positions, such as exp(time | id), cannot be combined with 'correlation'", call. = FALSE)
+    for (t in terms) if (!t$known && !is_smooth(t) && !is_position(t)) {
         if (nlevels(t$f) < 2L) stop(sprintf("the grouping factor '%s' has only one level", t$name), call. = FALSE)
         if (term_part(t) == "cond" && nlevels(t$f) * t$k >= n && spec$family$family %in% c("gaussian", "t", "Gamma", "inverse.gaussian", "lognormal") && nlevels(t$f) >= n)
             stop(sprintf("the grouping factor '%s' has a level for every observation, so its variance cannot be separated from the residual variance", t$name), call. = FALSE)
@@ -250,8 +288,10 @@ fit_model <- function(M, spec, frame, call, formula, REML, nAGQ, start, control)
     nAGQ <- nAGQ0 <- as.integer(nAGQ)
     several <- length(M$data$parts) > 0L
     exact <- name == "gaussian" && spec$family$link == "identity" && !several
+    if (positions <- any(vapply(M$terms, is_position, TRUE))) auto <- FALSE
     if (auto && (REML || exact || !control$hessian || length(M$factors) != 1L || M$factors[[1L]]$K > 3L)) auto <- FALSE
     if (nAGQ > 1L) {
+        if (positions) stop("nAGQ > 1 is not available with random effects at positions, such as exp(time | id)", call. = FALSE)
         if (REML) stop("nAGQ > 1 cannot be combined with REML", call. = FALSE)
         if (length(M$factors) != 1L) stop("nAGQ > 1 needs exactly one grouping factor; use the Laplace approximation (nAGQ = 1)", call. = FALSE)
         if (M$factors[[1L]]$K > 3L) stop("nAGQ > 1 supports at most 3 random coefficients per level", call. = FALSE)
@@ -278,14 +318,22 @@ fit_model <- function(M, spec, frame, call, formula, REML, nAGQ, start, control)
     try_fit <- function(theta, aux, beta, skip = FALSE, newton = 15L)
         engine_fit_cpp(ptr, c(theta, aux), beta, s$prec, REML && length(beta) > 0L, control$hessian, control$maxit, control$tol, control$verbose, skip, newton)
     rotatable <- any(vapply(M$data$terms, function(t) t$type == cov_codes[["us"]] && t$k > 1L, TRUE))
-    r <- try_fit(s$theta, s$aux, s$beta, newton = if (rotatable) 6L else 15L)
+    ranges <- if (positions) range_starts(M, ptr, s, name)
+    r <- if (length(ranges) && attr(ranges, "large")) list(ok = FALSE) else try_fit(s$theta, s$aux, s$beta, newton = if (rotatable) 6L else 15L) # a fit with a large process is expensive
     tries <- 1L
     # With random effects, strong correlation over a long range and a random intercept describe
     # similar data, and the likelihood can have a maximum for each description.
-    if (!is.null(M$rescor) && M$rescor$type %in% c("ar1", "exp", "gau") && length(M$terms)) {
+    if (!is.null(M$rescor) && M$rescor$type %in% c("ar1", "exp", "gau", "mat") && length(M$terms)) {
         th <- s$theta; th[length(th)] <- if (M$rescor$type == "ar1") 1.5 else 2.5
         r2 <- try_fit(th, s$aux, s$beta); tries <- 2L
         if (isTRUE(r2$ok) && (!isTRUE(r$ok) || (r2$value < r$value - 1e-6 && (isTRUE(r2$converged) || !isTRUE(r$converged))))) r <- r2
+    }
+    # The likelihood often has one maximum for a short range and another for a long one. With a nonlinear link, the Laplace
+    # approximation also has spurious maxima at very large standard deviations, which do not compete with moderate ones.
+    for (q in ranges) {
+        r2 <- try_fit(q$theta, q$aux, s$beta); tries <- tries + 1L; if (!isTRUE(r2$ok) || !is.finite(r2$value)) next
+        large <- function(z) spec$family$link != "identity" && largest_sd(ptr, z, REML && ncol(M$ox$B) > 0L) > 10
+        if (!isTRUE(r$ok) || large(r) && !large(r2) || large(r2) <= large(r) && r2$value < r$value - 1e-6 && (isTRUE(r2$converged) || !isTRUE(r$converged) || r2$value < r$value - 0.01)) r <- r2
     }
     if (several && !isTRUE(r$ok)) for (a in c(0.1, 0.01)) { # the curvature is safe when the variances are small
         r <- try_fit(moderate_theta(M, a), s$aux, s$beta, skip = a < 0.1); tries <- tries + 1L; if (isTRUE(r$ok)) break }
@@ -367,8 +415,8 @@ fit_model <- function(M, spec, frame, call, formula, REML, nAGQ, start, control)
     out <- make_fit(M, spec, frame, call, formula, REML, nAGQ, r, ptr, control, tries)
     out$fit$agq_change <- agq_change
     if (several) { # see wall() in engine.h
-        L <- engine_state_cpp(ptr, r$psi, out$REML)$Lambda
-        big <- vapply(seq_along(M$terms), function(i) term_part(M$terms[[i]]) != "cond" && max(sqrt(rowSums(L[[M$tpos[[i]][1L]]][M$tpos[[i]][2L] + seq_len(M$terms[[i]]$k), , drop = FALSE]^2))) > 7.99, TRUE)
+        S <- term_cov(M, out$internal$theta)
+        big <- vapply(seq_along(M$terms), function(i) term_part(M$terms[[i]]) != "cond" && sqrt(max(diag(S[[i]]))) > 7.99, TRUE)
         out$fit$at_limit <- vapply(M$terms[big], `[[`, "", "name")
     }
     sep <- separation(out)
@@ -448,8 +496,8 @@ gauss_hermite <- function(n) {
 # Largest standard deviation that a random-effects term adds to the linear
 # predictor. The internal design columns have unit mean square.
 largest_sd <- function(ptr, r, REML) {
-    L <- engine_state_cpp(ptr, r$psi, REML)$Lambda
-    max(0, vapply(L, function(l) max(sqrt(rowSums(l^2))), 0))
+    s <- engine_state_cpp(ptr, r$psi, REML); L <- s$Lambda[vapply(s$Lambda, ncol, 1L) > 0L]
+    max(0, abs(s$position_sd), vapply(L, function(l) max(sqrt(rowSums(l^2))), 0))
 }
 
 # Starting values with standard deviation sd0 and no correlation.
@@ -459,7 +507,7 @@ moderate_theta <- function(M, sd0) {
         if (t$type == 0L) { L <- diag(sd0, k); L[lower.tri(L, TRUE)] }
         else if (t$type == 1L) rep(sd0, k)
         else if (t$type %in% c(3L, 6L, 7L)) c(rep(log(sd0), k), rep(0.1, np - k))
-        else c(sd0, rep(0.1, np - 1L))
+        else c(sd0, rep(if (t$type == cov_codes[["position"]] && t$kernel >= 0L) 0 else 0.1, np - 1L))
     }))), if (!is.null(M$rescor)) start_correlation(M))
 }
 
@@ -624,6 +672,7 @@ aux_index <- function(M) {
 # Covariance matrix of each term on the raw scale.
 term_cov <- function(M, theta) lapply(seq_along(M$terms), function(i) {
     t <- M$terms[[i]]; d <- M$data$terms[[i]]
+    if (is_position(t)) return(matrix(theta[M$tstart[i] + 1L]^2, 1L, 1L, dimnames = list(t$names, t$names)))
     L <- cov_build_cpp(d$type, d$k, d$extra, theta[M$tstart[i] + seq_len(M$npar[i])], matrix(0, 0L, 0L))$Lambda
     if (t$known) return(matrix(theta[M$tstart[i] + 1L]^2, 1L, 1L, dimnames = list("(Intercept)", "(Intercept)")))
     S <- tcrossprod(t$A %*% L); dimnames(S) <- list(t$names, t$names); S
@@ -635,6 +684,7 @@ natural_theta <- function(M, theta) {
     S <- term_cov(M, theta)
     c(unlist(lapply(seq_along(S), function(i) {
         sd <- sqrt(diag(S[[i]])); lsd <- log(sd)
+        if (is_position(M$terms[[i]])) return(c(lsd, theta[M$tstart[i] + 2L] + log(M$terms[[i]]$scale)))
         type <- M$terms[[i]]$type
         if (type %in% c("homdiag", "homcs", "ar1", "homtoep", "exp", "gau")) lsd <- lsd[1L]
         k <- length(sd)
@@ -649,6 +699,7 @@ natural_theta <- function(M, theta) {
 natural_names <- function(M) c(unlist(lapply(M$terms, function(t) {
     if (t$known) return(paste0("sd(", t$name, ")"))
     nm <- t$names; k <- t$k
+    if (is_position(t)) return(paste0(c("sd(", if (t$type == "ar1") "cor(" else "range("), nm, "|", t$name, ")"))
     hom <- t$type %in% c("homdiag", "homcs", "ar1", "homtoep", "exp", "gau")
     s <- if (hom) paste0("sd(", t$name, ")") else paste0("sd(", nm, "|", t$name, ")")
     r <- if (k > 1L && !t$type %in% c("diag", "homdiag")) {
@@ -693,9 +744,10 @@ make_fit <- function(M, spec, frame, call, formula, REML, nAGQ, r, ptr, control,
         k <- p + sd_index(M); H0[cbind(k, k)] <- H0[cbind(k, k)] + g0[k] / r$psi[k]
         if (all(is.finite(H0)) && all(diag(H0) > 0) && min(eigen(H0 / sqrt(tcrossprod(diag(H0))), TRUE, TRUE)$values) > 1e-8) H <- H0
     }
-    Vfull <- matrix(NA_real_, p + nt + na, p + nt + na)
+    Vfull <- matrix(NA_real_, p + nt + na, p + nt + na); flat <- integer()
     if (length(H) && control$hessian) {
-        if (REML) { iv <- p + seq_len(nt + na); Vfull[iv, iv] <- safe_inverse(H) } else Vfull <- safe_inverse(H)
+        flat <- flat_ranges(M, H, if (REML) 0L else p); free <- setdiff(seq_len(nrow(H)), flat); Vh <- matrix(0, nrow(H), nrow(H)); Vh[free, free] <- safe_inverse(H[free, free, drop = FALSE])
+        if (REML) { iv <- p + seq_len(nt + na); Vfull[iv, iv] <- Vh } else Vfull <- Vh
     }
     if (REML || !control$hessian) {
         Vb <- if (REML) st$cov_beta else if (p) engine_joint_cpp(ptr, r$psi) else matrix(0, 0, 0)
@@ -744,6 +796,7 @@ make_fit <- function(M, spec, frame, call, formula, REML, nAGQ, r, ptr, control,
     nat <- if (nt) natural_theta(M, pp$theta) else numeric()
     Vnat <- if (nt) { it <- p + seq_len(nt); J <- num_jacobian(function(t) natural_theta(M, t), pp$theta); J[!is.finite(J)] <- 0; lin_V(J, Vfull[it, it, drop = FALSE]) } else matrix(0, 0, 0)
     vn <- if (nt) natural_names(M) else character(); names(nat) <- vn; dimnames(Vnat) <- list(vn, vn)
+    if (length(flat)) { k <- flat - if (REML) 0L else p; Vnat[k, ] <- NA; Vnat[, k] <- NA }
     # random effects on the raw scale, by term: modes, or conditional means if quadrature was used
     if (nAGQ > 1L) { mo <- moments(ptr, r$psi, M, nAGQ); st$condvar <- mo$condvar; st$eta <- mo$eta; st$eta_random <- mo$eta_random }
     re <- raw_ranef(M, if (nAGQ > 1L) mo else st)
@@ -753,7 +806,7 @@ make_fit <- function(M, spec, frame, call, formula, REML, nAGQ, r, ptr, control,
     npar <- p + nt + na
     ll <- -r$value + soft
     if (spec$prior$beta_prec > 0) ll <- ll + 0.5 * spec$prior$beta_prec * sum(M$data$beta_pen * beta_i^2)
-    if (spec$prior$cov_shape > 0) ll <- ll - spec$prior$cov_shape * sum(vapply(st$Lambda, function(L) sum(log(abs(diag(L)))), 0))
+    if (spec$prior$cov_shape > 0) ll <- ll - spec$prior$cov_shape * (sum(vapply(st$Lambda, function(L) sum(log(abs(diag(L)))), 0)) + sum(log(abs(st$position_sd))))
     structure(list(call = call, formula = formula, family = spec$family, spec = spec, frame = frame,
         coefficients = beta, aux = aux_out, vcov = V, part = part, Sigma = S, singular = singular,
         varpar = nat, vcov_varpar = Vnat, ranef = re$b, condvar = re$v, linear.predictors = eta, random_parts = er, component = vapply(M$terms, term_part, ""),
@@ -789,6 +842,7 @@ likelihood_hessian <- function(ptr, psi, nAGQ) {
 
 is_singular_term <- function(M, i, theta) {
     d <- M$data$terms[[i]]
+    if (is_position(M$terms[[i]])) return(abs(theta[M$tstart[i] + 1L]) < 1e-4 * if (exact_family(M)) stats::sd(M$resp$y) else 1)
     L <- cov_build_cpp(d$type, d$k, d$extra, theta[M$tstart[i] + seq_len(M$npar[i])], matrix(0, 0L, 0L))$Lambda
     if (M$terms[[i]]$known) return(abs(theta[M$tstart[i] + 1L]) < 1e-4)
     # small relative to the spread of the linear predictor, or a correlation of one
@@ -798,13 +852,14 @@ is_singular_term <- function(M, i, theta) {
 }
 
 raw_ranef <- function(M, st) {
-    b <- v <- vector("list", length(M$terms))
+    b <- v <- vector("list", length(M$terms)); np <- 0L
     q0 <- 0L; starts <- integer()
     for (f in M$factors) { starts <- c(starts, q0); q0 <- q0 + f$m * f$K }
     for (i in seq_along(M$terms)) {
         t <- M$terms[[i]]; f <- M$tpos[[i]][1L]; col <- M$tpos[[i]][2L]; fc <- M$factors[[f]]
+        if (is_position(t)) { np <- np + 1L; b[[i]] <- matrix(st$position_b[[np]], ncol = 1L, dimnames = list(t$unit_names, t$names)); v[[i]] <- array(st$position_v[[np]], c(1L, 1L, length(t$unit_names)), list(t$names, t$names, t$unit_names)); next }
         U <- matrix(st$u[starts[f] + seq_len(fc$m * fc$K)], fc$m, fc$K, byrow = TRUE)
-        bi <- U %*% t(st$Lambda[[f]]); idx <- col + seq_len(t$k)
+        bi <- U[, seq_len(ncol(st$Lambda[[f]])), drop = FALSE] %*% t(st$Lambda[[f]]); idx <- col + seq_len(t$k)
         cv <- st$condvar[[f]]
         if (t$known) {
             bm <- matrix(bi[1L, idx], ncol = 1L, dimnames = list(t$levels, "(Intercept)"))
@@ -822,6 +877,7 @@ raw_ranef <- function(M, st) {
     list(b = b, v = v)
 }
 
+exact_family <- function(M) M$data$family$code %in% c(0L, 9L)
 solver_code <- function(control) { i <- match(control$solver, c("auto", "direct", "iterative")); if (length(i) == 1L && !is.na(i)) i - 1L else 0L }
 is_iterative <- function(object) isTRUE(object$fit$iterative)
 no_iterative <- function(object, what) if (is_iterative(object)) stop(what, " is not available for fits by the iterative solver", call. = FALSE)

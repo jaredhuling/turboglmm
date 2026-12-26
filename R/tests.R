@@ -232,20 +232,22 @@ test_random <- function(object, method = c("mixture", "bootstrap"), nsim = 999L,
     M <- engine_of(object)$model; ctl <- object$control; ctl$separation <- "warn"; rows <- list()
     for (i in use) {
         b <- bars[[i]]; tt <- stats::terms(stats::as.formula(call("~", b$lhs))); lab <- attr(tt, "term.labels"); int <- attr(tt, "intercept") == 1L
+        process <- which(vapply(M$terms, is_position, TRUE) & vapply(M$terms, function(t) identical(t$type, b$type) && identical(t$label, b$label) && identical(t$name, b$name), TRUE))
+        if (length(process)) { lab <- character(); int <- FALSE } # the whole process is removed
         for (l in if (length(lab)) lab else "") {
             left <- setdiff(lab, l); new <- bars
             if (length(left) || (int && nzchar(l))) { new[[i]]$lhs <- stats::reformulate(if (length(left)) left else "1", intercept = int)[[2L]]; new[[i]]$label <- deparse1(new[[i]]$lhs) } else new[[i]] <- NULL
-            sp <- object$spec; sp$bars <- new; k0 <- sum(vapply(M$terms, function(t) if (t$known) 1 else t$k, 1))
+            sp <- object$spec; sp$bars <- new; k0 <- sum(vapply(M$terms, function(t) if (t$known || is_position(t)) 1 else t$k, 1))
             small <- suppressMessages(suppressWarnings(fit_model(build_model(sp, object$frame), sp, object$frame, object$call, object$formula, object$REML, if (length(new)) object$nAGQ else 1L, NULL, ctl)))
-            x <- max(0, 2 * (object$loglik - small$loglik)); np <- object$npar - small$npar; S <- engine_of(small)$model$terms; one <- k0 - sum(vapply(S, function(t) if (t$known) 1 else t$k, 1)) == 1
+            x <- max(0, 2 * (object$loglik - small$loglik)); np <- object$npar - small$npar; S <- engine_of(small)$model$terms; one <- k0 - sum(vapply(S, function(t) if (t$known || is_position(t)) 1 else t$k, 1)) == 1
             simple <- one && (M$terms[[i]]$known || M$terms[[i]]$type %in% c("us", "diag"))
             p <- if (method == "bootstrap") { s <- with_seed(seed, boot_lr(small, object, nsim, cores)); (1 + sum(s >= x)) / (1 + length(s)) }
                  else if (simple) mean(c(if (np == 1L) as.numeric(x <= 0) else stats::pchisq(x, np - 1L, lower.tail = FALSE), stats::pchisq(x, np, lower.tail = FALSE)))
                  else stats::pchisq(x, np, lower.tail = FALSE)
-            rows[[sprintf("%s | %s", if (nzchar(l)) l else "1", b$name)]] <- data.frame(statistic = x, npar = np, reference = if (method == "bootstrap") "bootstrap" else if (simple) sprintf("mixture %d:%d", np - 1L, np) else sprintf("chi-squared %d (conservative)", np), p.value = p)
+            rows[[if (length(process)) position_label(M$terms[[process[1L]]]) else sprintf("%s | %s", if (nzchar(l)) l else "1", b$name)]] <- data.frame(statistic = x, npar = np, reference = if (method == "bootstrap") "bootstrap" else if (simple) sprintf("mixture %d:%d", np - 1L, np) else sprintf("chi-squared %d (conservative)", np), p.value = p)
         }
     }
     nm <- names(rows); tab <- do.call(rbind, unname(rows)); rownames(tab) <- nm
     structure(tab, method = paste0("Likelihood ratio tests of random effects", if (method == "bootstrap") sprintf(", parametric bootstrap with %d samples", nsim)),
-              hypotheses = lapply(nm, function(k) paste0("the variance of (", k, ") is zero")), class = c("turboglmm_test", "data.frame"))
+              hypotheses = lapply(nm, function(k) paste0("the variance of ", if (grepl("(", k, fixed = TRUE) && endsWith(k, ")")) k else paste0("(", k, ")"), " is zero")), class = c("turboglmm_test", "data.frame"))
 }

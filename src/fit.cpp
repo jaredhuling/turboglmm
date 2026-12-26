@@ -67,15 +67,25 @@ SEXP engine_new_cpp(List data, bool compress = false) {
         h.m = as<int>(g["m"]); h.Z = as<Mat>(g["Z"]); h.K = static_cast<int>(h.Z.cols());
         h.lev = as<std::vector<int>>(g["lev"]);
         if (P.parts.size()) part.push_back(as<std::vector<int>>(g["part"]));
-        P.fac.push_back(std::move(h));
+        h.Kc = h.K; P.fac.push_back(std::move(h));
     }
-    if (P.parts.size()) expand_rows(P, part);
     List terms = data["terms"];
+    // the first column of a position term marks the rows that contain its predictor
+    for (int t = 0; t < terms.size(); ++t) { List g = terms[t]; if (as<int>(g["type"]) == POSITION) { Factor& h = P.fac[as<int>(g["factor"])]; const int col = as<int>(g["col"]); h.Kc = std::min(h.Kc, col); h.Z.col(col).setOnes(); } }
+    if (P.parts.size()) expand_rows(P, part);
     for (int t = 0; t < terms.size(); ++t) {
         List g = terms[t]; CovTerm c;
         c.type = as<int>(g["type"]); c.k = as<int>(g["k"]); c.factor = as<int>(g["factor"]); c.col = as<int>(g["col"]);
         c.extra = as<Mat>(g["extra"]); c.start = P.ntheta; P.ntheta += c.npar();
         P.terms.push_back(c);
+        if (c.type == POSITION) {
+            Engine::PosTerm q; q.kern = as<int>(g["kernel"]); q.ar = q.kern < 0; q.factor = c.factor; q.col = c.col; q.k = c.k; q.start = c.start; P.positions = true;
+            const Vec limits = as<Vec>(g["limits"]); q.lo = limits[0]; q.hi = limits[1];
+            List sets = g["sets"]; for (int h = 0; h < sets.size(); ++h) q.xy.push_back(as<Mat>(sets[h]));
+            q.pat = as<std::vector<int>>(g["pattern"]); const std::vector<int> pos = as<std::vector<int>>(g["pos"]); Factor& h = P.fac[c.factor];
+            q.pos.resize(P.n); q.mul.resize(P.n); for (Index i = 0; i < P.n; ++i) { q.pos[i] = pos[i / P.nrow]; q.mul[i] = h.Z(i, c.col); h.Z(i, c.col) = 0; }
+            E->pt.push_back(std::move(q));
+        }
     }
     // Threads only pay off when one pass over the data is not trivial.
     double work = 0; for (auto& f : P.fac) work += double(P.n) * f.K * f.K;
@@ -129,19 +139,24 @@ void engine_set_state_cpp(SEXP ptr, Vec u, Vec beta) {
 // Everything the methods need at the parameter value psi.
 static List state(Engine& E, const Vec& psi) {
     Vec g; const double f = E.objective(psi, &g, 1e-20);
-    List Lam(E.F), cv(E.F);
+    List Lam(E.F), cv(E.F); std::vector<std::vector<double>> pb(E.pt.size()), pv(E.pt.size()); // by level and position
     for (int k = 0; k < E.F; ++k) {
         const Factor& h = E.P.fac[k];
-        Lam[k] = Rcpp::wrap(h.Lambda);
+        Lam[k] = Rcpp::wrap(h.Lambda.topLeftCorner(h.Kc, h.Kc));
         // conditional covariance of b for each level, K x K x m
-        Rcpp::NumericVector a(Rcpp::Dimension(h.K, h.K, h.m));
+        const int Kc = h.Kc; Rcpp::NumericVector a(Rcpp::Dimension(Kc, Kc, h.m));
         for (Index l = 0; l < h.m; ++l) {
             Mat H; E.level_inverse(k, l, H);
             if (E.border && E.P.p) {
                 const Mat Kx = E.KX.middleRows((k == 0 ? 0 : E.q0 + h.off) + l * h.K, h.K);
                 H += Kx * E.Cllt.solve(Mat(Kx.transpose()));
             }
-            Eigen::Map<Mat>(a.begin() + l * h.K * h.K, h.K, h.K) = h.Lambda * H * h.Lambda.transpose();
+            if (Kc) Eigen::Map<Mat>(a.begin() + l * Kc * Kc, Kc, Kc) = h.Lambda.topLeftCorner(Kc, Kc) * H.topLeftCorner(Kc, Kc) * h.Lambda.topLeftCorner(Kc, Kc).transpose();
+            for (size_t t = 0; t < E.pt.size(); ++t) if (E.pt[t].factor == k) {
+                const auto& q = E.pt[t]; const Mat& L = q.L[q.pat[l]]; const Index n = L.rows(), at = (k == 0 ? 0 : E.q0 + h.off) + l * h.K + q.col;
+                const Vec b = q.sd * (L * E.u.segment(at, n)), v = q.sd * q.sd * (L * H.block(q.col, q.col, n, n)).cwiseProduct(L).rowwise().sum();
+                pb[t].insert(pb[t].end(), b.data(), b.data() + n); pv[t].insert(pv[t].end(), v.data(), v.data() + n);
+            }
         }
         cv[k] = a;
     }
@@ -150,7 +165,7 @@ static List state(Engine& E, const Vec& psi) {
     return List::create(Named("value") = f, Named("gradient") = g, Named("u") = E.u, Named("beta") = E.beta, Named("eta") = eta, Named("eta_random") = aux,
                         Named("Lambda") = Lam, Named("condvar") = cv,
                         Named("cov_beta") = E.border && E.P.p ? Mat(E.Cllt.solve(Mat::Identity(E.P.p, E.P.p))) : Mat(0, 0),
-                        Named("cuts") = E.cuts, Named("p_mode") = f, Named("whitened") = E.rc.on ? E.s : Vec());
+                        Named("cuts") = E.cuts, Named("p_mode") = f, Named("whitened") = E.rc.on ? E.s : Vec(), Named("position_sd") = [&] { Vec o(E.pt.size()); for (size_t t = 0; t < E.pt.size(); ++t) o[t] = E.pt[t].sd; return o; }(), Named("position_b") = Rcpp::wrap(pb), Named("position_v") = Rcpp::wrap(pv));
 }
 // [[Rcpp::export]]
 List engine_state_cpp(SEXP ptr, Vec psi, bool border) {
@@ -497,13 +512,14 @@ Mat engine_scores_cpp(SEXP ptr, Vec psi, Vec node, Vec lweight, Rcpp::IntegerVec
         if (ns) out(j, o + nd) += a[1][i];
         if (nz) out.row(j).segment(o + nd + ns, nz) += a[2][i] * E.P.Az.row(i);
     }
-    std::vector<Index> start; Index at = 0; for (const auto& f : E.P.fac) { start.push_back(at); at += Index(f.K) * f.K; }
+    std::vector<Index> start; Index at = 0; for (const auto& f : E.P.fac) { start.push_back(at); at += Index(f.Kc) * f.Kc; }
     for (Index j = 0; j < m; ++j) {
         Vec gt = Vec::Zero(E.P.ntheta);
-        for (const auto& t : E.P.terms) { const int K = E.P.fac[t.factor].K; const Mat Gj = Eigen::Map<const Mat>(G.col(j).data() + start[t.factor], K, K); t.chain(psi.data() + p + t.start, Gj.block(t.col, t.col, t.k, t.k), gt.data() + t.start); }
+        for (const auto& t : E.P.terms) { if (t.type == POSITION) continue; const int K = E.P.fac[t.factor].Kc; const Mat Gj = Eigen::Map<const Mat>(G.col(j).data() + start[t.factor], K, K); t.chain(psi.data() + p + t.start, Gj.block(t.col, t.col, t.k, t.k), gt.data() + t.start); }
         out.row(j).segment(p, E.P.ntheta) = gt.transpose();
         if (nc) { for (int k = nc - 1; k > 0; --k) { out(j, o + k) = gc(k, j) * std::exp(psi[o + k]); gc(k - 1, j) += gc(k, j); } out(j, o) = gc(0, j); }
     }
+    for (const auto& q : E.pt) out.middleCols(p + q.start, 2) = E.position_gradient(q, E.zrow, E.vkeep, cl.data(), m).transpose();
     if (E.rc.on) { const Mat g = E.correlation_gradient(cl.data(), m); const int nr = E.rc.npar(); out.middleCols(o, nd) = g.topRows(nd).transpose(); out.middleCols(p + E.rc.start, nr) = g.bottomRows(nr).transpose(); }
     return -out;
 }
@@ -593,3 +609,15 @@ List cov_build_cpp(int type, int k, Mat extra, Vec theta, Mat G) {
 }
 // [[Rcpp::export]]
 int cov_npar_cpp(int type, int k) { CovTerm t; t.type = type; t.k = k; return t.npar(); }
+
+// Correlations for u = distance / range; see kernels.h.
+// [[Rcpp::export]]
+Rcpp::NumericVector kernel_cpp(int type, Rcpp::NumericVector u) { Rcpp::NumericVector o = Rcpp::clone(u); for (R_xlen_t i = 0; i < u.size(); ++i) o[i] = kernel(type, u[i]); return o; }
+
+// Distance from each row of x to the nearest other row.
+// [[Rcpp::export]]
+Vec nearest_cpp(Mat x) {
+    const RMat y = x; const Index n = y.rows(); Vec out = Vec::Constant(n, R_PosInf);
+    for (Index i = 0; i < n; ++i) for (Index j = 0; j < i; ++j) { const double d = (y.row(i) - y.row(j)).squaredNorm(); if (d < out[i]) out[i] = d; if (d < out[j]) out[j] = d; }
+    return out.cwiseSqrt();
+}

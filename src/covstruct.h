@@ -16,7 +16,7 @@
 
 namespace fgmm {
 
-enum Cov { US = 0, DIAG, HOMDIAG, CS, HOMCS, AR1, HETAR1, TOEP, HOMTOEP, EXPO, GAUS, FIXED };
+enum Cov { US = 0, DIAG, HOMDIAG, CS, HOMCS, AR1, HETAR1, TOEP, HOMTOEP, EXPO, GAUS, FIXED, POSITION };
 
 struct CovTerm {
     int type = US, k = 1;
@@ -33,7 +33,7 @@ struct CovTerm {
         case HOMCS: case AR1: return 1 + (k > 1);
         case TOEP: return k + (k - 1);
         case HOMTOEP: return 1 + (k - 1);
-        case EXPO: case GAUS: return 2;
+        case EXPO: case GAUS: case POSITION: return 2; // for POSITION see position.h
         }
         return 0;
     }
@@ -49,6 +49,7 @@ struct CovTerm {
         }
         if (type == DIAG) { for (int c = 0; c < k; ++c) L(c, c) = th[c]; return true; }
         if (type == HOMDIAG) { for (int c = 0; c < k; ++c) L(c, c) = th[0]; return true; }
+        if (type == POSITION) { L.setIdentity(); return true; }
         if (type == FIXED) { L = extra.cast<S>() * th[0]; return true; }
         const bool hom = homogeneous();
         const S* rp = th + (hom ? 1 : k);
@@ -107,6 +108,7 @@ struct CovTerm {
 
     // Adds sum_{rc} G(r, c) dLambda(r, c) / d theta_m to grad[m].
     void chain(const double* th, const Eigen::MatrixXd& G, double* grad) const {
+        if (type == POSITION) return;
         if (type == US) {
             int m = 0;
             for (int c = 0; c < k; ++c) for (int r = c; r < k; ++r) grad[m++] += G(r, c);

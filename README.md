@@ -138,8 +138,9 @@ The following vignettes provide further guidance.
 | Modeling need | Scope |
 |:--|:--|
 | Response distributions | Gaussian, t, binomial, beta-binomial, beta, ordered beta for proportions that include 0 and 1, Poisson, negative binomial (two forms), zero-truncated counts, Gamma, lognormal, inverse Gaussian, Tweedie, and ordinal |
-| Random effects | Nested, crossed, and multivariate, with unstructured, diagonal, compound symmetric, autoregressive, Toeplitz, and distance-based covariance matrices, or a known covariance between levels (`cov`) |
-| Correlated residuals | For Gaussian models, `correlation` with autoregressive, exponential, squared-exponential, compound symmetric, Toeplitz, and unstructured correlation, for repeated measures, irregular times, and spatial coordinates |
+| Random effects | Nested, crossed, and multivariate, with unstructured, diagonal, compound symmetric, autoregressive, and Toeplitz covariance matrices, or a known covariance between levels (`cov`) |
+| Processes in time and space | For all response distributions, random effects at irregular times or spatial coordinates with exponential, squared-exponential, or Matérn correlation, such as `exp(time \| id)` and `mat(x + y \| 1)`, with predictions at new times and locations |
+| Correlated residuals | For Gaussian models, `correlation` with autoregressive, exponential, squared-exponential, Matérn, compound symmetric, Toeplitz, and unstructured correlation, for repeated measures, irregular times, and spatial coordinates |
 | Excess zeros and unequal dispersion | Separate models for the zero-inflation probability (`ziformula`) and the dispersion (`dispformula`), each with fixed and random effects |
 | Nonlinear covariate effects | The smooth terms `s()` and `t2()` of *mgcv* |
 | Estimation | Maximum likelihood or REML, which is the default for Gaussian models, with the Laplace approximation, adaptive Gauss-Hermite quadrature for one grouping factor, or a second-order correction for crossed factors (`correct_laplace()`) |
@@ -219,6 +220,7 @@ The settings were chosen to be difficult, and we expect smaller differences for 
 * With several grouping factors, inference relies on the Laplace approximation, which can underestimate the variances for binary data with few observations per level. The function `check_laplace()` estimates the size of this effect for a given model, and `correct_laplace()` reduces the bias.
 * Some models with several grouping factors and random effects for zero inflation cannot be fitted reliably. A warning is given in this case.
 * With a few dozen binary observations, the likelihood can have several maxima, and the highest one is not always found.
+* The computing time of a process in time or space increases with the cube of the number of positions in a group. Repeated measures with many groups are fast, while a single spatial field with a few thousand locations takes minutes.
 * For very large crossed designs, estimates have a small Monte Carlo error. It is at most 5% of the standard error of each estimate in most cases, and `summary()` reports it.
 
 ## References

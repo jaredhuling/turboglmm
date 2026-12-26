@@ -92,7 +92,7 @@ default_ddf <- function(object) {
     if (!is.null(object$robust)) return("clusters")
     if (!object$control$hessian || (!length(object$Sigma) && !(object$REML && exact_gaussian(object)) && is.null(object$spec$correlation))) return("asymptotic")
     if (exact_gaussian(object)) return("satterthwaite")
-    plain <- vapply(engine_of(object)$model$terms, function(t) !t$known && !is_smooth(t) && term_part(t) == "cond", TRUE)
+    plain <- vapply(engine_of(object)$model$terms, function(t) nlevels(t$f) > 1L && !t$known && !is_smooth(t) && term_part(t) == "cond", TRUE)
     if (any(plain)) "between-within" else "asymptotic"
 }
 coef_df <- function(object, L, ddf = "auto") {
@@ -109,7 +109,7 @@ coef_df <- function(object, L, ddf = "auto") {
 between_within_df <- function(object, L) {
     M <- engine_of(object)$model; ok <- !is.na(object$coefficients); X <- M$fx$X[, names(object$coefficients)[ok], drop = FALSE]
     n <- nrow(X); p <- ncol(X); scale <- pmax(apply(abs(X), 2L, max), 1e-300)
-    terms <- Filter(function(t) !t$known && !is_smooth(t) && term_part(t) == "cond", M$terms); if (!length(terms)) return(rep(Inf, nrow(L))); keys <- vapply(terms, `[[`, "", "name")
+    terms <- Filter(function(t) nlevels(t$f) > 1L && !t$known && !is_smooth(t) && term_part(t) == "cond", M$terms); if (!length(terms)) return(rep(Inf, nrow(L))); keys <- vapply(terms, `[[`, "", "name")
     between <- vapply(unique(keys), function(k) {
         id <- as.integer(terms[[match(k, keys)]]$f); first <- match(seq_len(max(id)), id)
         slopes <- do.call(cbind, lapply(terms[keys == k], `[[`, "Z"))

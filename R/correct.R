@@ -50,7 +50,7 @@ correct_laplace <- function(object, draws = 200L, maxit = 20L) {
     laplace <- function(x, g = FALSE) engine_eval_cpp(e$ptr, x, FALSE, g, 1e-14)
     extra <- function(x) engine_correction_cpp(e$ptr, matrix(x), eps)
     total <- function(x) laplace(x)$value - extra(x)
-    sds <- function(x) unlist(lapply(engine_state_cpp(e$ptr, x, FALSE)$Lambda, function(L) sqrt(rowSums(L^2))))
+    sds <- function(x) { s <- engine_state_cpp(e$ptr, x, FALSE); c(unlist(lapply(s$Lambda, function(L) sqrt(rowSums(L^2)))), abs(s$position_sd)) }
     sd0 <- sds(psi)
     # Newton steps in coordinates where the Hessian of the Laplace part is the identity
     ev <- eigen(it$hessian, symmetric = TRUE)

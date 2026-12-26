@@ -1,17 +1,17 @@
 # Correlated residuals: the argument `correlation` of turboglmm(). The computation is in src/rescor.h.
 
-cor_codes <- c(ar1 = 0L, exp = 1L, gau = 2L, cs = 3L, toep = 4L, us = 5L)
+cor_codes <- c(ar1 = 0L, exp = 1L, gau = 2L, cs = 3L, toep = 4L, us = 5L, mat = 6L)
 
 # ~ type(position | group) or ~ type(position), where all rows form one group
 parse_correlation <- function(f) {
     if (is.null(f)) return(NULL)
-    usage <- "'correlation' must be a one-sided formula such as ~ ar1(time | id); the structures are ar1(), exp(), gau(), cs(), toep(), and us()"
+    usage <- "'correlation' must be a one-sided formula such as ~ ar1(time | id); the structures are ar1(), exp(), gau(), cs(), toep(), us(), and mat()"
     if (inherits(f, "corStruct")) stop(usage, ". Structures from nlme are not accepted", call. = FALSE)
-    if (!inherits(f, "formula") || length(f) != 2L || !is.call(f[[2L]]) || length(f[[2L]]) != 2L) stop(usage, call. = FALSE)
+    if (!inherits(f, "formula") || length(f) != 2L || !is.call(f[[2L]]) || !(length(f[[2L]]) == 2L || (length(f[[2L]]) == 3L && identical(names(f[[2L]])[3L], "nu") && identical(f[[2L]][[1L]], as.name("mat"))))) stop(usage, call. = FALSE)
     type <- deparse1(f[[2L]][[1L]]); a <- f[[2L]][[2L]]
     if (!type %in% names(cor_codes)) stop(usage, call. = FALSE)
     bar <- is.call(a) && identical(a[[1L]], as.name("|"))
-    list(type = type, position = if (bar) a[[2L]] else a, group = if (bar) a[[3L]], label = deparse1(f[[2L]]), env = environment(f))
+    list(type = type, nu = if (type == "mat") check_nu(if (length(f[[2L]]) == 3L) eval(f[[2L]][[3L]], environment(f))), position = if (bar) a[[2L]] else a, group = if (bar) a[[3L]], label = deparse1(f[[2L]]), env = environment(f))
 }
 # The variables, for the model frame.
 correlation_vars <- function(s) if (!is.null(s)) as.call(list(as.name("~"), if (is.null(s$group)) s$position else call("+", s$position, s$group)))
@@ -31,10 +31,10 @@ make_correlation <- function(s, frame, terms, tab_lev) {
     for (t in terms) if (!is.null(t$f) && nlevels(t$f) > 1L && any(t$f != t$f[match(levels(g), g)][as.integer(g)]))
         stop(sprintf("rows of the same group of %s in 'correlation' belong to different levels of '%s'. Each grouping factor of the random effects must be constant within these groups", gname, t$name), call. = FALSE)
     id <- as.integer(g); vals <- position_values(s$position, frame, s$env); one <- identical(s$position, 1) || identical(s$position, 1L)
-    if (length(vals) > 1L && !type %in% c("exp", "gau")) stop(sprintf("%s() needs one position variable", type), call. = FALSE)
+    if (length(vals) > 1L && !type %in% c("exp", "gau", "mat")) stop(sprintf("%s() needs one position variable", type), call. = FALSE)
     levels_k <- NULL; scale <- 1; k <- 0L
     if (type == "cs") { pos <- matrix(0, n, 1L); k <- max(tabulate(id)) }
-    else if (one) { if (type %in% c("exp", "gau")) stop(sprintf("%s() needs a position, for example ~ %s(time | id)", type, type), call. = FALSE); pos <- matrix(as.numeric(stats::ave(seq_len(n), id, FUN = seq_along))) }
+    else if (one) { if (type %in% c("exp", "gau", "mat")) stop(sprintf("%s() needs a position, for example ~ %s(time | id)", type, type), call. = FALSE); pos <- matrix(as.numeric(stats::ave(seq_len(n), id, FUN = seq_along))) }
     else if (type == "us") { v <- vals[[1L]]; f <- if (is.factor(v)) droplevels(v) else factor(v); levels_k <- levels(f); pos <- matrix(as.numeric(f)) }
     else pos <- do.call(cbind, lapply(vals, function(v) {
         if (is.character(v)) v <- factor(v)
@@ -59,7 +59,8 @@ make_correlation <- function(s, frame, terms, tab_lev) {
         if (any(C == 0)) { w <- which(C == 0, arr.ind = TRUE)[1L, ]; stop(sprintf("no group in 'correlation' has both '%s' and '%s', so their correlation cannot be estimated", levels_k[w[1L]], levels_k[w[2L]]), call. = FALSE) }
         if (k * (k - 1) / 2 > 300) stop(sprintf("us() has %d correlations; use a structure with fewer parameters", k * (k - 1) / 2), call. = FALSE)
     }
-    if (type %in% c("exp", "gau")) { # distances relative to a typical distance to the nearest row before it
+    if (type == "mat") k <- as.integer(2 * s$nu)
+    if (type %in% c("exp", "gau", "mat")) { # distances relative to a typical distance to the nearest row before it
         near <- if (ncol(po) == 1L) diff(po[, 1L])[diff(ido) == 0L] else { use <- which(size > 1L); use <- use[unique(round(seq(1, length(use), length.out = 50)))]
             unlist(lapply(use, function(j) { r <- start[j] + seq_len(min(size[j], 200L)) - 1L; D <- as.matrix(stats::dist(po[r, , drop = FALSE])); diag(D) <- Inf; apply(D, 1L, min) })) }
         scale <- stats::median(abs(near)); po <- po / scale
@@ -72,15 +73,15 @@ make_correlation <- function(s, frame, terms, tab_lev) {
 
 n_correlation <- function(M) if (is.null(M$rescor)) 0L else M$rescor$npar
 # No correlation, or a range equal to the typical distance between neighbors.
-start_correlation <- function(M) rep(if (M$rescor$type %in% c("exp", "gau")) 0 else if (M$rescor$type %in% c("ar1", "cs")) 0.2 else 0, M$rescor$npar)
+start_correlation <- function(M) rep(if (M$rescor$type %in% c("exp", "gau", "mat")) 0 else if (M$rescor$type %in% c("ar1", "cs")) 0.2 else 0, M$rescor$npar)
 
 # Correlation parameters on a scale where a normal approximation is reasonable: inverse
 # hyperbolic tangents of correlations and the logarithm of a range.
 natural_correlation <- function(R, par) {
     v <- rescor_values_cpp(R$data$type, R$data$k, par); at <- function(x) atanh(pmin(pmax(x, -1 + 1e-12), 1 - 1e-12))
-    switch(R$type, ar1 = par, exp = , gau = par + log(R$scale), cs = at(v[1L]), toep = at(v[-1L]), us = at(v[lower.tri(v)]))
+    switch(R$type, ar1 = par, exp = , gau = , mat = par + log(R$scale), cs = at(v[1L]), toep = at(v[-1L]), us = at(v[lower.tri(v)]))
 }
-correlation_names <- function(R) switch(R$type, ar1 = , cs = "cor(residual)", exp = , gau = "range(residual)", toep = sprintf("cor(residual|lag %d)", seq_len(R$k - 1L)),
+correlation_names <- function(R) switch(R$type, ar1 = , cs = "cor(residual)", exp = , gau = , mat = "range(residual)", toep = sprintf("cor(residual|lag %d)", seq_len(R$k - 1L)),
     us = { ij <- which(lower.tri(diag(R$k)), arr.ind = TRUE); sprintf("cor(residual|%s,%s)", R$levels[ij[, 2L]], R$levels[ij[, 1L]]) })
 
 # The likelihood can increase without bound toward a singular matrix when there are few groups.
@@ -108,6 +109,6 @@ residual_correlation <- function(object) {
     v <- object$varpar[correlation_names(R)]; x <- ifelse(startsWith(names(v), "cor("), tanh(v), exp(v))
     if (R$type == "us") { M <- diag(R$k); M[lower.tri(M)] <- x; M <- M + t(M) - diag(R$k); dimnames(M) <- list(R$levels, R$levels); return(M) }
     if (R$type == "toep") return(stats::setNames(c(1, x), paste("lag", 0:(R$k - 1L))))
-    stats::setNames(x, if (R$type %in% c("exp", "gau")) "range" else "correlation")
+    stats::setNames(x, if (R$type %in% c("exp", "gau", "mat")) "range" else "correlation")
 }
 no_correlation <- function(object, what) if (!is.null(engine_of(object)$model$rescor)) stop(what, " is not available for models with correlated residuals", call. = FALSE)

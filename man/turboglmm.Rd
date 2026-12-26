@@ -107,6 +107,9 @@ coefficients within a level:
 \item{\code{exp()}, \code{gau()}}{exponential or squared-exponential decay with the distance between
 positions, for example \code{exp(0 + factor(time) | id)} with numeric levels}
 }
+If the left-hand side of \code{exp()}, \code{gau()}, \code{mat()}, or \code{ar1()} contains numeric variables, as in \code{exp(time | id)}, these are
+positions in time or space; see the section on processes below.
+
 The argument \code{cov} specifies a known covariance matrix between the levels of
 a grouping factor, such as a phylogenetic or kinship matrix.
 }
@@ -159,6 +162,37 @@ almost never. The likelihood is nearly flat in this region, so a penalty limits
 the standard deviations in these two parts of the model to about 8.
 }
 
+\section{Processes in time and space}{
+
+In terms such as \code{exp(time | id)} and \code{mat(x + y | site)}, each level of the grouping variable has a random effect at each of its
+positions. The positions can be irregular and can differ between levels. The random effects of a level have a common variance, and their
+correlation depends on the distance d between the positions and on a parameter that is estimated:
+\describe{
+\item{\code{exp(time | id)}}{exponential, \eqn{\exp(-d / r)}{exp(-d / r)} with range r. In one dimension, this is the
+Ornstein-Uhlenbeck process}
+\item{\code{mat(x + y | id)}}{Matern with smoothness 1.5, or 2.5 for \code{mat(x + y | id, nu = 2.5)}. With
+\eqn{a = \sqrt{2\nu} d / r}{a = sqrt(2 nu) d / r}, the correlation is \eqn{(1 + a) e^{-a}}{(1 + a) exp(-a)} or
+\eqn{(1 + a + a^2 / 3) e^{-a}}{(1 + a + a^2 / 3) exp(-a)}}
+\item{\code{gau(time | id)}}{squared-exponential, \eqn{\exp(-(d / r)^2)}{exp(-(d / r)^2)}}
+\item{\code{ar1(time | id)}}{autoregressive, \eqn{\rho^d}{rho^d} at whole-number positions, with gaps allowed}
+}
+These terms are available for each family, also in \code{ziformula} and \code{dispformula}, and can be combined with other random effects. The group
+\code{1}, as in \code{mat(x + y | 1)}, denotes one process for all rows. Realizations of the process are rough for \code{exp()}, and increasingly smooth for
+\code{mat()} and \code{gau()}. Rows of one level at the same position share a random effect.
+
+\code{\link[=predict]{predict()}} is available at new positions, where the predicted random effect is the conditional mean given the estimated effects at the
+observed positions of the same level, and the standard error includes the additional uncertainty. In a simulation of Poisson data with 25 groups
+of 4 to 9 observations, 95\% intervals for the linear predictor at new times contained the true value in 93\% of the cases.
+
+The likelihood can have several maxima, one for a short and one for a long range, so the model is fitted from several starting values.
+If the range is much shorter or longer than the distances in the data, its value is not determined by the data, and \code{\link[=check_fit]{check_fit()}}
+reports this. Tests of a covariate that varies smoothly over the same region as the process can be somewhat liberal when there is one process with few
+locations. The likelihood is the Laplace approximation, since quadrature is not available for these terms.
+
+The computing time increases with the cube of the number of positions in a level, so many levels with a few positions each are
+fast, and one process with more than a few thousand positions is slow.
+}
+
 \section{Correlated residuals}{
 
 For Gaussian models with the identity link, the argument \code{correlation} specifies the correlation of the residuals
@@ -170,6 +204,7 @@ are whole numbers, and gaps are allowed}
 \item{\code{exp(time | id)}, \code{exp(x + y)}}{exponential decay, with correlation \eqn{\exp(-d / r)}{exp(-d / r)} at distance d
 and range r. The positions can be irregular and have several coordinates}
 \item{\code{gau(time | id)}}{squared-exponential decay, with correlation \eqn{\exp(-(d / r)^2)}{exp(-(d / r)^2)}}
+\item{\code{mat(x + y)}}{the Matern correlation with smoothness 1.5, or 2.5 with the argument \code{nu = 2.5}}
 \item{\code{cs(1 | id)}}{the same correlation, which can be negative, between each pair of rows}
 \item{\code{toep(time | id)}}{one correlation for each distance between whole-number positions}
 \item{\code{us(visit | id)}}{one correlation for each pair of positions}
@@ -182,7 +217,7 @@ model for repeated measures.
 The computing time for \code{ar1()} and for \code{exp()} with one coordinate is proportional to the number of rows. The other
 structures factorize a matrix for each group, so the time increases with the cube of the size of the largest groups.
 
-For other families, a structured random effect such as \code{ar1(0 + factor(time) | id)} in the main formula describes
+For other families, a random effect such as \code{exp(time | id)} in the main formula describes
 correlation over time. In a Gaussian model, such a term adds to the independent residuals, whereas \code{correlation} replaces them.
 }
 
@@ -202,4 +237,9 @@ d <- data.frame(id = factor(rep(1:40, each = 8)), x = rnorm(320))
 d$y <- rpois(320, exp(0.3 + 0.5 * d$x + rnorm(40, 0, 0.6)[d$id]))
 fit <- turboglmm(y ~ x + (1 | id), data = d, family = poisson)
 summary(fit)
+
+# counts at irregular times, with a correlation that decreases with the time between them
+d$time <- round(runif(320, 0, 10), 1)
+fit <- turboglmm(y ~ x + exp(time | id), data = d, family = poisson)
+predict(fit, data.frame(id = 1, time = c(2.5, 12), x = 0), se.fit = TRUE)
 }

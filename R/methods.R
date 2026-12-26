@@ -42,7 +42,7 @@ fixef.turboglmm <- function(object, component = c("cond", "disp", "zi", "shape",
 #' @export
 coef.turboglmm <- function(object, ...) {
     out <- list()
-    for (i in which(!object$smooth & object$component == "cond")) {
+    for (i in which(!object$smooth & object$component == "cond" & !vapply(engine_of(object)$model$terms, is_position, TRUE))) {
         b <- object$ranef[[i]]; g <- names(object$ranef)[i]
         if (is.null(out[[g]])) {
             m <- matrix(object$coefficients, nrow(b), length(object$coefficients), byrow = TRUE, dimnames = list(rownames(b), names(object$coefficients)))
@@ -280,7 +280,7 @@ predict.turboglmm <- function(object, newdata = NULL, type = c("response", "link
     if (is.null(newdata)) {
         X <- M$fx$X; off <- M$offset; Xd <- M$dp$X; Xz <- if (!is.null(M$zi)) M$zi$X
         Z <- lapply(M$terms, function(t) if (t$known) matrix(1, object$nobs, 1L) else t$Z)
-        lev <- lapply(M$terms, function(t) if (!use_re && !is_smooth(t)) rep(0L, object$nobs) else if (t$known) t$index else as.integer(t$f))
+        lev <- lapply(M$terms, function(t) if (!use_re && !is_smooth(t)) rep(0L, object$nobs) else term_index(t))
     } else {
         newdata <- as.data.frame(newdata)
         mf <- stats::model.frame(object$xterms, newdata, xlev = object$xlevels, na.action = stats::na.pass)
@@ -291,12 +291,13 @@ predict.turboglmm <- function(object, newdata = NULL, type = c("response", "link
         if (!is.null(object$call$offset)) off <- off + eval(object$call$offset, newdata, environment(object$formula))
         d2 <- function(m) { f <- stats::model.frame(m$terms, newdata, xlev = m$xlev, na.action = stats::na.pass); if (length(all.vars(m$terms))) stats::model.matrix(m$terms, f, contrasts.arg = m$contrasts) else matrix(1, nrow(newdata), ncol(m$X), dimnames = list(NULL, colnames(m$X))) }
         Xd <- if (!is.null(object$aux$disp)) d2(M$dp); Xz <- if (!is.null(M$zi)) d2(M$zi)
-        Z <- lapply(M$terms, function(t) if (is_smooth(t)) sm[[t$smooth[1L]]]$rand[[t$smooth[2L]]] else if (!use_re && !marginal) matrix(0, nrow(newdata), t$k)
+        Z <- lapply(M$terms, function(t) if (is_smooth(t)) sm[[t$smooth[1L]]]$rand[[t$smooth[2L]]] else if (is_position(t)) matrix(1, nrow(newdata), 1L) else if (!use_re && !marginal) matrix(0, nrow(newdata), t$k)
                     else if (t$known) matrix(1, nrow(newdata), 1L) else term_matrix(t, newdata, t$tt, t$xlev)$Z)
         {
             lev <- lapply(M$terms, function(t) {
                 if (is_smooth(t)) return(rep(1L, nrow(newdata)))
                 if (!use_re) return(rep(0L, nrow(newdata))) # 0: leave the term out
+                if (is_position(t)) return(position_lookup(t, newdata, allow.new.levels))
                 vars <- all.vars(t$group); if (!all(vars %in% names(newdata))) stop("grouping variable not in 'newdata': ", t$name, "; use re.form = NA for predictions without random effects", call. = FALSE)
                 g <- if (length(vars) == 1L) as.character(newdata[[vars]]) else do.call(paste, c(lapply(newdata[vars], as.character), sep = ":"))
                 i <- match(g, t$levels)
@@ -315,6 +316,7 @@ predict.turboglmm <- function(object, newdata = NULL, type = c("response", "link
     re <- list(cond = numeric(nr), disp = numeric(nr), zi = numeric(nr)) # random part of each predictor
     for (i in seq_along(M$terms)) if (use_re || is_smooth(M$terms[[i]])) {
         b <- object$ranef[[i]][lev[[i]], , drop = FALSE]; b[is.na(b)] <- 0
+        if (is_position(M$terms[[i]]) && anyNA(lev[[i]])) b[] <- position_mean(M, i, object$internal$theta, object$internal$u, lev[[i]], attr(lev[[i]], "where"))
         k <- term_part(M$terms[[i]]); re[[k]] <- re[[k]] + rowSums(Z[[i]] * b)
     }
     phi <- if (is.null(object$aux$disp)) rep(1, nr) else exp(re$disp + as.numeric(Xd[, names(object$aux$disp), drop = FALSE] %*% object$aux$disp))
@@ -404,7 +406,10 @@ newrow_variance <- function(object, Xb, Z, lev, theta = TRUE, known = FALSE) {
     for (i in seq_along(M$terms)) {
         if (term_part(M$terms[[i]]) != "cond") next # these do not enter the predictor of the mean
         t <- M$terms[[i]]; f <- M$tpos[[i]][1L]; cols <- M$tpos[[i]][2L] + seq_len(t$k); new <- is.na(lev[[i]])
-        if (t$known) { ok <- which(!new & lev[[i]] > 0L); Zs[[f]][cbind(ok, M$tpos[[i]][2L] + lev[[i]][ok])] <- 1; ls[[f]] <- rep(0L, n); extra[new] <- extra[new] + object$Sigma[[i]][1L] }
+        if (is_position(t)) {
+            if (all(lev[[i]] %in% 0L)) next
+            r <- position_rows(M, i, it$theta, lev[[i]], attr(lev[[i]], "where")); Zs[[f]][, cols] <- r$t; extra <- extra + r$extra; ls[[f]] <- ifelse(is.na(r$level), -1L, r$level - 1L)
+        } else if (t$known) { ok <- which(!new & lev[[i]] > 0L); Zs[[f]][cbind(ok, M$tpos[[i]][2L] + lev[[i]][ok])] <- 1; ls[[f]] <- rep(0L, n); extra[new] <- extra[new] + object$Sigma[[i]][1L] }
         else {
             Zs[[f]][, cols] <- Z[[i]] %*% t$A
             # terms with the same grouping variable share levels
@@ -429,8 +434,10 @@ newrow_variance <- function(object, Xb, Z, lev, theta = TRUE, known = FALSE) {
         move <- c(if (quad) seq_len(p), if (full) rest); dT <- matrix(0, n, length(move))
         predictor <- function(psi) {
             engine_set_state_cpp(e$ptr, it$u, it$beta)
-            re <- raw_ranef(M, if (quad) moments(e$ptr, psi, M, object$nAGQ) else engine_state_cpp(e$ptr, psi, FALSE))$b; out <- numeric(n)
-            for (i in seq_along(M$terms)) { if (term_part(M$terms[[i]]) != "cond") next; l <- lev[[i]]; l[l == 0L] <- NA; b <- re[[i]][l, , drop = FALSE]; b[is.na(b)] <- 0; out <- out + rowSums(Z[[i]] * b) }
+            st <- if (quad) moments(e$ptr, psi, M, object$nAGQ) else engine_state_cpp(e$ptr, psi, FALSE); re <- raw_ranef(M, st)$b; out <- numeric(n)
+            for (i in seq_along(M$terms)) { if (term_part(M$terms[[i]]) != "cond") next; l <- lev[[i]]
+                if (is_position(M$terms[[i]]) && anyNA(l)) { out <- out + position_mean(M, i, psi[p + seq_along(it$theta)], st$u, l, attr(l, "where")); next }
+                l[l == 0L] <- NA; b <- re[[i]][l, , drop = FALSE]; b[is.na(b)] <- 0; out <- out + rowSums(Z[[i]] * b) }
             out
         }
         psi <- c(it$beta, it$theta, it$aux)
@@ -460,6 +467,7 @@ simulate.turboglmm <- function(object, nsim = 1L, seed = NULL, re.form = NA, ...
         if (!is.null(re.form)) for (j in seq_along(M$terms)) {
             t <- M$terms[[j]]
             if (is_smooth(t)) eta <- eta + as.numeric(t$Z %*% object$ranef[[j]][1L, ]) # part of the mean
+            else if (is_position(t)) new[[object$component[j]]] <- new[[object$component[j]]] + draw_position(M, j, object$internal$theta)[t$index]
             else if (t$known) new[[object$component[j]]] <- new[[object$component[j]]] + sqrt(object$Sigma[[j]][1L]) * as.numeric(t$extra %*% stats::rnorm(t$k))[t$index]
             else {
                 e <- eigen(object$Sigma[[j]], symmetric = TRUE)
@@ -537,6 +545,8 @@ print_header <- function(x, tests = NULL) {
 }
 print_random <- function(x, digits) {
     if (length(x$Sigma)) { cat("\nRandom effects:\n"); print(VarCorr(x), digits = digits) }
+    for (i in which(vapply(engine_of(x)$model$terms, is_position, TRUE))) { t <- engine_of(x)$model$terms[[i]]
+        z <- x$varpar[[paste0(if (t$type == "ar1") "cor(" else "range(", t$names, "|", t$name, ")")]]; cat(if (t$type == "ar1") "Correlation at distance 1" else "Range", " of ", t$names, " in ", t$name, ": ", format(if (t$type == "ar1") tanh(z) else exp(z), digits = digits), "\n", sep = "") }
     if (!is.null(s <- x$spec$correlation)) {
         cat("\nCorrelation of the residuals: ", s$label, "\n", sep = ""); R <- residual_correlation(x); sd <- sigma.turboglmm(x); show <- 1:min(NROW(R), 8L)
         if (is.matrix(R)) { m <- format(round(R, 2L), nsmall = 2L)[show, show, drop = FALSE]; m[!lower.tri(m)] <- ""; print(m[-1L, -length(show), drop = FALSE], quote = FALSE, right = TRUE) }
@@ -559,6 +569,7 @@ print_notes <- function(x) {
     if (is_iterative(x)) cat(sprintf("\nNote: fitted with the iterative solver and %d random vectors. The Monte Carlo error is at most %.3f standard errors for each estimate and %.2g for the log likelihood.\n", x$fit$probes, x$fit$mc_ratio, x$fit$mc_loglik))
     if (isTRUE(x$spec$prior$soft)) cat("\nNote: fitted with the penalty for separation; see turboglmm_prior().\n")
     if (any(x$singular)) cat("\nNote: a variance is estimated as zero, or a correlation as one, for: ", paste(unique(names(x$Sigma)[x$singular]), collapse = ", "), ". See check_fit().\n", sep = "")
+    if (length(position_messages(x))) cat("\nNote: the range of a process is not determined by the data. See check_fit().\n")
     if (!x$fit$converged) cat("\nWarning: the fit did not meet the convergence criterion. See check_fit().\n")
 }
 

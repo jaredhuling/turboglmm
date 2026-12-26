@@ -1,6 +1,6 @@
 cov_codes <- c(us = 0L, diag = 1L, homdiag = 2L, cs = 3L, homcs = 4L, ar1 = 5L, hetar1 = 6L,
-               toep = 7L, homtoep = 8L, exp = 9L, gau = 10L, fixed = 11L)
-re_specials <- c("us", "diag", "homdiag", "cs", "homcs", "ar1", "hetar1", "toep", "homtoep", "exp", "gau")
+               toep = 7L, homtoep = 8L, exp = 9L, gau = 10L, fixed = 11L, position = 12L)
+re_specials <- c("us", "diag", "homdiag", "cs", "homcs", "ar1", "hetar1", "toep", "homtoep", "exp", "gau", "mat")
 
 # ---- formula handling -------------------------------------------------------
 
@@ -8,20 +8,29 @@ re_specials <- c("us", "diag", "homdiag", "cs", "homcs", "ar1", "hetar1", "toep"
 parse_formula <- function(formula) {
     if (!inherits(formula, "formula")) stop("'formula' must be a formula", call. = FALSE)
     if (length(formula) != 3L) stop("'formula' needs a response on the left-hand side", call. = FALSE)
-    sp <- reformulas::splitForm(formula, specials = re_specials)
-    fixed <- sp$fixedFormula
+    sp <- reformulas::splitForm(mark_constant(formula), specials = re_specials)
+    fixed <- mark_constant(sp$fixedFormula, back = TRUE)
     if (length(fixed) == 2L) fixed <- stats::as.formula(call("~", formula[[2L]], fixed[[2L]]))
     environment(fixed) <- environment(formula)
     bars <- lapply(seq_along(sp$reTrmFormulas), function(i) {
-        b <- sp$reTrmFormulas[[i]]
+        b <- mark_constant(sp$reTrmFormulas[[i]], back = TRUE)
         type <- sp$reTrmClasses[i]
         args <- as.list(sp$reTrmAddArgs[[i]])[-1L]
         if (isTRUE(eval(args$hom)) && type %in% c("cs", "ar1", "toep", "diag")) type <- paste0("hom", type)
         if (identical(eval(args$hom), FALSE) && type == "ar1") type <- "hetar1"
         type <- sub("^homar1$", "ar1", type)
-        list(lhs = b[[2L]], group = b[[3L]], type = type, name = deparse1(b[[3L]]), label = deparse1(b[[2L]]), env = environment(formula))
+        list(lhs = b[[2L]], group = b[[3L]], type = type, nu = eval(args$nu, environment(formula)), name = if (is.numeric(b[[3L]])) "all" else deparse1(b[[3L]]), label = deparse1(b[[2L]]), env = environment(formula))
     })
     list(fixed = fixed, bars = bars)
+}
+
+# Terms with a constant as the group, such as exp(x + y | 1), are dropped without a message by
+# splitForm(). The constant is replaced by a name before the call, and restored afterwards.
+mark_constant <- function(e, back = FALSE) {
+    if (!is.call(e)) return(e)
+    if (identical(e[[1L]], as.name("|")) && length(e) == 3L) { if (!back && is.numeric(e[[3L]])) e[[3L]] <- quote(.one_group) else if (back && identical(e[[3L]], quote(.one_group))) e[[3L]] <- 1 }
+    for (i in seq_along(e)[-1L]) if (is.call(e[[i]])) e[[i]] <- mark_constant(e[[i]], back)
+    e
 }
 
 # Splits a formula for zero inflation or dispersion. The random-effects terms carry
@@ -66,6 +75,7 @@ expand_dot <- function(pf, data) {
 
 group_factor <- function(group, data, sep = ":") {
     vars <- all.vars(group)
+    if (!length(vars)) return(factor(rep("all", NROW(data[[1L]])))) # as in exp(x + y | 1)
     f <- lapply(vars, function(v) data[[v]])
     miss <- vapply(f, is.null, TRUE)
     if (any(miss)) stop("grouping variable not found: ", paste(vars[miss], collapse = ", "), call. = FALSE)
@@ -115,6 +125,8 @@ make_terms <- function(bars, data, cov = NULL) {
     for (i in seq_along(bars)) {
         b <- bars[[i]]
         g <- group_factor(b$group, data)
+        if (!is.null(P <- coordinates_of(b, data))) { out[[i]] <- make_position_term(b, P, g); next }
+        if (!length(all.vars(b$group))) stop(sprintf("the random effects in (%s | %s) have a constant as their group; this is available for processes in time or space, for example exp(x + y | 1)", b$label, deparse1(b$group)), call. = FALSE)
         m <- term_matrix(b, data)
         Z <- m$Z; k <- ncol(Z); type <- b$type
         if (k == 0L) stop(sprintf("the random-effects term (%s | %s) has no coefficients", b$label, b$name), call. = FALSE)
@@ -160,6 +172,7 @@ make_terms <- function(bars, data, cov = NULL) {
 }
 
 raw_design <- function(t) {
+    if (is_position(t)) return(matrix(0, nrow(t$Z), t$k)) # these columns are computed in the engine
     if (!t$known) return(t$Z)
     Z <- matrix(0, length(t$index), t$k); Z[cbind(seq_along(t$index), t$index)] <- 1; Z
 }
@@ -244,7 +257,7 @@ engine_data <- function(resp, offset, X, Xdisp, Xzi, terms, family, prior, corre
     keys <- vapply(terms, function(t) t$fname, "")
     ukeys <- unique(keys)
     factors <- lapply(ukeys, function(k) {
-        idx <- which(keys == k)
+        idx <- which(keys == k); idx <- idx[order(vapply(terms[idx], is_position, TRUE))] # position terms last
         list(terms = idx, lev = as.integer(terms[[idx[1L]]]$f), m = nlevels(terms[[idx[1L]]]$f), K = sum(vapply(terms[idx], `[[`, 1L, "k")))
     })
     ord <- integer()
@@ -264,7 +277,7 @@ engine_data <- function(resp, offset, X, Xdisp, Xzi, terms, family, prior, corre
         col <- 0L; Zs <- list(); part <- integer()
         for (i in factors[[f]]$terms) {
             t <- terms[[i]]
-            Zs[[length(Zs) + 1L]] <- (if (t$known) raw_design(t) else t$Z %*% t$A)[perm, , drop = FALSE]
+            Zs[[length(Zs) + 1L]] <- (if (t$known || is_position(t)) raw_design(t) else t$Z %*% t$A)[perm, , drop = FALSE]
             tpos[[i]] <<- c(f, col); col <- col + t$k; part <- c(part, rep(match(term_part(t), parts, 0L), t$k))
         }
         list(m = factors[[f]]$m, Z = unname(do.call(cbind, Zs)), lev = factors[[f]]$lev[perm] - 1L, part = part)
@@ -280,8 +293,8 @@ engine_data <- function(resp, offset, X, Xdisp, Xzi, terms, family, prior, corre
                  Xzi = if (zi) unname(oz$X[perm, , drop = FALSE]) else matrix(0, 0L, 0L),
                  beta_prec = prior$beta_prec, beta_pen = rep(if (pen) 1 else 0, ncol(ox$B)), cov_shape = prior$cov_shape,
                  factors = fac, parts = c(disp = 0L, zi = 2L)[parts],
-                 terms = lapply(seq_along(terms), function(i) list(type = cov_codes[[terms[[i]]$type]], k = terms[[i]]$k,
-                                factor = tpos[[i]][1L] - 1L, col = as.integer(tpos[[i]][2L]), extra = unname(terms[[i]]$extra))))
+                 terms = lapply(seq_along(terms), function(i) c(if (is_position(terms[[i]])) { e <- terms[[i]]$engine; e$pos <- as.integer(e$pos[perm]); e$pattern <- as.integer(e$pattern); e }, list(type = cov_codes[[if (is_position(terms[[i]])) "position" else terms[[i]]$type]], k = terms[[i]]$k,
+                                factor = tpos[[i]][1L] - 1L, col = as.integer(tpos[[i]][2L]), extra = unname(terms[[i]]$extra)))))
     # the intercept direction is not penalized
     if (pen && "(Intercept)" %in% colnames(X)[ox$keep]) data$beta_pen[match("(Intercept)", colnames(X)[ox$keep])] <- 0
     npar <- vapply(data$terms, function(t) cov_npar_cpp(t$type, t$k), 1L)
@@ -446,12 +459,12 @@ start_values <- function(resp, offset, E, family) {
         if (t$type == 0L) { L <- diag(sd0, k); L[lower.tri(L, TRUE)] }
         else if (t$type %in% c(1L)) rep(sd0, k)
         else if (t$type %in% c(3L, 6L, 7L)) c(rep(log(sd0), k), rep(if (t$type == 3L) 0.3 else 0.2, np - k))
-        else c(sd0, rep(0.2, np - 1L))
+        else c(sd0, rep(if (t$type == cov_codes[["position"]] && t$kernel >= 0L) 0 else 0.2, np - 1L))
     }))
     # rough inverse curvature for the first quasi-Newton step
     prec <- unlist(lapply(seq_along(d$terms), function(i) {
         t <- d$terms[[i]]; sd0 <- tsd[i]; m <- d$factors[[E$tpos[[i]][1L]]]$m; np <- E$npar[i]
-        eff <- max(m, 2) * if (t$k > 1 && t$type >= 2L) t$k else 1
+        eff <- if (t$type == cov_codes[["position"]]) max(length(E$terms[[i]]$unit_level) / 4, 2) else max(m, 2) * if (t$k > 1 && t$type >= 2L) t$k else 1
         base <- 1 / eff
         if (t$type <= 1L) rep(sd0^2 * base, np) else if (t$type %in% c(3L, 6L, 7L)) rep(base, np) else c(sd0^2 * base, rep(base, np - 1L))
     }))

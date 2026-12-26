@@ -104,6 +104,12 @@ rbind(wald = test_effects(few, "program")$p.value,
 
 A grouping factor with fewer than 5 levels is often better represented by fixed effects, unless a covariate of interest varies only between its levels. The help page `?test_effects` reports how well the available tests perform with 8 to 40 groups.
 
+## Ranges that the data do not determine
+
+In a term such as `exp(time | id)`, the range describes how quickly the correlation decreases with the distance. Two situations leave it undetermined. If the range is much shorter than the distances in the data, the random effects are nearly independent, and any smaller value describes the data equally well. If it is much longer than the distances within a group, the random effects of a group are nearly constant, which is the model with the random intercept `(1 | id)`. In both cases `check_fit()` returns a note, and the range has a large or missing standard error. The estimates and standard errors of the fixed effects remain valid, and the simpler model usually suffices.
+
+For Gaussian responses with one observation at each position, a process with a very short range cannot be distinguished from the residuals, so its variance is not determined either. In this case the term can be removed.
+
 ## Convergence
 
 turboglmm accepts a fit when the predicted remaining improvement in the log likelihood is negligible, and it tries other starting values before it issues a warning. A warning therefore usually indicates that the model is too complex for the data. The estimates should not be used in this case.

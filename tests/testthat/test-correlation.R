@@ -55,7 +55,7 @@ test_that("problems with the correlation are explained", {
     d <- make_cor()
     expect_error(turboglmm(y ~ x, d, correlation = ~ time | id), "one-sided formula"); expect_error(turboglmm(y ~ x, d, correlation = ~ ar1(t | id)), "irregular times")
     expect_error(turboglmm(y ~ x + (1 | visit), d, correlation = ~ ar1(visit | id)), "must be constant"); expect_error(turboglmm(y ~ x, rbind(d, d[1, ]), correlation = ~ ar1(visit | id)), "same position")
-    expect_error(turboglmm(I(y > 0) ~ x, d, binomial, correlation = ~ ar1(visit | id)), "structured random effect"); expect_error(turboglmm(y ~ x, d, correlation = ~ exp(1 | id)), "needs a position")
+    expect_error(turboglmm(I(y > 0) ~ x, d, binomial, correlation = ~ ar1(visit | id)), "exp(time | id)", fixed = TRUE); expect_error(turboglmm(y ~ x, d, correlation = ~ exp(1 | id)), "needs a position")
     set.seed(2); k <- expand.grid(v = 1:6, id = factor(1:5)); k$y <- rnorm(30); expect_warning(f <- turboglmm(y ~ 1, k, correlation = ~ us(v | id)), "too few groups")
     expect_true("problem" %in% check_fit(f)$status)
 })

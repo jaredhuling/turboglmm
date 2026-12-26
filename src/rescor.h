@@ -20,7 +20,7 @@
 //   m*_i = (m_i - rho_i m_{i-1}) / q_i,   m_i = (row i of [y - offset, X, Z]) / D_ii,
 // so that the computation is linear in the number of rows.
 
-enum { RC_AR1 = 0, RC_EXP, RC_GAU, RC_CS, RC_TOEP, RC_US };
+enum { RC_AR1 = 0, RC_EXP, RC_GAU, RC_CS, RC_TOEP, RC_US, RC_MAT };
 struct ResCor {
     bool on = false; int type = 0, k = 0, start = 0;
     std::vector<int> ptr;                 // rows of group g: [ptr[g], ptr[g + 1])
@@ -32,6 +32,7 @@ struct ResCor {
     int npar() const { return type == RC_TOEP ? k - 1 : type == RC_US ? k * (k - 1) / 2 : 1; }
     bool markov() const { return type == RC_AR1 || (type == RC_EXP && pos.cols() == 1); }
     int nacc() const { return type == RC_TOEP ? k : type == RC_US ? k * k : 1; }
+    int kern() const { return type == RC_EXP ? K_EXP : type == RC_GAU ? K_GAU : k == 3 ? K_MAT3 : K_MAT5; } // for RC_MAT, k is twice the smoothness
     int groups() const { return static_cast<int>(ptr.size()) - 1; }
 
     // Compound symmetry: rho between -1 / (k - 1) and 1, and 0 at parameter value 0.
@@ -58,7 +59,7 @@ struct ResCor {
         case RC_CS: return rho[0];
         case RC_TOEP: return ac[static_cast<int>(std::fabs(pos(a, 0) - pos(b, 0)))];
         case RC_US: return R(static_cast<int>(pos(a, 0)), static_cast<int>(pos(b, 0)));
-        default: { const double u = distance(a, b) * rho[0]; return std::exp(type == RC_EXP ? -u : -u * u); }
+        default: { const double u = distance(a, b) * rho[0]; return kernel(kern(), u); }
         }
     }
     // Adds the part of a group to the accumulator, whose elements chain() turns into derivatives.
@@ -68,12 +69,12 @@ struct ResCor {
         case RC_CS: acc[0] += G(r, c); break;
         case RC_TOEP: acc[static_cast<int>(std::fabs(pos(b + r, 0) - pos(b + c, 0)))] += G(r, c); break;
         case RC_US: acc[static_cast<int>(pos(b + r, 0)) + k * static_cast<int>(pos(b + c, 0))] += G(r, c); break;
-        default: { const double u = distance(b + r, b + c) * rho[0]; acc[0] += G(r, c) * (type == RC_EXP ? u * std::exp(-u) : 2 * u * u * std::exp(-u * u)); }
+        default: { const double u = distance(b + r, b + c) * rho[0]; acc[0] += G(r, c) * kernel_deriv(kern(), u); }
         }
     }
     void chain(const double* acc, double* grad) const {
         typedef std::complex<double> C; const int np = npar();
-        if (type == RC_AR1 || type == RC_EXP || type == RC_GAU) { grad[0] = acc[0]; return; }
+        if (type == RC_AR1 || type == RC_EXP || type == RC_GAU || type == RC_MAT) { grad[0] = acc[0]; return; }
         if (type == RC_CS) { grad[0] = acc[0] * std::imag(cs(C(par[0], 1e-30))) * 1e30; return; }
         std::vector<C> z(np), a; Eigen::Matrix<C, Eigen::Dynamic, Eigen::Dynamic> M;
         for (int m = 0; m < np; ++m) {

@@ -348,6 +348,29 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// kernel_cpp
+Rcpp::NumericVector kernel_cpp(int type, Rcpp::NumericVector u);
+RcppExport SEXP _turboglmm_kernel_cpp(SEXP typeSEXP, SEXP uSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< int >::type type(typeSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type u(uSEXP);
+    rcpp_result_gen = Rcpp::wrap(kernel_cpp(type, u));
+    return rcpp_result_gen;
+END_RCPP
+}
+// nearest_cpp
+Vec nearest_cpp(Mat x);
+RcppExport SEXP _turboglmm_nearest_cpp(SEXP xSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Mat >::type x(xSEXP);
+    rcpp_result_gen = Rcpp::wrap(nearest_cpp(x));
+    return rcpp_result_gen;
+END_RCPP
+}
 
 static const R_CallMethodDef CallEntries[] = {
     {"_turboglmm_set_threads_cpp", (DL_FUNC) &_turboglmm_set_threads_cpp, 1},
@@ -375,6 +398,8 @@ static const R_CallMethodDef CallEntries[] = {
     {"_turboglmm_family_eval_cpp", (DL_FUNC) &_turboglmm_family_eval_cpp, 9},
     {"_turboglmm_cov_build_cpp", (DL_FUNC) &_turboglmm_cov_build_cpp, 5},
     {"_turboglmm_cov_npar_cpp", (DL_FUNC) &_turboglmm_cov_npar_cpp, 2},
+    {"_turboglmm_kernel_cpp", (DL_FUNC) &_turboglmm_kernel_cpp, 2},
+    {"_turboglmm_nearest_cpp", (DL_FUNC) &_turboglmm_nearest_cpp, 1},
     {NULL, NULL, 0}
 };
 
