@@ -18,7 +18,7 @@ Most models written for lme4 or glmmTMB can be fitted with turboglmm after the n
 
 ## Corresponding calls
 
-| Model | lme4 or glmmTMB | turboglmm |
+| Model | Other package | turboglmm |
 |:--|:--|:--|
 | Linear | `lmer(y ~ x + (x \| id), d)` | `turboglmm(y ~ x + (x \| id), d)` |
 | Binary | `glmer(y ~ x + (1 \| id), d, binomial)` | `turboglmm(y ~ x + (1 \| id), d, binomial)` |
@@ -26,7 +26,9 @@ Most models written for lme4 or glmmTMB can be fitted with turboglmm after the n
 | Negative binomial | `glmer.nb(y ~ x + (1 \| id), d)` or `glmmTMB(..., family = nbinom2)` | `turboglmm(..., family = nbinom2())` |
 | Zero inflation | `glmmTMB(..., ziformula = ~ x)` | the same argument |
 | Unequal dispersion | `glmmTMB(..., dispformula = ~ x)` | the same argument |
-| Autoregressive correlation | `glmmTMB(y ~ x + ar1(0 + time \| id))` | the same term |
+| Autoregressive random effects | `glmmTMB(y ~ x + ar1(0 + time \| id))` | the same term |
+| Autoregressive residuals | `nlme::lme(y ~ x, random = ~ 1 \| id, correlation = corAR1(form = ~ time \| id))` | `turboglmm(y ~ x + (1 \| id), correlation = ~ ar1(time \| id))` |
+| Unstructured covariance of repeated measures | `nlme::gls(y ~ x, correlation = corSymm(form = ~ as.integer(visit) \| id), weights = varIdent(form = ~ 1 \| visit))` | `turboglmm(y ~ x, dispformula = ~ visit, correlation = ~ us(visit \| id))` |
 | Quadrature | `glmer(..., nAGQ = 10)` | the same argument; chosen automatically by default |
 
 The functions that are applied to a fitted model have the same names in most cases: `summary()`, `fixef()`, `ranef()`, `VarCorr()`, `predict()`, `simulate()`, `anova()`, `drop1()`, `confint()`, and `update()`, as well as `isSingular()`, `ngrps()`, and `refit()` from lme4.

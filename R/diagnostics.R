@@ -94,7 +94,7 @@ dfbetas.turboglmm_influence <- function(model, ...) sweep(dfbeta.turboglmm_influ
 #' @importFrom stats hatvalues
 #' @export
 hatvalues.turboglmm <- function(model, ...) {
-    no_iterative(model, "hatvalues()")
+    no_iterative(model, "hatvalues()"); no_correlation(model, "hatvalues()")
     if (several_predictors(model)) stop("leverages are not available for models with random effects in the zero-inflation or dispersion model", call. = FALSE)
     M <- engine_of(model)$model; n <- model$nobs; i <- row_info(model); bn <- names(model$coefficients)[!is.na(model$coefficients)]
     X <- M$fx$X[, bn, drop = FALSE]

@@ -13,6 +13,10 @@ engine_new_cpp <- function(data, compress = FALSE) {
     .Call(`_turboglmm_engine_new_cpp`, data, compress)
 }
 
+memory_gb_cpp <- function() {
+    .Call(`_turboglmm_memory_gb_cpp`)
+}
+
 engine_iterative_cpp <- function(ptr, probes = 0L) {
     .Call(`_turboglmm_engine_iterative_cpp`, ptr, probes)
 }
@@ -67,6 +71,14 @@ engine_agq_fit_cpp <- function(ptr, psi, hess, node, lweight, maxit, tol, verbos
 
 engine_scores_cpp <- function(ptr, psi, node, lweight, cluster = as.integer( c()), m = 0L) {
     .Call(`_turboglmm_engine_scores_cpp`, ptr, psi, node, lweight, cluster, m)
+}
+
+engine_color_cpp <- function(ptr, psi, z) {
+    .Call(`_turboglmm_engine_color_cpp`, ptr, psi, z)
+}
+
+rescor_values_cpp <- function(type, k, par) {
+    .Call(`_turboglmm_rescor_values_cpp`, type, k, par)
 }
 
 engine_correction_cpp <- function(ptr, psi, eps) {

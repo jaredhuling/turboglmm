@@ -18,6 +18,7 @@ turboglmm(
   REML = NULL,
   nAGQ = "auto",
   cov = NULL,
+  correlation = NULL,
   prior = NULL,
   start = NULL,
   control = turboglmm_control()
@@ -71,6 +72,9 @@ use the same number, and \code{\link[=anova]{anova()}} refits the models when th
 \code{\link[=check_laplace]{check_laplace()}}.}
 
 \item{cov}{Named list of known covariance matrices, named by grouping factor.}
+
+\item{correlation}{One-sided formula for the correlation of the residuals of a Gaussian model with the identity link, for
+example \code{~ ar1(time | id)}. See the section on correlated residuals. The default, \code{NULL}, specifies independent residuals.}
 
 \item{prior}{Optional penalties from \code{\link[=turboglmm_prior]{turboglmm_prior()}}.}
 
@@ -153,6 +157,33 @@ A standard deviation above 8 on the logit or log scale corresponds to groups
 that have additional zeros (or a larger dispersion) either almost always or
 almost never. The likelihood is nearly flat in this region, so a penalty limits
 the standard deviations in these two parts of the model to about 8.
+}
+
+\section{Correlated residuals}{
+
+For Gaussian models with the identity link, the argument \code{correlation} specifies the correlation of the residuals
+within groups of rows. Rows in different groups have independent residuals. The formula has the form
+\code{~ structure(position | group)}, where the position is usually a time. Without \verb{| group}, all rows form one group.
+\describe{
+\item{\code{ar1(time | id)}}{first-order autoregressive, with correlation \eqn{\rho^d}{rho^d} at distance d. The positions
+are whole numbers, and gaps are allowed}
+\item{\code{exp(time | id)}, \code{exp(x + y)}}{exponential decay, with correlation \eqn{\exp(-d / r)}{exp(-d / r)} at distance d
+and range r. The positions can be irregular and have several coordinates}
+\item{\code{gau(time | id)}}{squared-exponential decay, with correlation \eqn{\exp(-(d / r)^2)}{exp(-(d / r)^2)}}
+\item{\code{cs(1 | id)}}{the same correlation, which can be negative, between each pair of rows}
+\item{\code{toep(time | id)}}{one correlation for each distance between whole-number positions}
+\item{\code{us(visit | id)}}{one correlation for each pair of positions}
+}
+Random effects are optional. If the model has random effects, each of their grouping factors must be constant within the
+groups of \code{correlation}. The residual variance is specified by \code{dispformula}, so that
+\code{dispformula = ~ visit} with \code{correlation = ~ us(visit | id)} corresponds to an unstructured covariance matrix, as in a mixed
+model for repeated measures.
+
+The computing time for \code{ar1()} and for \code{exp()} with one coordinate is proportional to the number of rows. The other
+structures factorize a matrix for each group, so the time increases with the cube of the size of the largest groups.
+
+For other families, a structured random effect such as \code{ar1(0 + factor(time) | id)} in the main formula describes
+correlation over time. In a Gaussian model, such a term adds to the independent residuals, whereas \code{correlation} replaces them.
 }
 
 \section{Relation to other packages}{

@@ -64,6 +64,30 @@
 #' that have additional zeros (or a larger dispersion) either almost always or
 #' almost never. The likelihood is nearly flat in this region, so a penalty limits
 #' the standard deviations in these two parts of the model to about 8.
+#' @section Correlated residuals:
+#' For Gaussian models with the identity link, the argument `correlation` specifies the correlation of the residuals
+#' within groups of rows. Rows in different groups have independent residuals. The formula has the form
+#' `~ structure(position | group)`, where the position is usually a time. Without `| group`, all rows form one group.
+#' \describe{
+#'   \item{`ar1(time | id)`}{first-order autoregressive, with correlation \eqn{\rho^d}{rho^d} at distance d. The positions
+#'     are whole numbers, and gaps are allowed}
+#'   \item{`exp(time | id)`, `exp(x + y)`}{exponential decay, with correlation \eqn{\exp(-d / r)}{exp(-d / r)} at distance d
+#'     and range r. The positions can be irregular and have several coordinates}
+#'   \item{`gau(time | id)`}{squared-exponential decay, with correlation \eqn{\exp(-(d / r)^2)}{exp(-(d / r)^2)}}
+#'   \item{`cs(1 | id)`}{the same correlation, which can be negative, between each pair of rows}
+#'   \item{`toep(time | id)`}{one correlation for each distance between whole-number positions}
+#'   \item{`us(visit | id)`}{one correlation for each pair of positions}
+#' }
+#' Random effects are optional. If the model has random effects, each of their grouping factors must be constant within the
+#' groups of `correlation`. The residual variance is specified by `dispformula`, so that
+#' `dispformula = ~ visit` with `correlation = ~ us(visit | id)` corresponds to an unstructured covariance matrix, as in a mixed
+#' model for repeated measures.
+#'
+#' The computing time for `ar1()` and for `exp()` with one coordinate is proportional to the number of rows. The other
+#' structures factorize a matrix for each group, so the time increases with the cube of the size of the largest groups.
+#'
+#' For other families, a structured random effect such as `ar1(0 + factor(time) | id)` in the main formula describes
+#' correlation over time. In a Gaussian model, such a term adds to the independent residuals, whereas `correlation` replaces them.
 #' @section Relation to other packages:
 #' The Laplace approximation can use either the observed or the expected
 #' information of the random effects. This package and glmmTMB use the observed
@@ -108,6 +132,8 @@
 #'   use the same number, and [anova()] refits the models when the numbers differ. See also
 #'   [check_laplace()].
 #' @param cov Named list of known covariance matrices, named by grouping factor.
+#' @param correlation One-sided formula for the correlation of the residuals of a Gaussian model with the identity link, for
+#'   example `~ ar1(time | id)`. See the section on correlated residuals. The default, `NULL`, specifies independent residuals.
 #' @param prior Optional penalties from [turboglmm_prior()].
 #' @param start Optional fitted model whose estimates are used as starting values.
 #' @param control Settings from [turboglmm_control()].
@@ -121,7 +147,7 @@
 #' @export
 turboglmm <- function(formula, data = NULL, family = stats::gaussian(), ziformula = NULL, dispformula = ~ 1,
                      weights, offset, subset, na.action, contrasts = NULL, REML = NULL, nAGQ = "auto",
-                     cov = NULL, prior = NULL, start = NULL, control = turboglmm_control()) {
+                     cov = NULL, correlation = NULL, prior = NULL, start = NULL, control = turboglmm_control()) {
     cl <- match.call()
     family <- resolve_family(family, parent.frame())
     if (is.null(data)) data <- environment(formula)
@@ -133,7 +159,10 @@ turboglmm <- function(formula, data = NULL, family = stats::gaussian(), ziformul
     if ((length(all.vars(dispformula)) || length(df$bars)) && !isTRUE(family_table[[family$family]]$disp))
         stop(sprintf("the %s family has no dispersion parameter, so 'dispformula' cannot be used", family$family), call. = FALSE)
     if (isTRUE(family_table[[family$family]]$disp) && !length(df$bars) && !length(all.vars(dispformula)) && attr(stats::terms(dispformula), "intercept") == 0L)
-        stop("'dispformula = ~ 0' is not available: the dispersion parameter is always estimated. For a Gaussian model with an ar1() or other structured term, the residual variance is estimated in addition to it", call. = FALSE)
+        stop("'dispformula = ~ 0' is not available: the dispersion parameter is always estimated. For a Gaussian model whose residuals follow ar1() or another structure, use the argument 'correlation'", call. = FALSE)
+    rescor <- parse_correlation(correlation)
+    if (!is.null(rescor) && (family$family != "gaussian" || family$link != "identity")) stop("'correlation' is available only for Gaussian models with the identity link; for other models use a structured random effect such as ar1(0 + factor(time) | id)", call. = FALSE)
+    if (!is.null(rescor) && length(df$bars)) stop("'correlation' cannot be combined with random effects in 'dispformula'", call. = FALSE)
     sm <- extract_smooths(formula) # first, because splitting off the random effects would drop s()
     pf <- parse_formula(sm$fixed)
     if (!is.null(cov) && (is.null(names(cov)) || !all(names(cov) %in% vapply(c(pf$bars, zf$bars, df$bars), `[[`, "", "name"))))
@@ -143,13 +172,13 @@ turboglmm <- function(formula, data = NULL, family = stats::gaussian(), ziformul
     pf$bars <- c(pf$bars, zf$bars, df$bars)
     mfc <- cl[c(1L, match(c("data", "subset", "weights", "offset", "na.action"), names(cl), 0L))]
     mfc[[1L]] <- quote(stats::model.frame)
-    mfc$formula <- frame_formula(pf$fixed, pf$bars, c(list(zf$fixed, df$fixed), lapply(sm$smooths, function(e) as.call(list(as.name("~"), e)))), data)
+    mfc$formula <- frame_formula(pf$fixed, pf$bars, c(list(zf$fixed, df$fixed, correlation_vars(rescor)), lapply(sm$smooths, function(e) as.call(list(as.name("~"), e)))), data)
     mfc$drop.unused.levels <- TRUE
     frame <- eval(mfc, parent.frame())
     if (nrow(frame) == 0L) stop("no complete observations", call. = FALSE)
 
     spec <- list(fixed = pf$fixed, bars = pf$bars, ziformula = ziformula, dispformula = dispformula, zi_fixed = zf$fixed, disp_fixed = df$fixed, contrasts = contrasts, smooths = sm$smooths,
-                 cov = cov, prior = check_prior(prior), family = family)
+                 cov = cov, correlation = rescor, prior = check_prior(prior), family = family)
     if (is.null(REML)) REML <- family$family == "gaussian" && family$link == "identity"
     M <- build_model(spec, frame)
     if (isTRUE(control$setup_only)) return(list(M = M, spec = spec, frame = frame, call = cl, formula = formula, REML = REML, nAGQ = nAGQ, control = control)) # for turboglmm_many()
@@ -206,7 +235,9 @@ build_model <- function(spec, frame) {
         if (term_part(t) == "cond" && nlevels(t$f) * t$k >= n && spec$family$family %in% c("gaussian", "t", "Gamma", "inverse.gaussian", "lognormal") && nlevels(t$f) >= n)
             stop(sprintf("the grouping factor '%s' has a level for every observation, so its variance cannot be separated from the residual variance", t$name), call. = FALSE)
     }
-    E <- engine_data(resp, off, fx$X, dp$X, if (is.null(zi)) NULL else zi$X, terms, spec$family, spec$prior)
+    E <- engine_data(resp, off, fx$X, dp$X, if (is.null(zi)) NULL else zi$X, terms, spec$family, spec$prior,
+                     if (!is.null(spec$correlation)) function(lev) make_correlation(spec$correlation, frame, terms, lev))
+    if (!is.null(spec$correlation) && any(resp$wt == 0)) stop("weights of zero cannot be used with 'correlation'; leave out these rows", call. = FALSE)
     c(E, list(resp = resp, offset = off, fx = fx, zi = zi, dp = dp, terms = terms, smooths = smooths))
 }
 
@@ -242,12 +273,20 @@ fit_model <- function(M, spec, frame, call, formula, REML, nAGQ, start, control)
     minutes <- engine_work_cpp(ptr) * 4.5e-8 / 60 # measured for fits of 3 to 130 seconds
     if (minutes > 2) message(sprintf("The crossed random effects have many levels that occur together; this fit may take %s or more.", if (minutes < 90) sprintf("%.0f minutes", minutes) else if (minutes < 2880) sprintf("%.0f hours", minutes / 60) else sprintf("%.0f days", minutes / 1440)))
     s <- start_values(M$resp, M$offset, M, spec$family)
+    if (!is.null(M$rescor)) { k <- M$rescor$npar; nt <- length(s$theta); s$theta <- c(s$theta, start_correlation(M)); s$prec <- append(s$prec, rep(1 / max(length(M$data$correlation$ptr) - 1, 10), k), nt) }
     if (!is.null(start)) s <- warm_start(start, s, M)
     try_fit <- function(theta, aux, beta, skip = FALSE, newton = 15L)
         engine_fit_cpp(ptr, c(theta, aux), beta, s$prec, REML && length(beta) > 0L, control$hessian, control$maxit, control$tol, control$verbose, skip, newton)
     rotatable <- any(vapply(M$data$terms, function(t) t$type == cov_codes[["us"]] && t$k > 1L, TRUE))
     r <- try_fit(s$theta, s$aux, s$beta, newton = if (rotatable) 6L else 15L)
     tries <- 1L
+    # With random effects, strong correlation over a long range and a random intercept describe
+    # similar data, and the likelihood can have a maximum for each description.
+    if (!is.null(M$rescor) && M$rescor$type %in% c("ar1", "exp", "gau") && length(M$terms)) {
+        th <- s$theta; th[length(th)] <- if (M$rescor$type == "ar1") 1.5 else 2.5
+        r2 <- try_fit(th, s$aux, s$beta); tries <- 2L
+        if (isTRUE(r2$ok) && (!isTRUE(r$ok) || (r2$value < r$value - 1e-6 && (isTRUE(r2$converged) || !isTRUE(r$converged))))) r <- r2
+    }
     if (several && !isTRUE(r$ok)) for (a in c(0.1, 0.01)) { # the curvature is safe when the variances are small
         r <- try_fit(moderate_theta(M, a), s$aux, s$beta, skip = a < 0.1); tries <- tries + 1L; if (isTRUE(r$ok)) break }
     # A singular covariance matrix can slow Newton's method; continue from the same
@@ -340,6 +379,7 @@ fit_model <- function(M, spec, frame, call, formula, REML, nAGQ, start, control)
         return(fit_model(M, spec, frame, call, formula, REML, if (asked_auto) "auto" else nAGQ0, NULL, control))
     }
     if (length(out$fit$at_limit)) warning("the standard deviation of ", paste(out$fit$at_limit, collapse = " and "), " is at its upper limit: groups seem to have this feature entirely or not at all; see check_fit()", call. = FALSE)
+    else if (singular_correlation(out)) warning("the correlation matrix of the residuals is estimated as singular, so the estimates are not reliable; the data have too few groups for ", M$rescor$label, ". Use a structure with fewer parameters; see check_fit()", call. = FALSE)
     else if (!out$fit$converged) warning("the fit did not meet the convergence criterion; see check_fit() for the likely cause", call. = FALSE)
     else if (sep) warning("some estimates are extremely large, because ", if (is_count(name)) "every count is zero for some values of the covariates. " else "a covariate or the groups (nearly) perfectly predict the response. ",
                           "Use prior = turboglmm_prior(", if (is_binomial(name) && !REML && !several) "soft = TRUE" else "beta_sd = 2.5", ") for finite estimates; see check_fit()", call. = FALSE)
@@ -414,13 +454,13 @@ largest_sd <- function(ptr, r, REML) {
 
 # Starting values with standard deviation sd0 and no correlation.
 moderate_theta <- function(M, sd0) {
-    as.numeric(unlist(lapply(seq_along(M$data$terms), function(i) {
+    c(as.numeric(unlist(lapply(seq_along(M$data$terms), function(i) {
         t <- M$data$terms[[i]]; k <- t$k; np <- M$npar[i]
         if (t$type == 0L) { L <- diag(sd0, k); L[lower.tri(L, TRUE)] }
         else if (t$type == 1L) rep(sd0, k)
         else if (t$type %in% c(3L, 6L, 7L)) c(rep(log(sd0), k), rep(0.1, np - k))
         else c(sd0, rep(0.1, np - 1L))
-    })))
+    }))), if (!is.null(M$rescor)) start_correlation(M))
 }
 
 # Estimates that are infinite or nearly so: (nearly) perfect prediction of a
@@ -442,7 +482,8 @@ separation <- function(object) {
 
 warm_start <- function(start, s, M) {
     if (!inherits(start, "turboglmm")) stop("'start' must be a fitted turboglmm model", call. = FALSE)
-    it <- start$internal
+    it <- start$internal; r0 <- start$spec$correlation; r1 <- M$rescor
+    if (!identical(r0$type, r1$type) || (!is.null(r1) && r1$npar != length(it$theta) - length(s$theta) + r1$npar)) it$theta <- NULL # other parameters
     if (length(it$theta) == length(s$theta) && length(start$Sigma) == length(M$terms)) {
         # the two models may use different internal coordinates, b = A b_int
         for (i in seq_along(M$terms)) if (M$data$terms[[i]]$type == cov_codes[["us"]] && !M$terms[[i]]$known && ncol(start$Sigma[[i]]) == M$data$terms[[i]]$k) {
@@ -567,7 +608,7 @@ check_prior <- function(prior) {
 # ---- results on the original scale -------------------------------------------
 
 split_psi <- function(M, psi, REML) {
-    p <- if (REML) 0L else ncol(M$ox$B); nt <- sum(M$npar)
+    p <- if (REML) 0L else ncol(M$ox$B); nt <- sum(M$npar) + n_correlation(M)
     list(beta = psi[seq_len(p)], theta = psi[p + seq_len(nt)], aux = psi[p + nt + seq_len(length(psi) - p - nt)]) # not psi[-seq_len(.)], which is empty for 0
 }
 aux_index <- function(M) {
@@ -592,7 +633,7 @@ term_cov <- function(M, theta) lapply(seq_along(M$terms), function(i) {
 # log standard deviations, and inverse hyperbolic tangents of correlations.
 natural_theta <- function(M, theta) {
     S <- term_cov(M, theta)
-    unlist(lapply(seq_along(S), function(i) {
+    c(unlist(lapply(seq_along(S), function(i) {
         sd <- sqrt(diag(S[[i]])); lsd <- log(sd)
         type <- M$terms[[i]]$type
         if (type %in% c("homdiag", "homcs", "ar1", "homtoep", "exp", "gau")) lsd <- lsd[1L]
@@ -603,9 +644,9 @@ natural_theta <- function(M, theta) {
             atanh(pmin(pmax(cr, -1 + 1e-12), 1 - 1e-12))
         }
         c(lsd, z)
-    }))
+    })), if (!is.null(M$rescor)) natural_correlation(M$rescor, theta[sum(M$npar) + seq_len(M$rescor$npar)]))
 }
-natural_names <- function(M) unlist(lapply(M$terms, function(t) {
+natural_names <- function(M) c(unlist(lapply(M$terms, function(t) {
     if (t$known) return(paste0("sd(", t$name, ")"))
     nm <- t$names; k <- t$k
     hom <- t$type %in% c("homdiag", "homcs", "ar1", "homtoep", "exp", "gau")
@@ -616,7 +657,7 @@ natural_names <- function(M) unlist(lapply(M$terms, function(t) {
         else { ij <- which(lower.tri(diag(k)), arr.ind = TRUE); paste0("cor(", nm[ij[, 2L]], ",", nm[ij[, 1L]], "|", t$name, ")") }
     }
     c(s, r)
-}))
+})), if (!is.null(M$rescor)) correlation_names(M$rescor))
 
 num_jacobian <- function(f, x) {
     f0 <- f(x)
@@ -630,7 +671,9 @@ num_jacobian <- function(f, x) {
 # standard errors of unaffected coefficients stay correct.
 safe_inverse <- function(H) {
     if (!length(H)) return(H)
-    d <- sqrt(pmax(abs(diag(H)), 1e-300)); e <- eigen(H / tcrossprod(d), symmetric = TRUE)
+    d <- sqrt(pmax(abs(diag(H)), 1e-300)); R <- H / tcrossprod(d)
+    if (any(!is.finite(R))) return(matrix(NA_real_, nrow(H), ncol(H))) # only for fits that failed
+    e <- eigen(R, symmetric = TRUE)
     (e$vectors %*% (t(e$vectors) / pmax(e$values, 1e-9))) / tcrossprod(d)
 }
 

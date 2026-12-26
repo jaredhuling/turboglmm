@@ -275,6 +275,7 @@ public:
 
     int threads() const { return P.nthread; }
 #include "iterative.h"
+#include "rescor.h"
 
     void init() {
         F = static_cast<int>(P.fac.size());
@@ -841,6 +842,7 @@ public:
             P.fac[t.factor].Lambda.block(t.col, t.col, t.k, t.k) = L;
         }
         o += P.ntheta;
+        if (rc.on && !whiten(th + rc.start, P.Ad * psi.segment(o, nd()))) return false;
         set_lambda();
         const auto fill = [&](int slot, const Vec& v) {
             a[slot] = v; if (!P.fs.multi) { la[slot].resize(P.n); sa[slot].resize(P.n); wa[slot].resize(P.n); }
@@ -856,7 +858,7 @@ public:
             fill(0, up); fill(1, dn);
             return cuts.allFinite();
         }
-        if (nd()) { fill(0, P.Ad * psi.segment(o, nd())); o += nd(); }
+        if (nd()) { fill(0, rc.on ? Vec(Vec::Zero(P.n)) : Vec(P.Ad * psi.segment(o, nd()))); o += nd(); }
         if (P.fs.fam == ORDBETA) { // the upper cutpoint is the lower one plus exp(.) if both exist
             const double c1 = (P.fs.bounds & 1) ? psi[o] : 0, c2 = P.fs.bounds == 3 ? c1 + std::exp(psi[o + 1]) : P.fs.bounds == 2 ? psi[o] : 0;
             fill(1, Vec::Constant(P.nobs, c1)); fill(2, Vec::Constant(P.nobs, c2));
@@ -1191,7 +1193,7 @@ public:
         if (!psi.allFinite() || !set_parameters(psi)) return kInf;
         double val = find_mode(tol);
         if (!std::isfinite(val) || (guard > 0 && F > 0 && smallest_pivot() < guard)) return kInf;
-        val += 0.5 * logdet_u - P.constant;
+        val += 0.5 * logdet_u - P.constant; if (rc.on) val += rc.logdet;
         if (iterative) { if (!run_probes()) return kInf; val += 0.5 * probe_ld.mean(); }
         if (border) val += 0.5 * logdet_c - P.logdet_x - 0.9189385332046727 * P.p;
         else if (P.beta_prec > 0) val += 0.5 * P.beta_prec * (P.beta_pen.array() * beta.array().square()).sum();
@@ -1293,6 +1295,7 @@ public:
         else for (int k = 0; k < 3; ++k) if (this->a[k].size()) ax[k] = -la[k] + 0.5 * h.cwiseProduct(wa[k]) + ev.cwiseProduct(sa[k]);
         if (keep_rows) { zrow = zs; vkeep = v; for (int k = 0; k < 3; ++k) arow[k] = ax[k]; }
         assemble(psi, grad, o0, zs, Gsum, ax);
+        if (rc.on) { const Mat g = correlation_gradient(); grad.segment(o0 + P.ntheta, nd()) = g.col(0).head(nd()); grad.segment(o0 + rc.start, rc.npar()) = g.col(0).tail(rc.npar()); }
         return corr;
     }
 

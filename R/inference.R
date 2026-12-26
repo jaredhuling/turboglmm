@@ -342,6 +342,12 @@ check_fit <- function(object) {
         add("variance components", "note", if (k == 1L) sprintf("The variance of (%s) is estimated as zero. The estimates are valid, and the term can be removed without changing the fit.", names(object$Sigma)[i])
             else sprintf("The covariance matrix for '%s' has less than full rank: some combination of its %d coefficients has zero variance. The estimates of the fixed effects are valid. A simpler structure such as (x || %s) or cs() may describe the data as well.", names(object$Sigma)[i], k, names(object$Sigma)[i]))
     } else if (length(object$Sigma)) add("variance components", "ok", "All covariance matrices have full rank.")
+    if (!is.null(s <- object$spec$correlation)) {
+        R <- residual_correlation(object)
+        if (singular_correlation(object)) add("residual correlation", "problem", sprintf("The correlation matrix %s is estimated as singular, where the likelihood has no maximum. This occurs when there are few groups with rows at all positions. Use a structure with fewer parameters, such as cs() or ar1().", s$label))
+        else if (length(R) == 1L && s$type %in% c("ar1", "cs") && abs(R) > 0.999) add("residual correlation", "note", sprintf("The correlation %s is %.4f, so the residuals of a group are nearly constant or alternate in sign, and their variance is estimated imprecisely.", s$label, R))
+        else add("residual correlation", "ok", sprintf("The correlation matrix %s has full rank.", s$label))
+    }
     few <- object$groups[object$groups < 5L & object$types[!object$smooth] != "fixed"]
     if (length(few)) add("number of levels", "note", sprintf("%s has only %d levels, so its variance is estimated imprecisely; a fixed effect may be preferable.", names(few), few))
     if (is_binomial(name) || name == "cumulative" || is_count(name)) {

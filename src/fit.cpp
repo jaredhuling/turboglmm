@@ -81,10 +81,17 @@ SEXP engine_new_cpp(List data, bool compress = false) {
     double work = 0; for (auto& f : P.fac) work += double(P.n) * f.K * f.K;
     work += double(P.n) * (4 + P.p);
     P.nthread = work < 3e4 ? 1 : effective_threads();
-    if (compress) compress_gaussian(P, P.nthread);
+    if (data.containsElementNamed("correlation")) {
+        List c = data["correlation"];
+        E->init_correlation(as<int>(c["type"]), as<int>(c["k"]), as<std::vector<int>>(c["ptr"]), as<Mat>(c["pos"]), as<std::vector<int>>(c["pattern"]));
+    } else if (compress) compress_gaussian(P, P.nthread);
     E->init();
     return Rcpp::XPtr<Engine>(E.release(), true);
 }
+
+// Memory in GB that one model may use.
+// [[Rcpp::export]]
+double memory_gb_cpp() { return allowed_memory(); }
 
 // Is the iterative solver used? With probes > 0, sets the number of its random vectors.
 // [[Rcpp::export]]
@@ -138,12 +145,12 @@ static List state(Engine& E, const Vec& psi) {
         }
         cv[k] = a;
     }
-    Vec eta = E.eta; Mat aux(E.P.parts.size() ? E.P.nobs : 0, E.P.parts.size()); // random parts of the other predictors
+    Vec eta = E.rc.on ? E.raw_eta() : E.eta; Mat aux(E.P.parts.size() ? E.P.nobs : 0, E.P.parts.size()); // random parts of the other predictors
     if (E.P.fs.multi) { eta.resize(E.P.nobs); for (Index i = 0; i < E.P.nobs; ++i) { eta[i] = E.eta[i * E.P.nrow]; for (int d = 1; d < E.P.D; ++d) aux(i, d - 1) = E.eta[i * E.P.nrow + d]; } }
     return List::create(Named("value") = f, Named("gradient") = g, Named("u") = E.u, Named("beta") = E.beta, Named("eta") = eta, Named("eta_random") = aux,
                         Named("Lambda") = Lam, Named("condvar") = cv,
                         Named("cov_beta") = E.border && E.P.p ? Mat(E.Cllt.solve(Mat::Identity(E.P.p, E.P.p))) : Mat(0, 0),
-                        Named("cuts") = E.cuts, Named("p_mode") = f);
+                        Named("cuts") = E.cuts, Named("p_mode") = f, Named("whitened") = E.rc.on ? E.s : Vec());
 }
 // [[Rcpp::export]]
 List engine_state_cpp(SEXP ptr, Vec psi, bool border) {
@@ -485,7 +492,7 @@ Mat engine_scores_cpp(SEXP ptr, Vec psi, Vec node, Vec lweight, Rcpp::IntegerVec
         const int j = cl[i];
         if (p) for (Index r = i * E.P.nrow; r < (i + 1) * E.P.nrow; ++r) out.row(j).head(p) += z[r] * E.P.X.row(r);
         if (nc) { const int c = static_cast<int>(E.P.y[i]); if (c <= nc) gc(c - 1, j) += a[0][i]; if (c > 1) gc(c - 2, j) += a[1][i]; continue; }
-        if (nd) out.row(j).segment(o, nd) += a[0][i] * E.P.Ad.row(i);
+        if (nd && !E.rc.on) out.row(j).segment(o, nd) += a[0][i] * E.P.Ad.row(i);
         if (E.P.fs.fam == ORDBETA) { double g[2] = {0, 0}; E.cut_gradient(a[1][i], a[2][i], psi.data() + o + nd, g); for (int k = 0; k < ns; ++k) out(j, o + nd + k) += g[k]; continue; }
         if (ns) out(j, o + nd) += a[1][i];
         if (nz) out.row(j).segment(o + nd + ns, nz) += a[2][i] * E.P.Az.row(i);
@@ -497,7 +504,25 @@ Mat engine_scores_cpp(SEXP ptr, Vec psi, Vec node, Vec lweight, Rcpp::IntegerVec
         out.row(j).segment(p, E.P.ntheta) = gt.transpose();
         if (nc) { for (int k = nc - 1; k > 0; --k) { out(j, o + k) = gc(k, j) * std::exp(psi[o + k]); gc(k - 1, j) += gc(k, j); } out(j, o) = gc(0, j); }
     }
+    if (E.rc.on) { const Mat g = E.correlation_gradient(cl.data(), m); const int nr = E.rc.npar(); out.middleCols(o, nd) = g.topRows(nd).transpose(); out.middleCols(p + E.rc.start, nr) = g.bottomRows(nr).transpose(); }
     return -out;
+}
+
+// Standard normal values z, one row per observation in the engine's order, with the correlation of
+// the residuals at the variance parameters psi (used with the fixed effects integrated out).
+// [[Rcpp::export]]
+Mat engine_color_cpp(SEXP ptr, Vec psi, Mat z) {
+    Engine& E = *Rcpp::XPtr<Engine>(ptr);
+    E.border = true; if (!E.rc.on || !E.set_parameters(psi)) Rcpp::stop("the correlation could not be evaluated");
+    return E.color(z);
+}
+// Correlations for the parameters of a structure: by lag for "toep", a matrix for "us", one value otherwise.
+// [[Rcpp::export]]
+Mat rescor_values_cpp(int type, int k, Vec par) {
+    Engine::ResCor c; c.type = type; c.k = k;
+    if (type == Engine::RC_TOEP) { std::vector<double> a; c.toep(par.data(), a); return Eigen::Map<Mat>(a.data(), k, 1); }
+    if (type == Engine::RC_US) { Mat R; c.us(par.data(), R); return R; }
+    return Mat::Constant(1, 1, type == Engine::RC_AR1 ? std::tanh(par[0]) : type == Engine::RC_CS ? c.cs(par[0]) : std::exp(par[0]));
 }
 
 // Second-order Laplace correction at each column of psi, with the same draws.

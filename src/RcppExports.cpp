@@ -45,6 +45,16 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// memory_gb_cpp
+double memory_gb_cpp();
+RcppExport SEXP _turboglmm_memory_gb_cpp() {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    rcpp_result_gen = Rcpp::wrap(memory_gb_cpp());
+    return rcpp_result_gen;
+END_RCPP
+}
 // engine_iterative_cpp
 bool engine_iterative_cpp(SEXP ptr, int probes);
 RcppExport SEXP _turboglmm_engine_iterative_cpp(SEXP ptrSEXP, SEXP probesSEXP) {
@@ -240,6 +250,32 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// engine_color_cpp
+Mat engine_color_cpp(SEXP ptr, Vec psi, Mat z);
+RcppExport SEXP _turboglmm_engine_color_cpp(SEXP ptrSEXP, SEXP psiSEXP, SEXP zSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< SEXP >::type ptr(ptrSEXP);
+    Rcpp::traits::input_parameter< Vec >::type psi(psiSEXP);
+    Rcpp::traits::input_parameter< Mat >::type z(zSEXP);
+    rcpp_result_gen = Rcpp::wrap(engine_color_cpp(ptr, psi, z));
+    return rcpp_result_gen;
+END_RCPP
+}
+// rescor_values_cpp
+Mat rescor_values_cpp(int type, int k, Vec par);
+RcppExport SEXP _turboglmm_rescor_values_cpp(SEXP typeSEXP, SEXP kSEXP, SEXP parSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< int >::type type(typeSEXP);
+    Rcpp::traits::input_parameter< int >::type k(kSEXP);
+    Rcpp::traits::input_parameter< Vec >::type par(parSEXP);
+    rcpp_result_gen = Rcpp::wrap(rescor_values_cpp(type, k, par));
+    return rcpp_result_gen;
+END_RCPP
+}
 // engine_correction_cpp
 Vec engine_correction_cpp(SEXP ptr, Mat psi, Mat eps);
 RcppExport SEXP _turboglmm_engine_correction_cpp(SEXP ptrSEXP, SEXP psiSEXP, SEXP epsSEXP) {
@@ -317,6 +353,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_turboglmm_set_threads_cpp", (DL_FUNC) &_turboglmm_set_threads_cpp, 1},
     {"_turboglmm_openmp_info_cpp", (DL_FUNC) &_turboglmm_openmp_info_cpp, 0},
     {"_turboglmm_engine_new_cpp", (DL_FUNC) &_turboglmm_engine_new_cpp, 2},
+    {"_turboglmm_memory_gb_cpp", (DL_FUNC) &_turboglmm_memory_gb_cpp, 0},
     {"_turboglmm_engine_iterative_cpp", (DL_FUNC) &_turboglmm_engine_iterative_cpp, 2},
     {"_turboglmm_engine_work_cpp", (DL_FUNC) &_turboglmm_engine_work_cpp, 1},
     {"_turboglmm_engine_rows_cpp", (DL_FUNC) &_turboglmm_engine_rows_cpp, 1},
@@ -331,6 +368,8 @@ static const R_CallMethodDef CallEntries[] = {
     {"_turboglmm_engine_moments_cpp", (DL_FUNC) &_turboglmm_engine_moments_cpp, 4},
     {"_turboglmm_engine_agq_fit_cpp", (DL_FUNC) &_turboglmm_engine_agq_fit_cpp, 9},
     {"_turboglmm_engine_scores_cpp", (DL_FUNC) &_turboglmm_engine_scores_cpp, 6},
+    {"_turboglmm_engine_color_cpp", (DL_FUNC) &_turboglmm_engine_color_cpp, 3},
+    {"_turboglmm_rescor_values_cpp", (DL_FUNC) &_turboglmm_rescor_values_cpp, 3},
     {"_turboglmm_engine_correction_cpp", (DL_FUNC) &_turboglmm_engine_correction_cpp, 3},
     {"_turboglmm_engine_newrow_cpp", (DL_FUNC) &_turboglmm_engine_newrow_cpp, 3},
     {"_turboglmm_family_eval_cpp", (DL_FUNC) &_turboglmm_family_eval_cpp, 9},

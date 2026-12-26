@@ -186,12 +186,18 @@ fitted.turboglmm <- function(object, ...) {
 #' the response and transforming the result to the standard normal scale, with randomization for
 #' discrete responses.
 #' @param object A fitted model.
-#' @param type Type of residual.
+#' @param type Type of residual. `"normalized"` residuals are available for models with the argument `correlation`. They are
+#'   divided by the standard deviation and transformed so that they are uncorrelated when the model is correct.
 #' @param ... Not used.
 #' @return A numeric vector.
 #' @export
-residuals.turboglmm <- function(object, type = c("pearson", "response", "quantile"), ...) {
+residuals.turboglmm <- function(object, type = c("pearson", "response", "quantile", "normalized"), ...) {
     type <- match.arg(type)
+    if (type == "normalized") {
+        if (is.null(object$spec$correlation)) stop("type = \"normalized\" is for models with the argument 'correlation'; use \"pearson\"", call. = FALSE)
+        e <- engine_of(object); r <- engine_state_cpp(e$ptr, object$internal$psi, object$REML)$whitened[order(e$model$perm)]
+        return(stats::naresid(object$na.action, stats::setNames(r, rownames(object$frame))))
+    }
     name <- object$family$family
     if (name == "cumulative" && type != "quantile") stop("only type = \"quantile\" is available for ordinal models", call. = FALSE)
     i <- row_info(object)
@@ -466,7 +472,8 @@ simulate.turboglmm <- function(object, nsim = 1L, seed = NULL, re.form = NA, ...
             P <- category_probs(object, eta); k <- 1L + rowSums(stats::runif(n) > t(apply(P, 1L, cumsum))[, -ncol(P), drop = FALSE])
             return(factor(M$resp$levels[k], levels = M$resp$levels, ordered = TRUE))
         }
-        y <- simulate_family(name, object$family$linkinv(eta), phi, i$shape, i$wt, i$size, pzi)
+        y <- if (is.null(M$rescor)) simulate_family(name, object$family$linkinv(eta), phi, i$shape, i$wt, i$size, pzi)
+             else eta + sqrt(phi / i$wt) * engine_color_cpp(engine_of(object)$ptr, c(object$internal$theta, object$internal$aux), matrix(stats::rnorm(n)))[order(M$perm)]
         if (is_binomial(name)) {
             if (is.matrix(y0)) return(structure(cbind(y, i$size - y), dimnames = list(NULL, colnames(y0))))
             if (is.factor(y0)) return(factor(levels(y0)[1L + y], levels = levels(y0)))
@@ -530,6 +537,12 @@ print_header <- function(x, tests = NULL) {
 }
 print_random <- function(x, digits) {
     if (length(x$Sigma)) { cat("\nRandom effects:\n"); print(VarCorr(x), digits = digits) }
+    if (!is.null(s <- x$spec$correlation)) {
+        cat("\nCorrelation of the residuals: ", s$label, "\n", sep = ""); R <- residual_correlation(x); sd <- sigma.turboglmm(x); show <- 1:min(NROW(R), 8L)
+        if (is.matrix(R)) { m <- format(round(R, 2L), nsmall = 2L)[show, show, drop = FALSE]; m[!lower.tri(m)] <- ""; print(m[-1L, -length(show), drop = FALSE], quote = FALSE, right = TRUE) }
+        else if (length(R) > 1L) print(R[show], digits = digits) else cat(if (names(R) == "range") "Range: " else "Correlation: ", format(R[[1L]], digits = digits), "\n", sep = "")
+        if (length(R) != 1L && NROW(R) > 8L) cat("(the first 8 are shown; see residual_correlation())\n")
+    }
     g <- x$groups; g <- g[!duplicated(names(g))]
     cat(if (!length(x$Sigma)) "\n", "Number of obs: ", x$nobs, if (length(g)) paste0(", groups:  ", paste(names(g), g, sep = ", ", collapse = "; ")), "\n", sep = "")
 }
@@ -576,8 +589,8 @@ print_notes <- function(x) {
 #' @export
 summary.turboglmm <- function(object, ddf = c("auto", "satterthwaite", "between-within", "asymptotic"), ...) {
     ddf <- match.arg(ddf)
-    can <- exact_gaussian(object) && length(object$Sigma) > 0L && object$control$hessian
-    if (ddf == "satterthwaite" && !can) stop("Satterthwaite degrees of freedom are available only for Gaussian mixed models with the identity link", call. = FALSE)
+    can <- exact_gaussian(object) && (length(object$Sigma) > 0L || !is.null(object$spec$correlation)) && object$control$hessian
+    if (ddf == "satterthwaite" && !can) stop("Satterthwaite degrees of freedom are available only for Gaussian models with the identity link and random effects or correlated residuals", call. = FALSE)
     if (ddf == "between-within" && !length(object$Sigma)) stop("between-within degrees of freedom need random effects", call. = FALSE)
     if (ddf == "auto") ddf <- default_ddf(object)
     tab <- function(est, comp, df = NULL) {
@@ -599,7 +612,7 @@ coef.summary.turboglmm <- function(object, ...) if (length(object$coefficients) 
 #' @export
 print.summary.turboglmm <- function(x, digits = max(3L, getOption("digits") - 3L), signif.stars = getOption("show.signif.stars"), correlation = NULL, ...) {
     o <- x$object
-    print_header(o, if (length(o$coefficients) && length(o$Sigma)) switch(x$ddf, satterthwaite = "t-tests use Satterthwaite's method", "between-within" = "t-tests use between-within degrees of freedom", clusters = "t-tests use cluster-robust standard errors"))
+    print_header(o, if (length(o$coefficients) && (length(o$Sigma) || !is.null(o$spec$correlation))) switch(x$ddf, satterthwaite = "t-tests use Satterthwaite's method", "between-within" = "t-tests use between-within degrees of freedom", clusters = "t-tests use cluster-robust standard errors"))
     if (!is.null(x$residuals)) { cat("\nScaled residuals:\n"); print(structure(zapsmall(stats::quantile(x$residuals, na.rm = TRUE), digits + 1L), names = c("Min", "1Q", "Median", "3Q", "Max")), digits = digits) }
     print_random(o, digits)
     ttl <- c(cond = "Fixed effects", zi = "Zero-inflation model (logit scale)", disp = "Dispersion model (log scale)", threshold = if (o$family$family == "ordbeta") "Cutpoints for 0 (lower) and 1 (upper)" else "Thresholds")

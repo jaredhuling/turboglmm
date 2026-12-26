@@ -4,12 +4,17 @@
 \alias{residuals.turboglmm}
 \title{Residuals of a mixed model}
 \usage{
-\method{residuals}{turboglmm}(object, type = c("pearson", "response", "quantile"), ...)
+\method{residuals}{turboglmm}(
+  object,
+  type = c("pearson", "response", "quantile", "normalized"),
+  ...
+)
 }
 \arguments{
 \item{object}{A fitted model.}
 
-\item{type}{Type of residual.}
+\item{type}{Type of residual. \code{"normalized"} residuals are available for models with the argument \code{correlation}. They are
+divided by the standard deviation and transformed so that they are uncorrelated when the model is correct.}
 
 \item{...}{Not used.}
 }

@@ -63,9 +63,11 @@ cluster_robust <- function(object, cluster = NULL) {
 cluster_ids <- function(object, cluster, independent = TRUE) {
     M <- engine_of(object)$model; n <- object$nobs
     if (is.null(cluster)) {
-        if (!length(M$terms)) stop("'cluster' is needed for a model without random effects", call. = FALSE)
+        if (!length(M$terms) && !is.null(M$rescor)) { f <- M$rescor$f; label <- M$rescor$name }
+        else if (!length(M$terms)) stop("'cluster' is needed for a model without random effects", call. = FALSE)
+        else {
         if (independent && any(vapply(M$terms, `[[`, TRUE, "known"))) stop("with a known covariance matrix between levels, levels are not independent; give 'cluster'", call. = FALSE)
-        i <- which.min(vapply(M$terms, function(t) nlevels(t$f), 1L)); f <- M$terms[[i]]$f; label <- M$terms[[i]]$name
+        i <- which.min(vapply(M$terms, function(t) nlevels(t$f), 1L)); f <- M$terms[[i]]$f; label <- M$terms[[i]]$name }
     } else if (inherits(cluster, "formula")) {
         label <- deparse1(cluster[[length(cluster)]]); env <- environment(object$formula); data <- eval(object$call$data, env)
         v <- all.vars(cluster); fr <- object$frame
@@ -80,6 +82,7 @@ cluster_ids <- function(object, cluster, independent = TRUE) {
         first <- match(levels(id), id)
         if (any(f != f[first][as.integer(id)])) stop(sprintf("levels of '%s' are in more than one cluster of '%s', so the clusters are not independent", t$name, label), call. = FALSE)
     }
+    if (independent && !is.null(M$rescor)) { id <- M$rescor$f; if (any(f != f[match(levels(id), id)][as.integer(id)])) stop("rows with correlated residuals are in more than one cluster, so the clusters are not independent", call. = FALSE) }
     list(f = f, label = label, m = m)
 }
 
@@ -87,14 +90,14 @@ cluster_ids <- function(object, cluster, independent = TRUE) {
 # fixed effects). Inf gives normal tests.
 default_ddf <- function(object) {
     if (!is.null(object$robust)) return("clusters")
-    if (!object$control$hessian || (!length(object$Sigma) && !(object$REML && exact_gaussian(object)))) return("asymptotic")
+    if (!object$control$hessian || (!length(object$Sigma) && !(object$REML && exact_gaussian(object)) && is.null(object$spec$correlation))) return("asymptotic")
     if (exact_gaussian(object)) return("satterthwaite")
     plain <- vapply(engine_of(object)$model$terms, function(t) !t$known && !is_smooth(t) && term_part(t) == "cond", TRUE)
     if (any(plain)) "between-within" else "asymptotic"
 }
 coef_df <- function(object, L, ddf = "auto") {
     if (ddf == "auto") ddf <- default_ddf(object)
-    switch(ddf, clusters = rep(object$robust$m - 1, nrow(L)), satterthwaite = if (length(object$Sigma)) satterthwaite_df(object, L) else rep(object$nobs - length(object$internal$beta), nrow(L)), # exact without random effects
+    switch(ddf, clusters = rep(object$robust$m - 1, nrow(L)), satterthwaite = if (length(object$Sigma) || !is.null(object$spec$correlation)) satterthwaite_df(object, L) else rep(object$nobs - length(object$internal$beta), nrow(L)), # exact without random effects
            "between-within" = between_within_df(object, L), asymptotic = rep(Inf, nrow(L)))
 }
 

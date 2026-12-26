@@ -227,7 +227,7 @@ check_support <- function(resp, name, zi) {
 
 # ---- everything the compiled engine needs -----------------------------------
 
-engine_data <- function(resp, offset, X, Xdisp, Xzi, terms, family, prior) {
+engine_data <- function(resp, offset, X, Xdisp, Xzi, terms, family, prior, correlation = NULL) {
     name <- family$family; tab <- family_table[[name]]
     ordinal <- name == "cumulative"
     n <- length(resp$y)
@@ -256,6 +256,9 @@ engine_data <- function(resp, offset, X, Xdisp, Xzi, terms, family, prior) {
         factors <- factors[ord]
         perm <- order(factors[[1L]]$lev)
     } else perm <- seq_len(n)
+    # correlated residuals also need the rows of a group together, in the order of their positions
+    rescor <- if (is.null(correlation)) NULL else correlation(if (length(factors)) factors[[1L]]$lev else rep(1L, n))
+    if (!is.null(rescor)) { perm <- rescor$order; rescor$order <- NULL }
     tpos <- vector("list", length(terms))
     fac <- lapply(seq_along(factors), function(f) {
         col <- 0L; Zs <- list(); part <- integer()
@@ -282,8 +285,9 @@ engine_data <- function(resp, offset, X, Xdisp, Xzi, terms, family, prior) {
     # the intercept direction is not penalized
     if (pen && "(Intercept)" %in% colnames(X)[ox$keep]) data$beta_pen[match("(Intercept)", colnames(X)[ox$keep])] <- 0
     npar <- vapply(data$terms, function(t) cov_npar_cpp(t$type, t$k), 1L)
+    if (!is.null(rescor)) data$correlation <- rescor$data
     list(data = data, perm = perm, ox = ox, od = od, oz = oz, center = center, tpos = tpos, npar = npar,
-         tstart = cumsum(c(0L, npar))[seq_along(npar)], factors = factors, xnames = colnames(X))
+         tstart = cumsum(c(0L, npar))[seq_along(npar)], factors = factors, xnames = colnames(X), rescor = rescor)
 }
 
 # ---- starting values ---------------------------------------------------------
