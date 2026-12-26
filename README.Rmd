@@ -44,7 +44,7 @@ risk
 average_effects(fit, "period", compare = "ratio")
 ```
 
-```{r figure, echo = FALSE, fig.cap = ""}
+```{r figure, echo = FALSE, fig.cap = "", fig.alt = "Estimated probability of disease in each of the four periods, with 95% confidence intervals. The probability is highest in the first period and decreases over time."}
 par(mar = c(4, 4.2, 0.5, 0.5), las = 1, bty = "n", col.axis = "gray30", fg = "gray60")
 x <- seq_len(nrow(risk)); plot(x, risk$estimate, ylim = c(0, 0.36), xlim = c(0.7, 4.3), type = "n", xaxt = "n", yaxt = "n", xlab = "Period", ylab = "Probability of disease")
 abline(h = seq(0, 0.3, 0.1), col = "gray90"); axis(1, x, lwd = 0); axis(2, seq(0, 0.3, 0.1), paste0(seq(0, 30, 10), "%"), lwd = 0)

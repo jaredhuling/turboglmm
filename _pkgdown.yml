@@ -1,0 +1,63 @@
+url: https://jaredhuling.org/turboglmm/
+template:
+  bootstrap: 5
+  math-rendering: katex
+
+navbar:
+  structure:
+    left: [intro, reference, articles, news]
+    right: [search, github, lightswitch]
+
+articles:
+- title: Using turboglmm
+  navbar: ~
+  contents:
+  - coming-from-lme4
+  - treatment-effects
+  - troubleshooting
+- title: Computing time and accuracy
+  navbar: Computing time and accuracy
+  contents:
+  - speed
+  - accuracy
+
+reference:
+- title: Fitting models
+  contents:
+  - turboglmm
+  - turboglmm_families
+  - turboglmm_many
+  - refit_response
+- title: Estimates and predictions
+  contents:
+  - summary.turboglmm
+  - turboglmm-methods
+  - predict.turboglmm
+  - smooth_terms
+  - latent_factors
+  - residual_correlation
+- title: Effects on the scale of the response
+  desc: Risk differences, risk ratios, and other averages over a population, with or without balancing weights.
+  contents:
+  - average_effects
+- title: Tests and intervals
+  contents:
+  - test_effects
+  - test_random
+  - anova.turboglmm
+  - confint.turboglmm
+  - cluster_robust
+  - bootstrap
+- title: Assessment of a fit
+  contents:
+  - check_fit
+  - plot.turboglmm
+  - residuals.turboglmm
+  - influence.turboglmm
+  - check_laplace
+  - correct_laplace
+- title: Settings
+  contents:
+  - turboglmm_control
+  - turboglmm_prior
+  - turboglmm_threads

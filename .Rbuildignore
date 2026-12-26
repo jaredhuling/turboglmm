@@ -12,3 +12,6 @@
 ^vignettes/.*\.orig$
 ^vignettes/_precompile\.R$
 ^vignettes/figures\.R$
+^_pkgdown\.yml$
+^docs$
+^pkgdown$

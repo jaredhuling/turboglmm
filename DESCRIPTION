@@ -15,6 +15,8 @@ Description: Fits generalized linear mixed models by maximum likelihood or
     method. When separation would make estimates infinite, a mild penalty
     keeps them finite.
 License: GPL (>= 2)
+URL: https://jaredhuling.org/turboglmm/, https://github.com/jaredhuling/turboglmm
+BugReports: https://github.com/jaredhuling/turboglmm/issues
 Encoding: UTF-8
 SystemRequirements: OpenMP (optional)
 Depends:

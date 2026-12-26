@@ -100,7 +100,7 @@ average_effects(fit, "period", compare = "ratio")
 #> 95% confidence intervals; standard errors are for the logarithm
 ```
 
-![](man/figures/README-figure-1.png)
+<img src="man/figures/README-figure-1.png" alt="Estimated probability of disease in each of the four periods, with 95% confidence intervals. The probability is highest in the first period and decreases over time."  />
 
 The estimated probability of disease decreases from 22% in the first period to 6% in the fourth. The ratio of these probabilities is 0.27, with a 95% confidence interval from 0.12 to 0.58. The bars in the figure are 95% confidence intervals.
 
