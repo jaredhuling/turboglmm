@@ -10,6 +10,15 @@ test_that("the weighted effect is the average prediction plus the weighted mean 
     n <- ave(wd$x, wd$id, FUN = length); mc <- sapply(0:1, function(k) weighted.mean(m(k), 1 / n) + weighted.mean((wd$y - m(k))[wd$trt == k], (w / n)[wd$trt == k])); expect_equal(average_effects(f, "trt", balancing_weights = w, cluster_means = FALSE, average_over = "clusters", se = "robust")$estimate, diff(mc), tolerance = 1e-8)
     expect_equal(average_effects(f, "trt", average_over = "clusters")$estimate, weighted.mean(m(1) - m(0), 1 / n), tolerance = 1e-6)
 })
+test_that("weighted effects allow for random slopes, also of the treatment", {
+    f <- turboglmm(y ~ trt + x + (1 + trt + x | id), wd, binomial, nAGQ = 1); w <- ipw(wd); S <- f$Sigma$id; b <- fixef(f)
+    m <- function(k) { Z <- cbind(1, k, wd$x); e <- drop(Z %*% b); s <- sqrt(rowSums((Z %*% S) * Z)); mapply(function(e, s) integrate(function(u) plogis(e + s * u) * dnorm(u), -9, 9, rel.tol = 1e-10)$value, e, s) } # the variance of the random part depends on the treatment and x
+    mu <- sapply(0:1, function(k) mean(m(k)) + weighted.mean((wd$y - m(k))[wd$trt == k], w[wd$trt == k])); a <- average_effects(f, "trt", balancing_weights = w, cluster_means = FALSE, se = "robust")
+    expect_equal(a$estimate, diff(mu), tolerance = 1e-5); expect_equal(a$model.only, mean(m(1) - m(0)), tolerance = 1e-5)
+    g <- turboglmm(c ~ trt + x + (1 + trt | id), wd, poisson, nAGQ = 1); est <- sapply(levels(wd$id), function(l) { s <- wd$id != l; h <- turboglmm(c ~ trt + x + (1 + trt | id), droplevels(wd[s, ]), poisson, nAGQ = 1); average_effects(h, "trt", balancing_weights = w[s], cluster_means = FALSE, se = "robust")$estimate })
+    expect_equal(average_effects(g, "trt", balancing_weights = w, cluster_means = FALSE)$std.error, sqrt(23 / 24 * sum((est - mean(est))^2)), tolerance = 1e-3)
+    h <- turboglmm(c ~ trt + x + m_trt + m_x + (1 + trt | id), transform(wd, m_trt = ave(trt, id), m_x = ave(x, id)), poisson, nAGQ = 1); expect_equal(average_effects(g, "trt", balancing_weights = w, se = "robust")$estimate, average_effects(h, "trt", balancing_weights = w, cluster_means = FALSE, se = "robust")$estimate, tolerance = 1e-3)
+})
 test_that("its standard errors match a direct jackknife and least squares", {
     f <- turboglmm(c ~ trt + x + (1 | id), wd, poisson, nAGQ = 5); w <- ipw(wd); est <- function(d, w) { g <- turboglmm(c ~ trt + x + (1 | id), droplevels(d), poisson, nAGQ = 5); average_effects(g, "trt", balancing_weights = w, cluster_means = FALSE, se = "robust")$estimate }
     k <- sapply(levels(wd$id), function(l) { s <- wd$id != l; c(est(wd[s, ], w[s]), est(wd[s, ], ipw(wd[s, ]))) }); se <- function(v) sqrt(23 / 24 * sum((v - mean(v))^2))

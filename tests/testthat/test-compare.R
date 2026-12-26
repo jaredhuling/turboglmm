@@ -39,6 +39,18 @@ test_that("models agree with glmmTMB", {
         as.numeric(predict(b, nd, type = type, se.fit = TRUE, allow.new.levels = TRUE)$se.fit), tolerance = 1e-3)
 })
 
+test_that("models with random slopes agree with lme4 and glmmTMB when the response is not normal", {
+    skip_on_cran(); skip_if_not_installed("glmmTMB"); skip_if_not_installed("lme4"); set.seed(71); m <- 200; d <- data.frame(id = factor(rep(1:m, each = 15)), x = rnorm(15 * m), z = rnorm(15 * m)); n <- nrow(d)
+    U <- matrix(rnorm(3 * m), m) %*% chol(matrix(c(0.6, 0.2, 0, 0.2, 0.4, 0.1, 0, 0.1, 0.3), 3)); eta <- 0.2 + 0.5 * d$x - 0.3 * d$z + U[d$id, 1] + U[d$id, 2] * d$x + U[d$id, 3] * d$z
+    d$b <- rbinom(n, 1, plogis(eta)); d$p <- rpois(n, exp(eta - 0.5)); d$nb <- rnbinom(n, mu = exp(eta - 0.5), size = 2)
+    cmp <- function(f, family, other = family) {
+        a <- turboglmm(f, d, family, nAGQ = 1); b <- suppressWarnings(glmmTMB::glmmTMB(f, d, other)); expect_false(any(unlist(a$singular))); expect_true(b$sdr$pdHess); k <- seq_len(nrow(a$Sigma$id)); expect_equal(a$loglik, as.numeric(logLik(b)), tolerance = 1e-7); expect_equal(fixef(a), glmmTMB::fixef(b)$cond, tolerance = 1e-3)
+        expect_equal(sqrt(diag(vcov(a))), sqrt(diag(vcov(b)$cond)), tolerance = 1e-3); expect_equal(a$Sigma$id, matrix(glmmTMB::VarCorr(b)$cond$id[k, k], length(k)), tolerance = 1e-3, ignore_attr = TRUE); a
+    }
+    a <- cmp(b ~ x + z + (1 + x + z | id), binomial()); cmp(b ~ x + z + (1 + x || id), binomial()); cmp(p ~ x + z + (1 + x + z | id), poisson()); cmp(nb ~ x + z + (1 + x | id), nbinom2(), glmmTMB::nbinom2())
+    l <- suppressWarnings(lme4::glmer(b ~ x + z + (1 + x + z | id), d, binomial, control = lme4::glmerControl(tolPwrss = 1e-10, optimizer = "bobyqa", optCtrl = list(maxfun = 1e5)))); expect_equal(a$loglik, as.numeric(logLik(l)), tolerance = 1e-7)
+})
+
 test_that("an ordinal model matches direct integration", {
     set.seed(6); d <- data.frame(id = factor(rep(1:12, each = 6)), x = rnorm(72)); e <- 0.8 * d$x + rnorm(12)[d$id]
     d$y <- cut(e + rlogis(72), c(-Inf, -0.5, 1, Inf), labels = c("lo", "mid", "hi"), ordered_result = TRUE)
