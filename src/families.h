@@ -66,15 +66,28 @@ template <class T> T log_one_minus_mean(int link, const T& e) {
     }
 }
 
+// The power p of the Tweedie family is 1 + kPower * inverse logit of its parameter. The number of terms of the
+// series below has no bound as p approaches 2, the limit for a response without zeros, so p is at most 1.99.
+constexpr double kPower = 0.99;
+
 // log sum_j W_j of the Tweedie series (Dunn and Smyth form) for y > 0, with
-// derivatives with respect to log(phi) and logit(p - 1).
+// derivatives with respect to log(phi) and the parameter of p.
 inline void tweedie_series(double y, double lphi, double p, double& f, double& dphi, double& dlp) {
     const double a = (2 - p) / (1 - p);          // negative
     const double da = 1 / ((1 - p) * (1 - p));   // d a / d p
     const double ly = std::log(y);
     const double lz = -a * ly + a * std::log(p - 1) - (1 - a) * lphi - std::log(2 - p);
     const double dz = -da * ly + da * std::log(p - 1) + a / (p - 1) + da * lphi + 1 / (2 - p);
-    const double jm = std::max(1.0, std::floor(std::exp((2 - p) * ly - lphi) / (2 - p)));
+    const double dpar = (p - 1) * (1 - (p - 1) / kPower);        // d p / d parameter
+    const double e = std::exp(lphi - (2 - p) * ly), center = 1 / (e * (2 - p)); // the largest terms are near j = center
+    if (e < 1e-3 && center * (p - 1) > 100) { // many terms: the saddlepoint approximation with its first correction, with error below 1e-7
+        const double Q = center / (p - 1), c = e * p * (p - 3) / 24;
+        f = ly - 0.5 * (1.8378770664093453 + lphi + p * ly) + Q + std::log1p(c);
+        dphi = -0.5 - Q + c / (1 + c);
+        dlp = dpar * (-0.5 * ly + Q * (-ly - 1 / (p - 1) + 1 / (2 - p)) + (c * ly + e * (2 * p - 3) / 24) / (1 + c));
+        return;
+    }
+    const double jm = std::max(1.0, std::floor(center));
     const auto term = [&](double j, double& dj) {
         double g1[4], g2[4];
         lgamma_derivs(1 + j, g1); lgamma_derivs(-j * a, g2);
@@ -95,7 +108,7 @@ inline void tweedie_series(double y, double lphi, double p, double& f, double& d
     }
     f = top + std::log(s);
     dphi = -(1 - a) * sj / s;
-    dlp = (sp / s) * (p - 1) * (2 - p);
+    dlp = (sp / s) * dpar;
 }
 template <class T> inline T add_aux(T x, double, double, double) { return x; }
 template <int NA> inline Jet<NA> add_aux(Jet<NA> x, double, double d0, double d1) {
@@ -191,9 +204,9 @@ inline T log_density(int link, const Obs& o, const T& e, const T& a0, const T& a
         const T ph = jexp(a0);
         const T a = jexp(a0 + log_mean(link, e)), b = jexp(a0 + log_one_minus_mean(link, e));
         return lgamma_diff(a, y) + lgamma_diff(b, o.size - y) + neg(lgamma_diff(ph, o.size));
-    } else if constexpr (F == TWEEDIE) { // a0 = log(phi), a1 = logit(p - 1), Var = phi m^p / wt
+    } else if constexpr (F == TWEEDIE) { // a0 = log(phi), a1 = logit((p - 1) / 0.99), Var = phi m^p / wt
         const T lm = log_mean(link, e);
-        const T p = 1.0 + jexp(neg(log1pexp(neg(a1))));
+        const T p = 1.0 + kPower * jexp(neg(log1pexp(neg(a1))));
         const T u = 2.0 + neg(p), v = -1.0 + p; // 2 - p, p - 1
         const T pr = o.wt * jexp(neg(a0));
         T l = neg(pr * jexp(u * lm) * jinv(u));
@@ -240,6 +253,7 @@ template <class T> inline T ordbeta_density(int link, int bounds, const Obs& o, 
 inline double data_constant(int fam, const Obs& o) {
     double g[4], h[4], k[4];
     const double y = o.y;
+    if (o.wt == 0) return 0;
     switch (fam) {
     case GAUSSIAN: return 0.5 * std::log(o.wt) - 0.9189385332046727;
     case STUDENT:  return 0.5 * std::log(o.wt) - 0.5723649429247001;
@@ -286,9 +300,11 @@ template <int NA> inline void put(const Jet<NA>& l, const EvalOut& o, Index i) {
     }
 }
 
-// Log likelihood of one observation, with zero inflation and frequency weights.
+// Log likelihood of one observation, with zero inflation and frequency weights. An observation
+// with weight zero contributes nothing, including its share of the normalizing constant.
 template <int F, class T>
 inline T row_density(const FamilySpec& fs, const Obs& o, const T& e, const T& a0, const T& a1, const T& z) {
+    if (o.wt == 0) return Make<T>::cst(0);
     if constexpr (F == ORDBETA) return o.wt * ordbeta_density(fs.link, fs.bounds, o, e, a0, a1, z);
     bool possible = true;
     T l = log_density<F, T>(fs.link, o, e, a0, a1, possible);
@@ -312,7 +328,7 @@ double eval_rows(const FamilySpec& fs, const EvalIn& in, Index k, const EvalOut&
         T l;
         if constexpr (F == ORDINAL) {
             const int cat = static_cast<int>(in.y[i]);
-            l = in.wt[i] * ordinal_density(fs.link, cat > 1, cat < fs.ncat, e, a0, a1);
+            l = in.wt[i] == 0 ? zero : in.wt[i] * ordinal_density(fs.link, cat > 1, cat < fs.ncat, e, a0, a1);
         } else {
             l = row_density<F, T>(fs, Obs{in.y[i], in.size[i], in.wt[i]}, e, a0, a1, fs.zi || F == ORDBETA ? Make<T>::aux(in.a[2][i], 2) : zero);
         }

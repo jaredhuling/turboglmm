@@ -89,9 +89,11 @@ group_factor <- function(group, data, sep = ":") {
 # to a factor sqrt(n), and drops linearly dependent columns. X[, keep] %*% B is
 # the design used internally, so beta = B beta_internal. Scaling problems and
 # collinearity in the covariates therefore cannot reach the optimizer.
-orthogonalize <- function(X, w = NULL) {
-    p <- ncol(X); n <- nrow(X)
-    if (p == 0L) return(list(X = X, B = matrix(0, 0L, 0L), keep = integer()))
+# `use` marks the rows with a positive weight, which determine the columns that can be estimated.
+orthogonalize <- function(X, use = NULL) {
+    p <- ncol(X); if (p == 0L) return(list(X = X, B = matrix(0, 0L, 0L), keep = integer()))
+    full <- X; if (!is.null(use) && !all(use)) X <- X[use, , drop = FALSE]
+    n <- nrow(X)
     sc <- sqrt(colMeans(X^2)); sc[!(sc > 0)] <- 1
     qx <- qr(sweep(X, 2L, sc, "/"), tol = 1e-9)
     r <- qx$rank
@@ -105,7 +107,7 @@ orthogonalize <- function(X, w = NULL) {
     B <- backsolve(R, diag(sqrt(n), r))
     B <- sweep(B, 2L, ifelse(diag(R) < 0, -1, 1), "*")
     B <- B / sc[piv]
-    list(X = X[, piv, drop = FALSE] %*% B, B = B, keep = piv)
+    list(X = full[, piv, drop = FALSE] %*% B, B = B, keep = piv)
 }
 
 term_matrix <- function(bar, data, tt = NULL, xlev = NULL) {
@@ -220,6 +222,8 @@ make_response <- function(y, w, family) {
     if (any(!is.finite(y))) stop("the response has non-finite values", call. = FALSE)
     list(y = as.numeric(y), size = as.numeric(size), wt = w, ncat = ncat, levels = lev)
 }
+# Rows that contribute to the likelihood. As in glm(), only these count as observations.
+used_rows <- function(resp) resp$wt > 0 & resp$size > 0
 # Which bounds occur in an ordered beta response: 1 for 0, 2 for 1, 3 for both.
 bounds_in <- function(y, name) if (name == "ordbeta") as.integer(any(y == 0) + 2L * any(y == 1)) else 0L
 check_support <- function(resp, name, zi) {
@@ -227,6 +231,7 @@ check_support <- function(resp, name, zi) {
     if ((is_count(name) || name == "tweedie") && all(y == 0)) warning("every response is zero, so the estimates are at the limit of their range and have no meaning", call. = FALSE)
     if (name %in% c("Gamma", "inverse.gaussian", "lognormal") && any(if (zi) y < 0 else y <= 0))
         stop(sprintf("the %s family needs a positive response%s", name, if (any(y < 0)) "" else "; for exact zeros add ziformula = ~ 1 or use family = tweedie()"), call. = FALSE)
+    if (name == "tweedie" && all(y > 0)) message("no response is zero, whereas the tweedie family is intended for data with exact zeros; Gamma(link = \"log\") and lognormal() are alternatives")
     if (name == "ordbeta") {
         if (any(y < 0 | y > 1)) stop("the ordbeta family needs values from 0 to 1; a response between a and b can be rescaled as (y - a) / (b - a)", call. = FALSE)
         if (all(y == 0 | y == 1)) stop("every response is 0 or 1; use family = binomial", call. = FALSE)
@@ -243,14 +248,15 @@ check_support <- function(resp, name, zi) {
 engine_data <- function(resp, offset, X, Xdisp, Xzi, terms, family, prior, correlation = NULL) {
     name <- family$family; tab <- family_table[[name]]
     ordinal <- name == "cumulative"
-    n <- length(resp$y)
+    n <- length(resp$y); use <- used_rows(resp)
+    if (!any(use)) stop("every weight is zero", call. = FALSE)
     center <- NULL
     if (ordinal) {
         X <- X[, colnames(X) != "(Intercept)", drop = FALSE]
-        center <- colMeans(X); X <- sweep(X, 2L, center)
+        center <- colMeans(X[use, , drop = FALSE]); X <- sweep(X, 2L, center)
     }
-    ox <- orthogonalize(X)
-    od <- orthogonalize(Xdisp); oz <- if (is.null(Xzi)) NULL else orthogonalize(Xzi)
+    ox <- orthogonalize(X, use)
+    od <- orthogonalize(Xdisp, use); oz <- if (is.null(Xzi)) NULL else orthogonalize(Xzi, use)
     # predictors other than that of the mean that contain random effects
     parts <- intersect(c("disp", "zi"), vapply(terms, term_part, ""))
     # terms that share a grouping factor form one block

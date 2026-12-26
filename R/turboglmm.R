@@ -141,7 +141,8 @@
 #' @param weights Prior weights. As in [stats::glm()], these are numbers of trials
 #'   for a binomial proportion and divide the dispersion for the Gaussian, Gamma,
 #'   inverse Gaussian, t, and Tweedie families. For the other families they are
-#'   frequency weights.
+#'   frequency weights. Rows with a weight of zero do not affect the estimates and are not counted by `nobs()`,
+#'   but they have fitted values.
 #' @param offset Offset for the linear predictor. Terms of the form `offset()` in the
 #'   formula are also available.
 #' @param subset,na.action,contrasts As in [stats::glm()].
@@ -768,7 +769,7 @@ make_fit <- function(M, spec, frame, call, formula, REML, nAGQ, r, ptr, control,
         g <- as.numeric(M$od$B %*% pp$aux[ai$disp]); nm <- colnames(M$dp$X)[M$od$keep]
         aux_out$disp <- stats::setNames(g, nm); add(M$od$B, p + nt + ai$disp, nm); part <- c(part, rep("disp", length(g)))
     }
-    if (f$shape) { aux_out$shape <- pp$aux[ai$shape]; add(matrix(1), p + nt + ai$shape, if (spec$family$family == "t") "log(df)" else "logit(power - 1)"); part <- c(part, "shape") }
+    if (f$shape) { aux_out$shape <- pp$aux[ai$shape]; add(matrix(1), p + nt + ai$shape, if (spec$family$family == "t") "log(df)" else "logit((power - 1) / 0.99)"); part <- c(part, "shape") }
     if (f$zi) {
         g <- as.numeric(M$oz$B %*% pp$aux[ai$zi]); nm <- colnames(M$zi$X)[M$oz$keep]
         aux_out$zi <- stats::setNames(g, nm); add(M$oz$B, p + nt + ai$zi, nm); part <- c(part, rep("zi", length(g)))
@@ -810,7 +811,7 @@ make_fit <- function(M, spec, frame, call, formula, REML, nAGQ, r, ptr, control,
     structure(list(call = call, formula = formula, family = spec$family, spec = spec, frame = frame,
         coefficients = beta, aux = aux_out, vcov = V, part = part, Sigma = S, singular = singular,
         varpar = nat, vcov_varpar = Vnat, ranef = re$b, condvar = re$v, linear.predictors = eta, random_parts = er, component = vapply(M$terms, term_part, ""),
-        loglik = ll, npar = npar, nobs = length(eta), REML = REML, nAGQ = nAGQ,
+        loglik = ll, npar = npar, nobs = length(eta), nused = sum(used_rows(M$resp)), REML = REML, nAGQ = nAGQ,
         groups = stats::setNames(vapply(M$terms, function(t) length(t$levels), 1L), names(S))[!vapply(M$terms, is_smooth, TRUE)],
         smooth = vapply(M$terms, is_smooth, TRUE),
         types = vapply(M$terms, `[[`, "", "type"), term_names = lapply(M$terms, function(t) if (t$known) "(Intercept)" else t$names),

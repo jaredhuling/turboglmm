@@ -121,13 +121,13 @@ vcov.turboglmm <- function(object, component = c("cond", "disp", "zi", "threshol
 }
 #' @rdname turboglmm-methods
 #' @export
-logLik.turboglmm <- function(object, ...) structure(object$loglik, df = object$npar, nobs = object$nobs, class = "logLik")
+logLik.turboglmm <- function(object, ...) structure(object$loglik, df = object$npar, nobs = object$nused, class = "logLik")
 #' @export
-nobs.turboglmm <- function(object, ...) object$nobs
+nobs.turboglmm <- function(object, ...) object$nused
 #' @export
 deviance.turboglmm <- function(object, ...) -2 * object$loglik
 #' @export
-df.residual.turboglmm <- function(object, ...) object$nobs - object$npar
+df.residual.turboglmm <- function(object, ...) object$nused - object$npar
 #' @export
 family.turboglmm <- function(object, ...) object$family
 #' @export
@@ -157,7 +157,7 @@ row_info <- function(object) {
     e <- object$random_parts; phi <- exp(if (is.null(e$disp)) ld else ld + e$disp)
     list(y = r$y, size = r$size, wt = r$wt, phi = phi, pzi = if (!is.null(lz)) stats::plogis(if (is.null(e$zi)) lz else lz + e$zi), shape = shape_value(object), fixed_disp = ld, fixed_zi = lz)
 }
-shape_value <- function(object) switch(object$family$family, t = exp(object$aux$shape), tweedie = 1 + stats::plogis(object$aux$shape), ordbeta = object$aux$cuts, NA_real_)
+shape_value <- function(object) switch(object$family$family, t = exp(object$aux$shape), tweedie = 1 + 0.99 * stats::plogis(object$aux$shape), ordbeta = object$aux$cuts, NA_real_)
 
 category_probs <- function(object, eta) {
     cuts <- object$aux$cuts; F <- object$family$linkinv
@@ -217,7 +217,7 @@ residuals.turboglmm <- function(object, type = c("pearson", "response", "quantil
 }
 
 quantile_residuals <- function(object, i) {
-    name <- object$family$family; y <- i$y; n <- length(y); phi <- i$phi
+    name <- object$family$family; y <- i$y; n <- length(y); phi <- i$phi; i$wt[i$wt == 0] <- 1 # relative to an observation with weight one
     if (name == "cumulative") {
         P <- category_probs(object, object$linear.predictors); C <- t(apply(P, 1L, cumsum))
         hi <- C[cbind(seq_len(n), y)]; lo <- hi - P[cbind(seq_len(n), y)]
@@ -233,7 +233,7 @@ quantile_residuals <- function(object, i) {
             inverse.gaussian = { l <- i$wt / phi; s <- sqrt(l / q); ifelse(q <= 0, 0, stats::pnorm(s * (q / mu - 1)) + exp(2 * l / mu + stats::pnorm(-s * (q / mu + 1), log.p = TRUE))) },
             betabinomial = vapply(seq_len(n), function(j) if (q[j] < 0) 0 else sum(exp(lchoose(i$size[j], 0:q[j]) + lbeta(0:q[j] + mu[j] * phi[j], i$size[j] - 0:q[j] + (1 - mu[j]) * phi[j]) - lbeta(mu[j] * phi[j], (1 - mu[j]) * phi[j]))), 0),
             tweedie = { ph <- phi / i$wt; p <- i$shape; lam <- mu^(2 - p) / (ph * (2 - p)); a <- (2 - p) / (p - 1); sc <- ph * (p - 1) * mu^(p - 1)
-                vapply(seq_len(n), function(j) { if (q[j] < 0) return(0); k <- seq_len(stats::qpois(1 - 1e-13, lam[j]) + 1L); stats::dpois(0, lam[j]) + if (q[j] > 0) sum(stats::dpois(k, lam[j]) * stats::pgamma(q[j], k * a, scale = sc[j])) else 0 }, 0) })
+                vapply(seq_len(n), function(j) { if (q[j] < 0) return(0); k <- max(1, stats::qpois(1e-13, lam[j])):(stats::qpois(1 - 1e-13, lam[j]) + 1); stats::dpois(0, lam[j]) + if (q[j] > 0) sum(stats::dpois(k, lam[j]) * stats::pgamma(q[j], k * a, scale = sc[j])) else 0 }, 0) })
         discrete <- is_count(name) || is_binomial(name)
         hi <- cdf(y); lo <- if (discrete) cdf(y - 1) else if (name == "tweedie") ifelse(y == 0, 0, hi) else if (name == "ordbeta") ifelse(y == 0, 0, ifelse(y == 1, 1 - bound_probs(mu, i$shape)$one, hi)) else hi
         if (is_truncated(name)) { p0 <- zero_prob(name, mu, phi); hi <- pmax(0, (hi - p0) / (1 - p0)); lo <- pmax(0, (lo - p0) / (1 - p0)) }
@@ -541,7 +541,7 @@ print_header <- function(x, tests = NULL) {
     if (!is.null(w <- x$call$weights)) cat("Weights: ", deparse1(w), "\n", sep = "")
     cat("\n")
     if (linear && x$REML) cat("REML criterion at convergence: ", format(round(-2 * x$loglik, 1L), nsmall = 1L), "\n", sep = "")
-    else { v <- c(AIC = stats::AIC(x), BIC = stats::BIC(x), logLik = x$loglik, "-2*log(L)" = -2 * x$loglik); print(noquote(c(formatC(v, format = "f", digits = 1L), df.resid = format(x$nobs - x$npar))), right = TRUE) }
+    else { v <- c(AIC = stats::AIC(x), BIC = stats::BIC(x), logLik = x$loglik, "-2*log(L)" = -2 * x$loglik); print(noquote(c(formatC(v, format = "f", digits = 1L), df.resid = format(x$nused - x$npar))), right = TRUE) }
 }
 print_random <- function(x, digits) {
     if (length(x$Sigma)) { cat("\nRandom effects:\n"); print(VarCorr(x), digits = digits) }
@@ -554,7 +554,7 @@ print_random <- function(x, digits) {
         if (length(R) != 1L && NROW(R) > 8L) cat("(the first 8 are shown; see residual_correlation())\n")
     }
     g <- x$groups; g <- g[!duplicated(names(g))]
-    cat(if (!length(x$Sigma)) "\n", "Number of obs: ", x$nobs, if (length(g)) paste0(", groups:  ", paste(names(g), g, sep = ", ", collapse = "; ")), "\n", sep = "")
+    cat(if (!length(x$Sigma)) "\n", "Number of obs: ", x$nused, if (length(g)) paste0(", groups:  ", paste(names(g), g, sep = ", ", collapse = "; ")), "\n", sep = "")
 }
 print_aux <- function(x, digits) {
     d <- x$aux$disp; nm <- x$family$family

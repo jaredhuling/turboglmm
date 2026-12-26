@@ -59,7 +59,7 @@ With mean \eqn{\mu} and dispersion parameter \eqn{\phi}, the variance is
 \item{\code{t_family}}{\eqn{\phi\nu/(\nu-2)}, with estimated degrees of freedom \eqn{\nu}; an
 alternative to the Gaussian family that is less sensitive to outliers}
 \item{\code{lognormal}}{\eqn{\mu^2(e^\phi - 1)}, where \eqn{\phi} is the variance of the logarithm of the response, for a positive response}
-\item{\code{tweedie}}{\eqn{\phi\mu^p} with estimated power \eqn{1<p<2}, for a nonnegative response with exact zeros}
+\item{\code{tweedie}}{\eqn{\phi\mu^p} with a power between 1 and 1.99 that is estimated, for a nonnegative response with exact zeros}
 }
 The truncated count families are for positive counts, and they specify a hurdle model
 when combined with \code{ziformula}. For these families \eqn{\mu} is the mean before truncation.

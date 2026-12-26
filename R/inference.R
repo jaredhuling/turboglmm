@@ -45,6 +45,10 @@ confint.turboglmm <- function(object, parm, level = 0.95, method = c("wald", "pr
     a <- c((1 - level) / 2, 1 - (1 - level) / 2)
     lab <- paste(format(100 * a, trim = TRUE, digits = 3), "%")
     beta <- object$coefficients[!is.na(object$coefficients)]; vp <- object$varpar
+    if (is.character(parm)) {
+        known <- switch(component, cond = names(beta), varpar = names(vp), c(names(beta), names(vp)))
+        if (length(bad <- setdiff(parm, known))) stop(sprintf("no parameter named %s; the parameters with component = \"%s\" are %s", paste0("'", bad, "'", collapse = ", "), component, paste0("'", known, "'", collapse = ", ")), call. = FALSE)
+    }
     is_cor <- startsWith(names(vp), "cor(")
     back <- function(x) if (is.matrix(x)) { x[is_cor, ] <- tanh(x[is_cor, ]); x[!is_cor, ] <- exp(x[!is_cor, ]); x } else ifelse(is_cor, tanh(x), exp(x))
     pick <- function(m) { colnames(m) <- lab; if (is.null(parm)) m else m[parm, , drop = FALSE] }
@@ -154,7 +158,7 @@ anova.turboglmm <- function(object, ...) {
     dots <- list(...); mods <- c(list(object), dots[vapply(dots, inherits, TRUE, "turboglmm")])
     if (length(mods) == 1L) return(wald_terms(object, if (is.null(dots$ddf)) "auto" else dots$ddf))
     nms <- vapply(as.list(substitute(list(object, ...)))[-1L][c(TRUE, vapply(dots, inherits, TRUE, "turboglmm"))], deparse1, "")
-    if (length(unique(vapply(mods, `[[`, 1, "nobs"))) > 1L) stop("the models were fitted to different numbers of observations", call. = FALSE)
+    if (length(unique(vapply(mods, `[[`, 1, "nused"))) > 1L) stop("the models were fitted to different numbers of observations", call. = FALSE)
     if (any(vapply(mods, function(m) isTRUE(m$corrected), TRUE))) {
         mods <- lapply(mods, function(m) suppressMessages(correct_laplace(refit_points(m, 1L))))
         if (!all(vapply(mods, function(m) isTRUE(m$corrected) || !length(m$Sigma), TRUE))) stop("one of the models could not be corrected, so the likelihoods are not comparable; compare the uncorrected fits", call. = FALSE)
@@ -377,7 +381,7 @@ check_fit <- function(object) {
     }
     if (!is.null(object$aux$zi) && length(object$aux$zi) == 1L && object$aux$zi[[1L]] < -7) add("zero inflation", "note", "The zero-inflation probability is estimated as zero; ziformula can be removed.")
     if (name == "poisson" || (name == "binomial" && any(engine_of(object)$model$resp$size > 1))) {
-        r <- residuals.turboglmm(object, "pearson"); q <- sum(r^2, na.rm = TRUE) / object$nobs
+        r <- residuals.turboglmm(object, "pearson"); q <- sum(r^2, na.rm = TRUE) / object$nused
         if (q > 1.3) add("overdispersion", "problem", sprintf("The mean squared Pearson residual is %.2f, where about 1 (or less) is expected. Standard errors are probably too small; consider %s.", q, if (name == "poisson") "nbinom2()" else "betabinomial()"))
         else add("overdispersion", "ok", sprintf("The mean squared Pearson residual is %.2f.", q))
     }
@@ -436,7 +440,7 @@ tidy.turboglmm <- function(x, effects = c("fixed", "ran_pars"), conf.int = FALSE
 }
 #' @exportS3Method generics::glance
 glance.turboglmm <- function(x, ...) {
-    d <- data.frame(nobs = x$nobs, sigma = sigma.turboglmm(x), logLik = x$loglik, AIC = stats::AIC(x), BIC = stats::BIC(x), deviance = -2 * x$loglik, df.residual = x$nobs - x$npar)
+    d <- data.frame(nobs = x$nused, sigma = sigma.turboglmm(x), logLik = x$loglik, AIC = stats::AIC(x), BIC = stats::BIC(x), deviance = -2 * x$loglik, df.residual = x$nused - x$npar)
     if (requireNamespace("tibble", quietly = TRUE)) tibble::as_tibble(d) else d
 }
 

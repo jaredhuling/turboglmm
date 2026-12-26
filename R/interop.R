@@ -66,7 +66,7 @@ get_statistic.turboglmm <- function(x, ...) {
 }
 #' @exportS3Method insight::get_df
 get_df.turboglmm <- function(x, type = "residual", ...) {
-    if (type %in% c("residual", "any")) x$nobs - x$npar else if (type == "model") x$npar else if (type %in% c("normal", "asymptotic")) Inf
+    if (type %in% c("residual", "any")) x$nused - x$npar else if (type == "model") x$npar else if (type %in% c("normal", "asymptotic")) Inf
     else coef_df(x, diag(sum(!is.na(x$coefficients))), if (type %in% c("betwithin", "between-within")) "between-within" else "auto")
 }
 

@@ -60,7 +60,7 @@ influence.turboglmm <- function(model, group = NULL, cores = 1L, ...) {
     B <- E[, k, drop = FALSE]; dimnames(B) <- list(levels(g$f), names(b)); W <- E[, -k, drop = FALSE]; dimnames(W) <- list(levels(g$f), names(vp))
     D <- sweep(B, 2L, b); cook <- rep(NA_real_, m); ok <- rowSums(is.na(D)) == 0
     if (any(ok) && !anyNA(V)) cook[ok] <- colSums(t(D[ok, , drop = FALSE]) * solve(V, t(D[ok, , drop = FALSE]))) / length(b)
-    structure(list(coefficients = B, varpar = W, cooks.distance = stats::setNames(cook, levels(g$f)), nobs = tabulate(id, m), estimate = b, se = sqrt(diag(V)), estimate_varpar = vp, group = g$label),
+    structure(list(coefficients = B, varpar = W, cooks.distance = stats::setNames(cook, levels(g$f)), nobs = tabulate(id[used_rows(engine_of(model)$model$resp)], m), estimate = b, se = sqrt(diag(V)), estimate_varpar = vp, group = g$label),
               class = "turboglmm_influence")
 }
 

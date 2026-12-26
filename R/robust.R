@@ -47,6 +47,7 @@ cluster_robust <- function(object, cluster = NULL) {
     engine_set_state_cpp(e$ptr, it$u, it$beta); if (length(M$terms)) engine_state_cpp(e$ptr, it$psi, object$REML)
     p <- length(it$beta); nt <- length(it$theta); V <- it$V
     if (object$REML) { V[-seq_len(p), ] <- 0; V[, -seq_len(p)] <- 0 }
+    m <- length(unique(f[used_rows(M$resp)])); if (m < 2L) stop("at least 2 clusters are needed", call. = FALSE) # without clusters whose weights are all zero
     R <- m / (m - 1) * crossprod(s %*% V)
     if (object$REML) R[-seq_len(p), -seq_len(p)] <- it$V[-seq_len(p), -seq_len(p)]
     nm <- dimnames(object$vcov); object$vcov <- it$map %*% R %*% t(it$map); dimnames(object$vcov) <- nm
@@ -99,7 +100,7 @@ ddf_choices <- c("auto", "satterthwaite", "kenward-roger", "between-within", "as
 coef_df <- function(object, L, ddf = "auto") {
     ddf <- match.arg(ddf, c(ddf_choices, "clusters")); if (ddf == "auto") ddf <- default_ddf(object)
     if (ddf == "kenward-roger") { check_kr(object); return(apply(L, 1L, function(l) kr_f(object, matrix(l, 1L))[["df"]])) }
-    switch(ddf, clusters = rep(object$robust$m - 1, nrow(L)), satterthwaite = if (length(object$Sigma) || !is.null(object$spec$correlation)) satterthwaite_df(object, L) else rep(object$nobs - length(object$internal$beta), nrow(L)), # exact without random effects
+    switch(ddf, clusters = rep(object$robust$m - 1, nrow(L)), satterthwaite = if (length(object$Sigma) || !is.null(object$spec$correlation)) satterthwaite_df(object, L) else rep(object$nused - length(object$internal$beta), nrow(L)), # exact without random effects
            "between-within" = between_within_df(object, L), asymptotic = rep(Inf, nrow(L)))
 }
 
@@ -109,16 +110,16 @@ coef_df <- function(object, L, ddf = "auto") {
 # coefficients, the smallest value over the grouping factors; otherwise they are the
 # number of observations minus the numbers of levels and of the remaining coefficients.
 between_within_df <- function(object, L) {
-    M <- engine_of(object)$model; ok <- !is.na(object$coefficients); X <- M$fx$X[, names(object$coefficients)[ok], drop = FALSE]
+    M <- engine_of(object)$model; ok <- !is.na(object$coefficients); use <- used_rows(M$resp); X <- M$fx$X[use, names(object$coefficients)[ok], drop = FALSE]
     n <- nrow(X); p <- ncol(X); scale <- pmax(apply(abs(X), 2L, max), 1e-300)
     terms <- Filter(function(t) nlevels(t$f) > 1L && !t$known && !is_smooth(t) && term_part(t) == "cond", M$terms); if (!length(terms)) return(rep(Inf, nrow(L))); keys <- vapply(terms, `[[`, "", "name")
     between <- vapply(unique(keys), function(k) {
-        id <- as.integer(terms[[match(k, keys)]]$f); first <- match(seq_len(max(id)), id)
-        slopes <- do.call(cbind, lapply(terms[keys == k], `[[`, "Z"))
+        id <- as.integer(droplevels(terms[[match(k, keys)]]$f[use])); first <- match(seq_len(max(id)), id)
+        slopes <- do.call(cbind, lapply(terms[keys == k], function(t) t$Z[use, , drop = FALSE]))
         apply(abs(X - X[first, , drop = FALSE][id, , drop = FALSE]), 2L, max) < 1e-10 * scale |
             colSums(abs(X - slopes %*% qr.coef(qr(slopes), X))^2, na.rm = TRUE) < 1e-16 * n * scale^2
     }, logical(p))
-    between <- matrix(between, p); m <- vapply(unique(keys), function(k) nlevels(terms[[match(k, keys)]]$f), 1L)
+    between <- matrix(between, p); m <- vapply(unique(keys), function(k) nlevels(droplevels(terms[[match(k, keys)]]$f[use])), 1L)
     inner <- rowSums(between) == 0
     d <- rep(max(1, n - sum(m) - sum(inner)), p)
     for (f in seq_along(m)) d <- ifelse(between[, f], pmin(d, max(1, m[f] - sum(between[, f]))), d)

@@ -52,6 +52,7 @@ test_that("the default degrees of freedom depend on the model", {
     df <- function(...) summary(...)$ddf; f <- turboglmm(b ~ x + trt + (1 | id), d, binomial)
     expect_equal(df(f), "between-within"); expect_equal(df(turboglmm(y ~ x + (1 | id), d)), "satterthwaite"); expect_equal(df(turboglmm(b ~ x, d, binomial)), "asymptotic"); expect_equal(df(cluster_robust(f)), "clusters")
     expect_equal(summary(f, ddf = "asymptotic")$coefficients$cond[, 4], 2 * pnorm(-abs(fixef(f) / sqrt(diag(vcov(f))))))
+    expect_error(confint(f, "tr"), "no parameter named 'tr'"); expect_error(confint(f, "tr", method = "profile"), "no parameter named")
     ci <- confint(f); expect_equal(unname(ci["trt", 2]), unname(fixef(f)["trt"] + qt(0.975, m - 2) * sqrt(vcov(f)["trt", "trt"])))
     # F test with a common number of degrees of freedom, also when that is very small
     e <- droplevels(d[as.integer(d$id) <= 5, ]); e$g3 <- factor(c(1, 2, 3, 1, 2)[as.integer(e$id)]); h <- suppressWarnings(turboglmm(c ~ g3 + (1 | id), e, poisson))
