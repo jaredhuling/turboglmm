@@ -9,6 +9,15 @@
 
 Fits generalized linear mixed models by maximum likelihood or restricted maximum likelihood. The Laplace approximation to the likelihood is maximized with its exact analytic gradient, and the random effects are eliminated with a threaded block Cholesky factorization, which reduces the computing time for models with nested, crossed, and multivariate random effects. Supports Gaussian, binomial, count, positive continuous, proportion, and ordinal responses, zero inflation, dispersion models, structured covariance matrices, smooth terms, and adaptive Gauss-Hermite quadrature. Very large crossed designs are fitted with an iterative method. When separation would make estimates infinite, a mild penalty keeps them finite.
 }
+\seealso{
+Useful links:
+\itemize{
+  \item \url{https://jaredhuling.org/turboglmm/}
+  \item \url{https://github.com/jaredhuling/turboglmm}
+  \item Report bugs at \url{https://github.com/jaredhuling/turboglmm/issues}
+}
+
+}
 \author{
 \strong{Maintainer}: Jared Huling \email{jaredhuling@gmail.com}
 

@@ -16,11 +16,13 @@
 #' If a treatment was not randomized, the estimate from the model alone is correct only if the model contains all confounders in the correct form.
 #' With `balancing_weights`, the weighted mean residual of each treatment group is added to its average prediction. The estimate is then correct in large samples
 #' if either the model or the weights are correct (it is doubly robust). The model itself is fitted without the weights. The table also contains the
-#' estimate from the model alone, and a large difference between the two indicates that the model or the weights are wrong.
+#' estimate from the model alone (see `cluster_means` for the terms it includes), and a large difference between the two indicates that the model or the weights are wrong.
 #'
 #' * *Treatment that varies within clusters.* An unmeasured characteristic of the cluster can affect both treatment and outcome, and the random effects do not
-#'   account for this. Include the cluster means of the treatment and of the covariates in the model and in the calculation of the weights. In our simulations, weights without
-#'   these means increased the bias.
+#'   account for this. The function therefore refits the model with the cluster means of the treatment and of the other columns of the fixed-effects design matrix added, and the output states this.
+#'   If there are too few clusters for all of these terms, only the means of the treatment are added. Both columns of estimates then refer to the extended model.
+#'   The balancing weights are used as supplied. If the model may omit a term that matters, such as the square of a covariate, the bias is smaller when the calculation
+#'   of the weights includes the cluster means as well. The means are less effective in clusters with only a few subjects, because they are then imprecise.
 #' * *Treatment of whole clusters.* Compute the weights from a data set with one row for each cluster. Confounding by unmeasured characteristics of the cluster cannot be addressed.
 #' * *Randomized treatment.* Weights are not needed.
 #'
@@ -51,6 +53,8 @@
 #' @param se With `balancing_weights`, the method for standard errors. `"jackknife"` repeats the calculation without each cluster in turn, and `"robust"` uses
 #'   a formula that is valid for many clusters. The default is the jackknife with fewer than 100 clusters.
 #' @param cluster The clusters, as in [cluster_robust()], for `balancing_weights` and `average_over`.
+#' @param cluster_means With `balancing_weights`, whether to add the cluster means of the treatment and of the covariates to the model if the treatment varies within
+#'   clusters. The clusters are those of `cluster`. See the section on balancing weights.
 #' @param cores Number of processes for the jackknife (forking; not on Windows).
 #' @param ... Not used.
 #' @param marginal If `TRUE`, the predictions are averaged over the distribution of the random effects.
@@ -70,16 +74,16 @@
 #' average_effects(fit, "age")
 #' @export
 average_effects <- function(object, variable, values = NULL, compare = c("difference", "ratio", "oddsratio"), by = NULL, newdata = NULL, balancing_weights = NULL, average_weights = NULL,
-                            average_over = c("observations", "clusters"), marginal = TRUE, level = 0.95, se = c("auto", "jackknife", "robust"), cluster = NULL, cores = 1L, ...) {
-    average_any(object, variable, values, match.arg(compare), by, newdata, balancing_weights, average_weights, match.arg(average_over), marginal, level, match.arg(se), cluster, cores, ...)
+                            average_over = c("observations", "clusters"), marginal = TRUE, level = 0.95, se = c("auto", "jackknife", "robust"), cluster = NULL, cores = 1L, cluster_means = TRUE, ...) {
+    average_any(object, variable, values, match.arg(compare), by, newdata, balancing_weights, average_weights, match.arg(average_over), marginal, level, match.arg(se), cluster, cores, cluster_means, ...)
 }
 #' @rdname average_effects
 #' @export
 average_predictions <- function(object, variable = NULL, values = NULL, by = NULL, newdata = NULL, balancing_weights = NULL, average_weights = NULL,
-                                average_over = c("observations", "clusters"), marginal = TRUE, level = 0.95, se = c("auto", "jackknife", "robust"), cluster = NULL, cores = 1L, ...)
-    average_any(object, variable, values, "none", by, newdata, balancing_weights, average_weights, match.arg(average_over), marginal, level, match.arg(se), cluster, cores, ...)
+                                average_over = c("observations", "clusters"), marginal = TRUE, level = 0.95, se = c("auto", "jackknife", "robust"), cluster = NULL, cores = 1L, cluster_means = TRUE, ...)
+    average_any(object, variable, values, "none", by, newdata, balancing_weights, average_weights, match.arg(average_over), marginal, level, match.arg(se), cluster, cores, cluster_means, ...)
 
-average_any <- function(object, variable, values, compare, by, newdata, w, target, over, marginal, level, se, cluster, cores, ...) {
+average_any <- function(object, variable, values, compare, by, newdata, w, target, over, marginal, level, se, cluster, cores, cluster_means, ...) {
     dots <- list(...)
     if ("weights" %in% names(dots)) stop("use 'balancing_weights' for weights that balance the treatment groups, such as inverse probability weights, or 'average_weights' for weights that define the population to average over", call. = FALSE)
     if (length(dots)) stop("unused argument: ", paste(names(dots), collapse = ", "), call. = FALSE)
@@ -91,7 +95,7 @@ average_any <- function(object, variable, values, compare, by, newdata, w, targe
     if (is.null(variable)) stop("with 'balancing_weights', 'variable' must be the treatment", call. = FALSE)
     if (!is.null(newdata) || !isTRUE(marginal)) stop("'balancing_weights' are not available with 'newdata' or marginal = FALSE", call. = FALSE)
     if (compare == "oddsratio" && !is_binomial(object$family$family)) stop("compare = \"oddsratio\" needs a binary or binomial response", call. = FALSE)
-    weighted_table(object, variable, values, compare, by, w, target, over, se, cluster, cores, level)
+    weighted_table(object, variable, values, compare, by, w, target, over, se, cluster, cores, level, cluster_means)
 }
 
 average_table <- function(object, variable, values, compare, by, newdata, weights, marginal, level) {
@@ -143,7 +147,9 @@ print.turboglmm_average <- function(x, digits = max(3L, getOption("digits") - 3L
     d <- as.data.frame(x); class(d) <- "data.frame"; num <- setdiff(names(d)[vapply(d, is.numeric, TRUE)], c("p.value", "df", attr(x, "variable")))
     d[num] <- lapply(d[num], function(v) format(signif(v, digits - 1L), digits = digits - 1L)); if (!is.null(d$df)) d$df <- format(d$df, digits = digits); if (!is.null(d$p.value)) d$p.value <- format.pval(d$p.value, digits = 3L)
     print(d, row.names = FALSE); if (!is.null(z <- attr(x, "weighted"))) {
-        e <- z$effective; cat("\nCorrected with balancing weights; 'model.only' is the estimate without them.\n", if (!is.null(z$estimand)) paste0("Estimand of the weights: ", z$estimand, "\n"), if (z$over == "clusters") "Each cluster counts equally.\n",
+        e <- z$effective; if (length(z$means)) cat("\n", paste(strwrap(sprintf("The model was refitted with the means of the treatment%s in each cluster added, because clusters can differ in unmeasured ways that affect treatment and outcome (cluster_means = FALSE omits them).%s",
+            if (length(z$means) > 1L) " and the covariates" else "", if (z$reduced) " The means of the covariates could not be estimated from these data." else ""), 90L), collapse = "\n"), "\n", sep = "")
+        cat("\nCorrected with balancing weights; 'model.only' is the estimate without them.\n", if (!is.null(z$estimand)) paste0("Estimand of the weights: ", z$estimand, "\n"), if (z$over == "clusters") "Each cluster counts equally.\n",
             sprintf("Standard errors: %s, %d clusters (%s)\n", if (z$se == "robust") "cluster-robust, regarding the weights as known" else if (z$again) "jackknife, with the weights computed again" else "jackknife, regarding the weights as known", z$clusters, z$label),
             sprintf("Effective numbers for %s = %s: %.0f of %d observations, %.1f clusters\n", attr(x, "variable"), e$value, e$effective, as.integer(e$observations), e$effective.clusters), sep = "") }
     cat(sprintf("\n%g%% confidence intervals%s\n", 100 * attr(x, "level"), if (attr(x, "compare") %in% c("ratio", "oddsratio")) "; standard errors are for the logarithm" else "")); invisible(x)

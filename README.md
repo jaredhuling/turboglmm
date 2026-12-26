@@ -147,7 +147,7 @@ The following vignettes provide further guidance.
 | Estimation | Maximum likelihood or REML, which is the default for Gaussian models, with the Laplace approximation, adaptive Gauss-Hermite quadrature for one grouping factor, or a second-order correction for crossed factors (`correct_laplace()`) |
 | Tests of terms and contrasts | `test_effects()`: Wald tests with small-sample degrees of freedom (Satterthwaite or Kenward-Roger for Gaussian models, between-within for others), likelihood ratio, score, and parametric bootstrap tests, and a sign-flip score test that does not require the variances and correlations to be correct |
 | Effect sizes | `average_effects()`: risk differences, risk ratios, odds ratios, and slopes for a population, with standard errors |
-| Treatments that were not randomized | `average_effects()` with `balancing_weights`, which is valid if either the model or the weights are correct |
+| Treatments that were not randomized | `average_effects()` with `balancing_weights`, which requires that either the model or the weights are correct and adjusts for unmeasured differences between clusters when treatment varies within them |
 | Tests of random effects | `test_random()`, with a reference distribution that accounts for the boundary at zero |
 | Intervals and standard errors | Wald, profile likelihood (including standard deviations and correlations), and bootstrap intervals; cluster-robust standard errors |
 | Predictions and assessment | Conditional and marginal predictions with standard errors, simulation, quantile residuals, and diagnostic plots |

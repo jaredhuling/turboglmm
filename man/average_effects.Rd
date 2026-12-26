@@ -20,6 +20,7 @@ average_effects(
   se = c("auto", "jackknife", "robust"),
   cluster = NULL,
   cores = 1L,
+  cluster_means = TRUE,
   ...
 )
 
@@ -37,6 +38,7 @@ average_predictions(
   se = c("auto", "jackknife", "robust"),
   cluster = NULL,
   cores = 1L,
+  cluster_means = TRUE,
   ...
 )
 }
@@ -73,6 +75,9 @@ a formula that is valid for many clusters. The default is the jackknife with few
 
 \item{cores}{Number of processes for the jackknife (forking; not on Windows).}
 
+\item{cluster_means}{With \code{balancing_weights}, whether to add the cluster means of the treatment and of the covariates to the model if the treatment varies within
+clusters. The clusters are those of \code{cluster}. See the section on balancing weights.}
+
 \item{...}{Not used.}
 }
 \value{
@@ -98,11 +103,13 @@ specifies the values to compare.
 If a treatment was not randomized, the estimate from the model alone is correct only if the model contains all confounders in the correct form.
 With \code{balancing_weights}, the weighted mean residual of each treatment group is added to its average prediction. The estimate is then correct in large samples
 if either the model or the weights are correct (it is doubly robust). The model itself is fitted without the weights. The table also contains the
-estimate from the model alone, and a large difference between the two indicates that the model or the weights are wrong.
+estimate from the model alone (see \code{cluster_means} for the terms it includes), and a large difference between the two indicates that the model or the weights are wrong.
 \itemize{
 \item \emph{Treatment that varies within clusters.} An unmeasured characteristic of the cluster can affect both treatment and outcome, and the random effects do not
-account for this. Include the cluster means of the treatment and of the covariates in the model and in the calculation of the weights. In our simulations, weights without
-these means increased the bias.
+account for this. The function therefore refits the model with the cluster means of the treatment and of the other columns of the fixed-effects design matrix added, and the output states this.
+If there are too few clusters for all of these terms, only the means of the treatment are added. Both columns of estimates then refer to the extended model.
+The balancing weights are used as supplied. If the model may omit a term that matters, such as the square of a covariate, the bias is smaller when the calculation
+of the weights includes the cluster means as well. The means are less effective in clusters with only a few subjects, because they are then imprecise.
 \item \emph{Treatment of whole clusters.} Compute the weights from a data set with one row for each cluster. Confounding by unmeasured characteristics of the cluster cannot be addressed.
 \item \emph{Randomized treatment.} Weights are not needed.
 }

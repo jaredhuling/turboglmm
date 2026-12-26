@@ -3,7 +3,7 @@
 # balancing weights w, the mean under treatment a is
 #   sum(h m_a) / sum(h) + sum(1(A = a) w (Y - m_a)) / sum(1(A = a) w),
 # where m_a is the mean that the model implies, averaged over the random effects.
-weighted_table <- function(object, variable, values, compare, by, weights, target, over, se, cluster, cores, level) {
+weighted_table <- function(object, variable, values, compare, by, weights, target, over, se, cluster, cores, level, cluster_means = TRUE) {
     if (isTRUE(object$spec$prior$soft)) stop("balancing weights are not available for a fit with the penalty for separation", call. = FALSE)
     if (object$family$family == "cumulative") stop("balancing weights are not available for ordinal models", call. = FALSE)
     no_iterative(object, "'balancing_weights'"); object <- refit_ml(object); R <- engine_of(object)$model$resp
@@ -16,6 +16,10 @@ weighted_table <- function(object, variable, values, compare, by, weights, targe
     if (length(g) != n || anyNA(g)) stop("'by' must be the name of a variable in the data without missing values", call. = FALSE)
     rule <- if (is.function(weights)) weights; w <- read_weights(if (is.null(rule)) weights else rule(full), object, x, values, target)
     if (over == "clusters") { k <- tabulate(id, m)[id]; share <- function(v) v / k } else share <- identity
+    if (!isTRUE(cluster_means) && !isFALSE(cluster_means)) stop("'cluster_means' must be TRUE or FALSE", call. = FALSE)
+    added <- if (cluster_means) add_cluster_means(object, x, id, m)
+    if (!is.null(added$object)) { object <- added$object; data[[".cluster_means"]] <- object$frame[[".cluster_means"]] }
+    if (isTRUE(added$failed)) warning("the cluster means of the treatment and the covariates could not be added to the model, so the estimate assumes that clusters do not differ in unmeasured characteristics that affect both treatment and outcome", call. = FALSE)
     link <- switch(compare, ratio = log, oddsratio = stats::qlogis, identity); y <- R$y; G <- nlevels(g); A <- length(values)
     set <- function(d, v) { d[[variable]] <- if (is.factor(x)) factor(rep(as.character(v), nrow(d)), levels(x)) else rep(v, nrow(d)); d }
     # means by subgroup (rows) and value (columns): from the model, and the correction
@@ -53,8 +57,35 @@ weighted_table <- function(object, variable, values, compare, by, weights, targe
     out$model.only <- back(target_of(e$model))
     ess <- vapply(values, function(v) { u <- w$weights[as.character(x) == as.character(v)]; sum(u)^2 / sum(u^2) }, 0); obs <- vapply(values, function(v) sum(as.character(x) == as.character(v)), 0)
     ecl <- vapply(values, function(v) { u <- rowsum(share(w$weights) * (as.character(x) == as.character(v)), id)[, 1L]; sum(u)^2 / sum(u^2) }, 0)
-    structure(out, compare = compare, marginal = TRUE, level = level, slope = FALSE, variable = variable, weighted = list(se = se, again = !is.null(rule), clusters = m, label = cl$label, over = over, effective = data.frame(value = lab, observations = obs, effective = ess, effective.clusters = ecl), estimand = w$estimand),
+    structure(out, compare = compare, marginal = TRUE, level = level, slope = FALSE, variable = variable, weighted = list(se = se, again = !is.null(rule), clusters = m, label = cl$label, over = over, effective = data.frame(value = lab, observations = obs, effective = ess, effective.clusters = ecl), estimand = w$estimand, means = added$names, reduced = isTRUE(added$reduced)),
               class = c("turboglmm_average", "data.frame"))
+}
+
+# If treatment varies within clusters, unmeasured characteristics of the clusters can affect both treatment and outcome. The mixed
+# model regards the random effects as unrelated to the covariates. Its fixed effects are extended by the cluster means of the
+# treatment and of the other columns of the design matrix, which represent that relation (see the note). The first set of means
+# that can be estimated is used: all, or those of the treatment. The result is NULL if there is nothing to add.
+add_cluster_means <- function(object, x, id, m) {
+    M <- engine_of(object)$model; n <- length(id); size <- tabulate(id, m)
+    between <- function(X) { X <- as.matrix(X); (rowsum(X, id) / size)[id, , drop = FALSE] }
+    treat <- if (is.numeric(x) || is.logical(x)) cbind(as.numeric(x)) else { v <- droplevels(as.factor(x)); outer(as.integer(v), seq_len(nlevels(v))[-1L], `==`) + 0 }
+    if (all(abs(treat - between(treat)) < 1e-8)) return(NULL) # whole clusters are treated
+    X <- M$fx$X[, M$ox$keep, drop = FALSE]; Z <- cbind(between(treat), between(X)); vars <- c(rep(TRUE, ncol(treat)), rep(FALSE, ncol(X))); unit <- function(A) sweep(A, 2L, pmax(sqrt(colMeans(A^2)), 1e-300), "/")
+    base <- cbind(1, X); q <- qr(unit(base)); base <- base[, q$pivot[seq_len(q$rank)], drop = FALSE]
+    q <- qr(unit(cbind(base, Z)), tol = 1e-6); new <- sort(q$pivot[seq_len(q$rank)]); new <- new[new > ncol(base)] - ncol(base) # means that the model does not already contain
+    if (!length(new)) return(NULL)
+    whole <- sum(colSums(abs(base - between(base))) < 1e-8 * colSums(abs(base))) # columns that are constant within clusters
+    label <- c(rep("treatment", ncol(treat)), colnames(X)); ctl <- object$control; ctl$separation <- "penalize"
+    try_means <- function(k) {
+        if (length(k) + whole > m - 2L) return(NULL) # as many coefficients between clusters as there are clusters
+        sp <- object$spec; env <- environment(sp$fixed); sp$fixed <- stats::update.formula(sp$fixed, . ~ . + .cluster_means); environment(sp$fixed) <- env
+        fr <- object$frame; fr[[".cluster_means"]] <- unname(Z[, k, drop = FALSE])
+        f <- tryCatch(suppressMessages(suppressWarnings(fit_model(build_model(sp, fr), sp, fr, object$call, object$formula, FALSE, object$nAGQ, NULL, ctl))), error = function(e) NULL)
+        if (is.null(f) || isTRUE(f$spec$prior$soft) && !isTRUE(sp$prior$soft) || !isTRUE(f$fit$converged) || anyNA(f$internal$V)) NULL else f
+    }
+    f <- try_means(new); if (!is.null(f)) return(list(object = f, names = unique(label[new])))
+    k <- new[vars[new]]; f <- if (length(k) < length(new)) try_means(k)
+    if (is.null(f)) list(failed = TRUE) else list(object = f, names = "treatment", reduced = TRUE)
 }
 
 # Balancing weights and the weights that define the population, from a numeric vector or an object
