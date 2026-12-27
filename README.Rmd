@@ -67,6 +67,7 @@ The following vignettes provide further guidance.
 | `vignette("coming-from-lme4")` | Corresponding calls in *lme4* and *glmmTMB*, and the reasons that results can differ |
 | `vignette("treatment-effects")` | Treatment effects, with balancing weights for treatments that were not randomized |
 | `vignette("survey-weights")` | Mixed models for survey data: the weighted likelihood, its assumptions, and when it is not accurate |
+| `vignette("planning-a-study")` | Power, smallest detectable effect, and sample size for studies with grouped data or repeated measurements |
 | `vignette("troubleshooting")` | Messages about a fit, their causes, and remedies |
 | `vignette("speed")` | Computing time and memory in comparison with *glmmTMB* and *lme4*, and settings for large data |
 | `vignette("accuracy")` | How often the maximum is found, the accuracy of the approximations, and error rates of tests |

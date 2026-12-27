@@ -128,5 +128,5 @@ plan_study(score ~ month * treated + (1 + month | patient), data = d, treatment 
            sd = list(patient = c(8, 1)), residual_sd = 5, test = "month:treated")
 }
 \seealso{
-\link[=power.turboglmm_plan]{power()} for the power of the study, the smallest detectable effect, and the sample size.
+\link[=power.turboglmm_plan]{power()} for the power of the study, the smallest detectable effect, and the sample size. The vignette \code{vignette("planning-a-study")} contains worked examples.
 }

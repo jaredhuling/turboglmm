@@ -43,14 +43,51 @@ BEGIN_RCPP
 END_RCPP
 }
 // engine_new_cpp
-SEXP engine_new_cpp(List data, bool compress);
-RcppExport SEXP _turboglmm_engine_new_cpp(SEXP dataSEXP, SEXP compressSEXP) {
+SEXP engine_new_cpp(List data, bool compress, bool crossproducts);
+RcppExport SEXP _turboglmm_engine_new_cpp(SEXP dataSEXP, SEXP compressSEXP, SEXP crossproductsSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
     Rcpp::traits::input_parameter< List >::type data(dataSEXP);
     Rcpp::traits::input_parameter< bool >::type compress(compressSEXP);
-    rcpp_result_gen = Rcpp::wrap(engine_new_cpp(data, compress));
+    Rcpp::traits::input_parameter< bool >::type crossproducts(crossproductsSEXP);
+    rcpp_result_gen = Rcpp::wrap(engine_new_cpp(data, compress, crossproducts));
+    return rcpp_result_gen;
+END_RCPP
+}
+// gram_start_cpp
+List gram_start_cpp(SEXP ptr);
+RcppExport SEXP _turboglmm_gram_start_cpp(SEXP ptrSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< SEXP >::type ptr(ptrSEXP);
+    rcpp_result_gen = Rcpp::wrap(gram_start_cpp(ptr));
+    return rcpp_result_gen;
+END_RCPP
+}
+// gaussian_eta_cpp
+Rcpp::NumericVector gaussian_eta_cpp(List data, Vec beta, Vec u, List Lambda);
+RcppExport SEXP _turboglmm_gaussian_eta_cpp(SEXP dataSEXP, SEXP betaSEXP, SEXP uSEXP, SEXP LambdaSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< List >::type data(dataSEXP);
+    Rcpp::traits::input_parameter< Vec >::type beta(betaSEXP);
+    Rcpp::traits::input_parameter< Vec >::type u(uSEXP);
+    Rcpp::traits::input_parameter< List >::type Lambda(LambdaSEXP);
+    rcpp_result_gen = Rcpp::wrap(gaussian_eta_cpp(data, beta, u, Lambda));
+    return rcpp_result_gen;
+END_RCPP
+}
+// orthogonal_columns_cpp
+List orthogonal_columns_cpp(Eigen::Map<Eigen::MatrixXd> X);
+RcppExport SEXP _turboglmm_orthogonal_columns_cpp(SEXP XSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Eigen::Map<Eigen::MatrixXd> >::type X(XSEXP);
+    rcpp_result_gen = Rcpp::wrap(orthogonal_columns_cpp(X));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -84,6 +121,18 @@ BEGIN_RCPP
     Rcpp::RNGScope rcpp_rngScope_gen;
     Rcpp::traits::input_parameter< SEXP >::type ptr(ptrSEXP);
     rcpp_result_gen = Rcpp::wrap(engine_work_cpp(ptr));
+    return rcpp_result_gen;
+END_RCPP
+}
+// engine_gram_cpp
+bool engine_gram_cpp(SEXP ptr, bool failed);
+RcppExport SEXP _turboglmm_engine_gram_cpp(SEXP ptrSEXP, SEXP failedSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< SEXP >::type ptr(ptrSEXP);
+    Rcpp::traits::input_parameter< bool >::type failed(failedSEXP);
+    rcpp_result_gen = Rcpp::wrap(engine_gram_cpp(ptr, failed));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -403,10 +452,14 @@ static const R_CallMethodDef CallEntries[] = {
     {"_turboglmm_set_threads_cpp", (DL_FUNC) &_turboglmm_set_threads_cpp, 1},
     {"_turboglmm_one_thread_cpp", (DL_FUNC) &_turboglmm_one_thread_cpp, 0},
     {"_turboglmm_openmp_info_cpp", (DL_FUNC) &_turboglmm_openmp_info_cpp, 0},
-    {"_turboglmm_engine_new_cpp", (DL_FUNC) &_turboglmm_engine_new_cpp, 2},
+    {"_turboglmm_engine_new_cpp", (DL_FUNC) &_turboglmm_engine_new_cpp, 3},
+    {"_turboglmm_gram_start_cpp", (DL_FUNC) &_turboglmm_gram_start_cpp, 1},
+    {"_turboglmm_gaussian_eta_cpp", (DL_FUNC) &_turboglmm_gaussian_eta_cpp, 4},
+    {"_turboglmm_orthogonal_columns_cpp", (DL_FUNC) &_turboglmm_orthogonal_columns_cpp, 1},
     {"_turboglmm_memory_gb_cpp", (DL_FUNC) &_turboglmm_memory_gb_cpp, 0},
     {"_turboglmm_engine_iterative_cpp", (DL_FUNC) &_turboglmm_engine_iterative_cpp, 2},
     {"_turboglmm_engine_work_cpp", (DL_FUNC) &_turboglmm_engine_work_cpp, 1},
+    {"_turboglmm_engine_gram_cpp", (DL_FUNC) &_turboglmm_engine_gram_cpp, 2},
     {"_turboglmm_engine_rows_cpp", (DL_FUNC) &_turboglmm_engine_rows_cpp, 1},
     {"_turboglmm_engine_eval_cpp", (DL_FUNC) &_turboglmm_engine_eval_cpp, 5},
     {"_turboglmm_engine_set_state_cpp", (DL_FUNC) &_turboglmm_engine_set_state_cpp, 3},

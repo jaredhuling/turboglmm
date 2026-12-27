@@ -292,6 +292,7 @@ public:
 
     int threads() const { return P.nthread; }
 #include "iterative.h"
+#include "gram.h"
 #include "rescor.h"
 #include "position.h"
 
@@ -1147,6 +1148,7 @@ public:
 
     // Objective -log L plus any penalty and, if grad is given, its gradient.
     double objective(const Vec& psi, Vec* grad, double tol = 1e-10) {
+        if (gram) return gprofile ? gram_profile(psi, grad) : gram_value(psi, grad);
         double f = likelihood(psi, grad, tol);
         if (P.soft > 0 && !border && std::isfinite(f)) f += soft_penalty(psi, grad);
         return std::isfinite(f) ? f : kInf;

@@ -76,3 +76,21 @@ test_that("ordered beta models handle any combination of bounds", {
     skip_if_not_installed("glmmTMB"); h <- suppressWarnings(glmmTMB::glmmTMB(y ~ x + (1 | a), d, family = glmmTMB::ordbeta()))
     expect_equal(f$loglik, as.numeric(logLik(h)), tolerance = 1e-6); expect_equal(unname(f$aux$cuts), unname(h$fit$par[names(h$fit$par) == "psi"]) , tolerance = 1e-3)
 })
+
+test_that("fits are accurate when a dispersion parameter approaches its limit", {
+    # The data have no overdispersion or heavy tails, so that the parameter is large or infinite. Subtraction of gamma functions
+    # with large arguments made the likelihood inaccurate, and some fits did not converge.
+    sim <- function(seed, draw) { set.seed(seed); d <- data.frame(id = gl(20, 8), x = rnorm(160)); d$y <- draw(d$x + rnorm(20)[d$id]); d }
+    fit <- function(f, d, family) expect_no_warning(turboglmm(f, d, family, nAGQ = 1, REML = FALSE))
+    count <- function(eta) rpois(160, exp(5 + 0.3 * eta))
+    cases <- list(list(y ~ x + (1 | id), function(eta) eta + rnorm(160), t_family(), gaussian()), list(y ~ x + (1 | id), count, nbinom2(), poisson()), list(y ~ x + (1 | id), count, nbinom1(), poisson()),
+                  list(cbind(y, 200 - y) ~ x + (1 | id), function(eta) rbinom(160, 200, plogis(0.4 * eta)), betabinomial(), binomial()))
+    for (cs in cases) for (seed in 5001:5012) {
+        d <- sim(seed, cs[[2]]); a <- fit(cs[[1]], d, cs[[3]]); expect_gt(as.numeric(logLik(a)) - as.numeric(logLik(fit(cs[[1]], d, cs[[4]]))), -1e-6) # the limit is a special case
+        if (seed == 5001) for (k in 1:5) { e <- d; e$x <- d$x * (1 + 1e-14 * (-1)^(seq_len(160) %/% k)); expect_equal(as.numeric(logLik(fit(cs[[1]], e, cs[[3]]))), as.numeric(logLik(a)), tolerance = 1e-10) }
+    }
+    for (k in 1:5) { # little variation around the mean
+        d <- sim(5000 + k, function(eta) exp(0.3 * eta + 1e-5 * rnorm(160))); expect_equal(sigma(fit(y ~ x + (1 | id), d, Gamma("log"))), 1e-5, tolerance = 0.2)
+        d <- sim(5000 + k, function(eta) plogis(0.3 * eta + 1e-4 * rnorm(160))); expect_gt(fit(y ~ x + (1 | id), d, beta_family())$aux$disp, 15)
+    }
+})

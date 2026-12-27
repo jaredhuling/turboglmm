@@ -139,8 +139,7 @@ inline T log_density(int link, const Obs& o, const T& e, const T& a0, const T& a
     } else if constexpr (F == STUDENT) {
         const T r = y + neg(mean_of(link, e)), nu = jexp(a1);
         const T q = r * r * jexp(neg(a0 + a1));
-        return jlgamma(0.5 * (1.0 + nu)) + neg(jlgamma(0.5 * nu))
-             + -0.5 * ((1.0 + nu) * jlog1p(o.wt * q) + a0 + a1);
+        return lgamma_half_rest(a1) + -0.5 * ((1.0 + nu) * jlog1p(o.wt * q) + a0);
     } else if constexpr (F == BINOMIAL) {
         const double n = o.size;
         if (link == LOG && !(val(e) < 0)) return bad(e); // probability above 1
@@ -184,8 +183,7 @@ inline T log_density(int link, const Obs& o, const T& e, const T& a0, const T& a
         if (!(y > 0)) { possible = false; return Make<T>::cst(0); }
         const T nu = o.wt * jexp(neg(a0));
         const T q = std::log(y) + neg(log_mean(link, e)); // log(y / m)
-        const T lnu = std::log(o.wt) + neg(a0);
-        return nu * (lnu + q + neg(jexp(q))) + neg(jlgamma(nu));
+        return nu * exp_rest(q) + stirling_rest(std::log(o.wt) + neg(a0));
     } else if constexpr (F == INVGAUSS) { // Var = phi m^3 / wt
         if (!(y > 0)) { possible = false; return Make<T>::cst(0); }
         if (link != LOG && !(val(e) > 0)) return bad(e);
@@ -198,7 +196,11 @@ inline T log_density(int link, const Obs& o, const T& e, const T& a0, const T& a
     } else if constexpr (F == BETA) { // a0 = log(phi), Var = m (1 - m) / (1 + phi)
         if (!(y > 0 && y < 1)) { possible = false; return Make<T>::cst(0); }
         const T ph = jexp(a0);
-        const T a = jexp(a0 + log_mean(link, e)), b = jexp(a0 + log_one_minus_mean(link, e));
+        const T lm = log_mean(link, e), ln = log_one_minus_mean(link, e), a = jexp(a0 + lm), b = jexp(a0 + ln);
+        if (val(ph) > 1000) { // log(y / m) and log((1 - y) / (1 - m)); a exp(q) + b exp(r) = a + b
+            const T q = std::log(y) + neg(lm), r = std::log1p(-y) + neg(ln);
+            if (std::fabs(val(q)) < 1 && std::fabs(val(r)) < 1) return a * exp_rest(q) + b * exp_rest(r) + stirling_rest(a0 + lm) + stirling_rest(a0 + ln) + neg(stirling_rest(a0));
+        }
         return (jlgamma(ph) + neg(jlgamma(a)) + neg(jlgamma(b)) + std::log(y) * a + std::log1p(-y) * b);
     } else if constexpr (F == BETABINOM) {
         const T ph = jexp(a0);

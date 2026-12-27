@@ -6,3 +6,5 @@ This is the first development version. The README lists the available models and
 * `predict()` has the argument `interval` for confidence and prediction intervals. With `marginal = TRUE`, a prediction interval refers to an observation from a new group.
 * `dispformula` accepts an offset, so that known residual variances can be specified, as in a meta-analysis with `dispformula = ~ 0 + offset(log(v))`.
 * Models without random effects and without estimated variances can be fitted by restricted maximum likelihood. Tests in these models use the normal distribution.
+* Models for a normally distributed response with the identity link are fitted from sums of squares and products of the data, which are computed once. The time of an iteration then does not depend on the number of observations, and fits to large data sets are 2 to 20 times faster than before.
+* The likelihoods of the negative binomial, beta-binomial, beta, Gamma, and t families are accurate when the dispersion parameter approaches its limit, for example when counts have no overdispersion. Previously, some of these fits stopped with a warning about convergence although the data were unproblematic.

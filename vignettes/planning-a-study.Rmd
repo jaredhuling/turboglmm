@@ -1,0 +1,473 @@
+---
+title: "Planning a study with grouped data"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Planning a study with grouped data}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+
+
+In many studies the treatment is assigned to whole groups, such as clinics, schools, or villages. The number of groups must be decided before the study begins, and it is often limited. Members of the same group tend to have similar outcomes, so each additional member provides less information than an additional independent person would. A sample size calculation for independent observations therefore overstates the power of such a study, and the difference can be large.
+
+The function `plan_study()` describes the planned design and the expected outcomes, and `power()` simulates studies from this description and fits the planned mixed model to each. This article begins with a design whose power can be calculated by hand and then considers binary outcomes, the smallest effect that a study can detect, the required number of groups, and designs with repeated measurements.
+
+**Basics:** [A calculation by hand](#by-hand) · [Description of a study](#description) · [Power and false positive rate](#power)
+
+**Choice of a design:** [Smallest detectable effect](#effect) · [Number of clinics and patients](#size) · [Uncertain correlation](#icc) · [Precision](#precision)
+
+**Other designs:** [Treatment within clinics](#within) · [Repeated measurements](#repeated) · [An earlier study](#earlier)
+
+**Report:** [Number of simulated studies](#simulations) · [Reporting](#reporting) · [Assumptions](#assumptions) · [Functions](#functions)
+
+## A calculation by hand {#by-hand}
+
+Suppose that 20 clinics enroll 10 patients each, that 10 of the clinics receive a new treatment, and that the outcome is a score with a standard deviation of 1 in each arm. The treatment is expected to increase the mean score by 0.5. If the 200 patients were independent, the power of the usual two-sample t test would be
+
+
+``` r
+power.t.test(n = 100, delta = 0.5, sd = 1)$power
+#> [1] 0.9404272
+```
+
+Now suppose that the variation between clinics accounts for 5% of the variance of the score. This proportion is the *intraclass correlation*, because it equals the correlation between the scores of two patients in the same clinic. The variance of the score is the sum of a part between clinics, 0.05, and a part within clinics, 0.95. Averaging over the 10 patients of a clinic divides only the second part by 10, so the mean score of a clinic has variance
+
+$$0.05 + \frac{0.95}{10} = 0.145 .$$
+
+For 10 independent patients it would be $1/10 = 0.1$. The ratio of the two, 1.45, is known as the design effect. The 200 patients thus provide as much information about the treatment as 138 independent patients would.
+
+The treatment can be tested by a t test that compares the means of the 10 treated clinics with those of the 10 other clinics. Its power is
+
+
+``` r
+by_hand <- power.t.test(n = 10, delta = 0.5, sd = sqrt(0.145))$power
+by_hand
+#> [1] 0.7929108
+```
+
+The power is 0.79, compared with 0.94 for independent patients, although an intraclass correlation of 0.05 appears small. The same study can be described to `plan_study()`, and `power()` then obtains the power by simulation.
+
+
+``` r
+scores <- plan_study(score ~ treated + (1 | clinic), groups = 20, per_group = 10,
+                     treatment = "treated", assigned = "clinic",
+                     means = c(0, 0.5), icc = 0.05, total_sd = 1)
+score_power <- power(scores, seed = 1, cores = 4)
+score_power
+#> Power of a planned study
+#> score ~ treated + (1 | clinic), gaussian
+#> 
+#>  groups per_group power 95% interval false_positive 95% interval  CI_width
+#>      20        10 0.781 0.75 to 0.81          0.051  0.04 to 0.07    0.705
+#> 
+#> 1,000 simulated studies with the effect and without it (false_positive);
+#> two-sided test at the 5% level
+#> CI_width: median width of the 95% confidence interval for the coefficient
+```
+
+The planned model was fitted to 1,000 simulated studies, and the null hypothesis of no effect was rejected in 78% of them. The interval from 0.754 to 0.806 describes the error due to the finite number of simulated studies, and it contains the value calculated by hand. For this balanced design with a normally distributed outcome, the simulation is unnecessary. It becomes useful for binary outcomes, counts, clinics of different size, and repeated measurements, where no such formula is exact.
+
+## Description of a study {#description}
+
+Consider a trial of a program that is intended to prevent infections. About 30% of the patients have an infection at present, and the program is expected to reduce this to 20%. We plan 30 clinics with 25 patients each, and half of the clinics receive the program.
+
+
+``` r
+plan <- plan_study(infection ~ program + (1 | clinic), family = binomial,
+                   groups = 30, per_group = 25, treatment = "program", assigned = "clinic",
+                   means = c(0.30, 0.20), icc = 0.03)
+plan
+#> Planned study
+#> 
+#> Model:  infection ~ program + (1 | clinic)
+#> Family: binomial (logit link)
+#> Design: 30 levels of 'clinic', 25 observations each (750 in total)
+#>         'program' is assigned to whole levels of 'clinic', 50% treated
+#> 
+#> Mean of the response: 0.3 without treatment, 0.2 with treatment
+#> Coefficient of program: -0.554 (logit scale)
+#> Standard deviation between levels of 'clinic': 0.388
+#> Intraclass correlation of the response: 0.03 without and 0.0235 with treatment
+#> Range of the means of 95% of the levels: 0.163 to 0.471 without and 0.101 to 0.338 with treatment
+#> Test:   coefficient of program
+```
+
+The first argument is the model of the planned analysis. The variables do not need to exist yet, because the design is created from the other arguments.
+
+The two values of `means` are the risks in the whole population, averaged over the clinics. The coefficients of a mixed logistic model have a different interpretation. They describe a clinic whose random effect is zero, and because the logit is nonlinear, the risk in such a clinic differs from the average risk.
+
+
+
+In this plan the risk in a clinic with a random effect of zero is 0.294 without the program, whereas the average is 0.300. The difference increases with the variation between clinics. `plan_study()` finds the coefficients that yield the stated averages, so that expected outcomes can be specified on the scale on which they are usually reported.
+
+The argument `icc` is the intraclass correlation of the outcome itself, which is what reports of cluster-randomized trials usually contain. Some reports give instead a correlation on the logit scale, which would be 0.044 here. The variation can also be given as the standard deviation of the random intercepts on the logit scale, with the argument `sd`. The printed plan shows both quantities.
+
+
+
+A correlation is difficult to judge without experience from similar studies. The range of the clinic means is often easier to assess. According to the output, 95% of the clinics without the program would have risks between 16% and 47%. If investigators who know the clinics consider this range too narrow or too wide, the value of `icc` should be changed.
+
+## Power and false positive rate {#power}
+
+
+``` r
+trial <- power(plan, seed = 2, cores = 4)
+trial
+#> Power of a planned study
+#> infection ~ program + (1 | clinic), binomial
+#> 
+#>  groups per_group power 95% interval false_positive 95% interval  CI_width
+#>      30        25 0.684 0.65 to 0.71          0.053  0.04 to 0.07    0.877
+#> 
+#> 1,000 simulated studies with the effect and without it (false_positive);
+#> two-sided test at the 5% level
+#> CI_width: median width of the 95% confidence interval for the coefficient
+```
+
+The power of this design is about 0.68. The column `false_positive` is the proportion of significant results in 1,000 further studies with the same design and no effect of the program. This proportion should be close to 5%. Tests of mixed models can reject a true null hypothesis too often when there are few groups, and the power is then not meaningful, because a part of it comes from the inflated error rate. The value here is 0.053.
+
+The false positive rate depends on the degrees of freedom of the test. For models that are not Gaussian, *turboglmm* uses by default a t distribution whose degrees of freedom reflect the number of clinics. Other software often uses the normal distribution. For a trial with 8 clinics, we can compare the two by changing the argument `ddf` of the plan.
+
+
+``` r
+small <- function(ddf) plan_study(infection ~ program + (1 | clinic), family = binomial,
+                                  groups = 8, per_group = 25, treatment = "program",
+                                  assigned = "clinic", means = c(0.30, 0.20), icc = 0.03,
+                                  ddf = ddf)
+default <- power(small("auto"), seed = 3, cores = 4)
+normal <- power(small("asymptotic"), seed = 3, cores = 4)
+rbind(default = default, normal = normal)[, c("power", "false.positive", "fp.low", "fp.high")]
+#>         power false.positive fp.low fp.high
+#> default 0.180          0.030 0.0203  0.0426
+#> normal  0.313          0.096 0.0785  0.1160
+```
+
+
+
+With the normal distribution, the program appears effective in 10% of the studies in which it has no effect. The larger power of 0.31, compared with 0.18, is partly a consequence of this. When the lower limit for the false positive rate exceeds the significance level, the printed output contains a note.
+
+## Smallest detectable effect {#effect}
+
+The number of clinics is often determined by practical constraints. The question is then how large an effect must be so that the study would detect it with a given probability, usually 80% or 90%.
+
+
+``` r
+effect <- power(plan, find = "effect", target = 0.8, seed = 4, cores = 4)
+effect
+#> Power of a planned study
+#> infection ~ program + (1 | clinic), binomial
+#> 
+#> Target: power 0.8
+#> Smallest detectable effect: a mean with treatment of 0.187, compared with 0.3
+#> without treatment (simulation interval 0.185 to 0.189)
+#> 
+#> New simulations at this value:
+#>  groups per_group treated power 95% interval false_positive 95% interval  CI_width
+#>      30        25   0.187 0.790 0.76 to 0.81          0.057  0.04 to 0.07    0.886
+#> 
+#> 1,000 simulated studies with the effect and without it (false_positive);
+#> two-sided test at the 5% level
+#> CI_width: median width of the 95% confidence interval for the coefficient
+```
+
+With 30 clinics and 25 patients in each, a reduction of the risk from 30% to 18.7% would be detected with a probability of about 80%. Whether an effect of this size is plausible, and whether smaller effects would also be of interest, are substantive questions. If a smaller reduction would be important, a nonsignificant result of this trial would leave the main question open.
+
+The solution is found by simulation as well. The function first approaches the target with small numbers of simulated studies, simulates 1,000 studies at each of three values near the solution, and fits a curve to the results. The simulation interval describes the remaining uncertainty of the solution. The table contains the results of 1,000 new studies at the solution, which were not used to find it.
+
+By default the effect has the direction of the plan. With `direction = "both"`, the smallest detectable increase is also computed. For a risk of 30%, the smallest detectable decrease and increase differ, because the variance of a binary outcome depends on the risk.
+
+
+``` r
+both <- power(plan, find = "effect", direction = "both", seed = 4, cores = 4)
+both[, c("mean.0", "mean.1", "power")]
+#>   mean.0 mean.1 power
+#> 1    0.3  0.187 0.790
+#> 2    0.3  0.433 0.797
+```
+
+The detectable decrease is 0.113 and the detectable increase is 0.133.
+
+## Number of clinics and patients {#size}
+
+If the effect is given instead, the function finds the number of clinics that is required.
+
+
+``` r
+clinics <- power(plan, find = "groups", target = 0.9, seed = 5, cores = 4)
+clinics
+#> Power of a planned study
+#> infection ~ program + (1 | clinic), binomial
+#> 
+#> Target: power 0.9
+#> Number of groups: 54 (simulation interval 51.1 to 55.3)
+#> 
+#> New simulations at this value:
+#>  groups per_group power 95% interval false_positive 95% interval  CI_width
+#>      54        25 0.921 0.90 to 0.94          0.052  0.04 to 0.07    0.654
+#> 
+#> 1,000 simulated studies with the effect and without it (false_positive);
+#> two-sided test at the 5% level
+#> CI_width: median width of the 95% confidence interval for the coefficient
+```
+
+About 54 clinics with 25 patients each are required for a power of 90%. It may be easier to enroll more patients in the 30 available clinics, which the next call examines.
+
+
+``` r
+patients <- power(plan, find = "per_group", target = 0.9, seed = 6, cores = 4)
+patients
+#> Power of a planned study
+#> infection ~ program + (1 | clinic), binomial
+#> 
+#> Target: power 0.9
+#> Observations in each group: 86 (simulation interval 74.8 to 98.9)
+#> 
+#> New simulations at this value:
+#>  groups per_group power 95% interval false_positive 95% interval  CI_width
+#>      30        86 0.898 0.88 to 0.92          0.052  0.04 to 0.07    0.669
+#> 
+#> 1,000 simulated studies with the effect and without it (false_positive);
+#> two-sided test at the 5% level
+#> CI_width: median width of the 95% confidence interval for the coefficient
+```
+
+
+
+The study would then require 86 patients in each clinic and 2,580 patients in total, compared with 1,350 in the design with more clinics. As in the calculation by hand, additional patients reduce only the part of the variance that is divided by the number of patients, and the variance between clinics remains.
+
+This also implies that the power has a limit below one when the number of clinics is fixed. With only 12 clinics, a power of 90% is not possible.
+
+
+``` r
+few <- power(plan, find = "per_group", target = 0.9, groups = 12, seed = 7, cores = 4)
+few
+#> Power of a planned study
+#> infection ~ program + (1 | clinic), binomial
+#> 
+#> Target: power 0.9
+#> The power cannot reach 0.9 with 12 groups, whatever the number of observations
+#> in each group. Its limit is 0.674.
+```
+
+
+
+The limit is the power of a study in which the risk of each clinic is known without error, so that the only remaining uncertainty is due to the small number of clinics.
+
+Several designs can be compared in one call. The combinations of the values of `groups` and `per_group` are simulated, and `plot()` displays the results.
+
+
+``` r
+designs <- power(plan, groups = c(12, 20, 30, 40, 50), per_group = c(10, 25, 100), seed = 8, cores = 4)
+plot(designs, xlab = "Number of clinics")
+```
+
+<img src="planning-figs/curves-1.png" alt="Power as a function of the number of clinics for 10, 25, and 100 patients in each clinic, with the false positive rates near 0.05."  />
+
+The solid lines show the power, with vertical lines for the simulation error, and the dotted lines near 0.05 show the false positive rates. With 20 clinics, an increase from 25 to 100 patients raises the power from 0.51 to 0.78. Doubling the number of clinics to 40, with 25 patients each, raises it to 0.81 and requires half as many patients in total.
+
+## Uncertain correlation {#icc}
+
+The intraclass correlation is usually the least certain part of a plan, since it is estimated from few groups in earlier studies. The power should therefore be computed for several plausible values.
+
+
+``` r
+by_icc <- power(plan, icc = c(0.01, 0.03, 0.06, 0.10), seed = 9, cores = 4)
+by_icc[, c("icc", "power", "conf.low", "conf.high", "false.positive")]
+#>    icc power conf.low conf.high false.positive
+#> 1 0.01 0.818    0.793     0.841          0.039
+#> 2 0.03 0.690    0.660     0.719          0.062
+#> 3 0.06 0.541    0.510     0.572          0.054
+#> 4 0.10 0.448    0.417     0.479          0.065
+```
+
+The power decreases from 0.82 to 0.45 over this range. A related question is how large the correlation may be before the power falls below an acceptable value.
+
+
+``` r
+largest <- power(plan, find = "icc", target = 0.7, seed = 10, cores = 4)
+largest
+#> Power of a planned study
+#> infection ~ program + (1 | clinic), binomial
+#> 
+#> Target: power 0.7
+#> Largest intraclass correlation: 0.0268 (simulation interval 0.0235 to 0.0304)
+#> 
+#> New simulations at this value:
+#>  groups per_group    icc power 95% interval false_positive 95% interval  CI_width
+#>      30        25 0.0268 0.695 0.67 to 0.72          0.045  0.03 to 0.06    0.863
+#> 
+#> 1,000 simulated studies with the effect and without it (false_positive);
+#> two-sided test at the 5% level
+#> CI_width: median width of the 95% confidence interval for the coefficient
+```
+
+The trial has a power of at least 70% if the correlation does not exceed about 0.027. If earlier studies suggest larger values, a design with more clinics would be preferable.
+
+## Precision {#precision}
+
+Power refers to a test, but the results of a study are usually reported as an estimate with a confidence interval. The column `CI_width` contains the median width of this interval. For the coefficient of the program, the width is on the logit scale and is difficult to interpret. With `test = "difference"`, the planned analysis uses the risk difference computed by `average_effects()`, and the power, the false positive rate, and the width all refer to it.
+
+
+``` r
+difference <- plan_study(infection ~ program + (1 | clinic), family = binomial,
+                         groups = 30, per_group = 25, treatment = "program",
+                         assigned = "clinic", means = c(0.30, 0.20), icc = 0.03,
+                         test = "difference")
+narrow <- power(difference, find = "groups", width = 0.12, seed = 11, cores = 4)
+narrow
+#> Power of a planned study
+#> infection ~ program + (1 | clinic), binomial
+#> 
+#> Target: median width 0.12 of the 95% confidence interval
+#> Number of groups: 52 (simulation interval 50.9 to 51.8)
+#> 
+#> New simulations at this value:
+#>  groups per_group power 95% interval false_positive 95% interval  CI_width
+#>      52        25 0.885 0.86 to 0.90          0.061  0.05 to 0.08    0.119
+#> 
+#> 1,000 simulated studies with the effect and without it (false_positive);
+#> two-sided test at the 5% level
+#> CI_width: median width of the 95% confidence interval for the difference of the
+#> average means
+```
+
+An interval for the risk difference that extends about 0.06 to each side of the estimate requires 52 clinics. The choices `"ratio"` and `"oddsratio"` are available as well.
+
+## Treatment within clinics {#within}
+
+If patients within the same clinic are assigned to different treatments, the comparison is made within clinics, and the variation in the average risk between clinics has little effect on it. With `assigned = "observation"` the treatment is assigned in this way.
+
+
+``` r
+within <- plan_study(infection ~ program + (1 + program | clinic), family = binomial,
+                     groups = 30, per_group = 25, treatment = "program",
+                     assigned = "observation", means = c(0.30, 0.20),
+                     sd = list(clinic = c(0.4, 0.3)))
+within_power <- power(within, seed = 12, cores = 4)
+within_power
+#> Power of a planned study
+#> infection ~ program + (1 + program | clinic), binomial
+#> 
+#>  groups per_group power 95% interval false_positive 95% interval  CI_width
+#>      30        25 0.825 0.80 to 0.85          0.023  0.01 to 0.03    0.796
+#> 
+#> 1,000 simulated studies with the effect and without it (false_positive);
+#> two-sided test at the 5% level
+#> CI_width: median width of the 95% confidence interval for the coefficient
+```
+
+
+
+The model has a random slope, so the effect of the program differs between clinics. The two values of `sd` are the standard deviations of the intercepts and of the effects on the logit scale, which are independent here. A covariance matrix can be used in place of the two values.
+
+The false positive rate of 0.023 is below 5%. The planned test is thus conservative in this design, and its power is lower than that of a test with an error rate of exactly 5% would be.
+
+## Repeated measurements {#repeated}
+
+Designs with visits over time, several grouping factors, or covariates are described by a data frame with one row for each planned observation. The following study measures a score in 60 patients at five monthly visits, and half of the patients receive the treatment.
+
+
+``` r
+visits <- expand.grid(month = 0:4, patient = 1:60)
+visits$treated <- as.integer(visits$patient > 30)
+growth <- plan_study(score ~ month * treated + (1 + month | patient), data = visits,
+                     treatment = "treated",
+                     coefficients = c("(Intercept)" = 50, month = 0.5, treated = 0,
+                                      "month:treated" = 1),
+                     sd = list(patient = c(8, 1)), residual_sd = 5, test = "month:treated")
+growth_power <- power(growth, seed = 13, cores = 4)
+growth_power
+#> Power of a planned study
+#> score ~ month * treated + (1 + month | patient), gaussian
+#> 
+#>  groups per_group power 95% interval false_positive 95% interval  CI_width
+#>      60         5 0.515 0.48 to 0.55          0.055  0.04 to 0.07     1.92
+#> 
+#> 1,000 simulated studies with the effect and without it (false_positive);
+#> two-sided test at the 5% level
+#> CI_width: median width of the 95% confidence interval for the coefficient
+```
+
+The effect of interest is the difference between the two groups in the change per month, which is the coefficient `month:treated`. All coefficients are given in `coefficients`, and the argument `test` names the one that is tested. In a balanced design this result can also be verified by hand. The least squares slope of one patient has variance $1^2 + 5^2/10 = 3.5$, where 10 is the sum of the squared deviations of the months 0 to 4 from their mean. The comparison of 30 slopes in each group has the power
+
+
+``` r
+power.t.test(n = 30, delta = 1, sd = sqrt(3.5))$power
+#> [1] 0.5302468
+```
+
+Unequal numbers of visits can be represented by removing rows from the data frame. The search for a number of groups is not available for a data frame, since the function cannot determine how the design should be extended. The data frame can instead be created for several sample sizes, with a call of `power()` for each.
+
+## An earlier study {#earlier}
+
+A mixed model that was fitted to data from an earlier study contains estimates of the variation between groups. Such a model can be the first argument of `plan_study()`. We simulate a pilot study with 16 clinics and count the infections of each patient in a year.
+
+
+``` r
+set.seed(14)
+pilot <- data.frame(clinic = gl(16, 12), program = rep(0:1, each = 12))
+pilot$infections <- rpois(192, exp(0.3 - 0.2 * pilot$program + rnorm(16, 0, 0.4)[pilot$clinic]))
+fit <- turboglmm(infections ~ program + (1 | clinic), data = pilot, family = poisson)
+next_study <- plan_study(fit, groups = 40, per_group = 20, treatment = "program",
+                         assigned = "clinic", means = c(1.5, 1.1))
+next_power <- power(next_study, seed = 15, cores = 4)
+next_power
+#> Power of a planned study
+#> infections ~ program + (1 | clinic), poisson
+#> 
+#>  groups per_group power 95% interval false_positive 95% interval  CI_width
+#>      40        20 0.723 0.69 to 0.75          0.059  0.05 to 0.08    0.469
+#> 
+#> 1,000 simulated studies with the effect and without it (false_positive);
+#> two-sided test at the 5% level
+#> CI_width: median width of the 95% confidence interval for the coefficient
+```
+
+The expected means must still be stated. If they are missing, the function returns an error and does not use the estimated effect of the earlier study. The power of a completed study for its own estimated effect is determined by its p-value and therefore provides no further information, and the estimate from a small study is too uncertain to serve as the planned effect.
+
+The estimated variation between clinics is itself uncertain when the earlier study is small. The interval from `confint()` shows by how much.
+
+
+``` r
+confint(fit, component = "varpar", method = "profile")
+#>                            2.5 %    97.5 %
+#> sd((Intercept)|clinic) 0.1604069 0.5452912
+```
+
+The power can then be computed at the two limits by using the argument `sd`.
+
+## Number of simulated studies {#simulations}
+
+With $n$ simulated studies, an estimated power $p$ has the standard error $\sqrt{p(1-p)/n}$. For a power of 0.8 and 1,000 studies, the default, this is 0.013. The argument `nsim` changes the number. A value of 200 is sufficient for a first comparison of designs, and 5,000 reduces the standard error to 0.006 for the final calculation.
+
+The argument `seed` makes the results reproducible. Each simulated study has its own random numbers, so the results do not depend on the number of processes in `cores`.
+
+The planned model can fail to converge in some of the simulated studies, for example when an ordinal outcome has categories that do not occur. These studies count as studies without a significant result, and the output contains their number. If many fits fail, the planned analysis should be reconsidered.
+
+## Reporting {#reporting}
+
+A sample size justification should include the model, the design, the assumed outcomes and variation with their source, and the method of calculation. For the trial of infections, it could read as follows.
+
+> We plan to enroll 54 clinics with 25 patients each and to assign half of the clinics to the program. The analysis will use a logistic mixed model with a random intercept for each clinic and a t test whose degrees of freedom are the number of clinics minus 2. We assumed infection risks of 30% without and 20% with the program and an intraclass correlation of 0.03, based on [source]. In 1,000 simulated studies, the power at a two-sided significance level of 5% was 92% (95% confidence interval 90% to 94%), and the false positive rate was 0.052. Calculations were performed with the R package turboglmm.
+
+The power for other plausible values of the intraclass correlation, as in the section above, should be included.
+
+## Assumptions {#assumptions}
+
+The simulated studies follow the planned model exactly. The random effects are normally distributed with the same variance in both arms, the size of a clinic is unrelated to its outcomes, and no patient is lost. When patients are expected to leave a study, the planned number should be increased, or rows should be removed from the data frame of the design. The power describes the ability of the study to detect the stated effect under these assumptions, and it does not indicate whether the effect is plausible.
+
+For Gaussian outcomes with a small intraclass correlation and few groups, the simulated power can be slightly lower than the value from a formula. The estimated variance between groups cannot be negative and is zero in some samples. In these samples the mixed model is somewhat more conservative than the test on which the formula is based. In a design with 10 groups, 10 observations in each, and a correlation of 0.05, the difference was 0.002, and with a correlation of zero it was 0.018.
+
+## Functions {#functions}
+
+| Purpose | Call |
+|:--|:--|
+| Describe a design with groups | `plan_study(y ~ x + (1 \| g), groups = , per_group = , treatment = , assigned = , means = , icc = )` |
+| Describe any other design | `plan_study(formula, data = , treatment = , coefficients = , sd = , test = )` |
+| Use the estimates of an earlier study | `plan_study(fit, groups = , per_group = , treatment = , assigned = , means = )` |
+| Power and false positive rate | `power(plan)` |
+| Comparison of designs | `power(plan, groups = , per_group = , icc = )` and `plot()` |
+| Smallest detectable effect | `power(plan, find = "effect", target = 0.8)` |
+| Required sample size | `power(plan, find = "groups")` or `power(plan, find = "per_group")` |
+| Largest acceptable correlation | `power(plan, find = "icc")` |
+| Precision as the target | `power(plan, find = "groups", width = )` |

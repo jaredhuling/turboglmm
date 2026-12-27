@@ -103,5 +103,5 @@ power(plan, find = "effect", target = 0.8, nsim = 200, seed = 1)
 }
 }
 \seealso{
-\code{\link[=plan_study]{plan_study()}}
+\code{\link[=plan_study]{plan_study()}}, and \code{vignette("planning-a-study")} for worked examples.
 }

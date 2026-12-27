@@ -247,8 +247,7 @@ turboglmm <- function(formula, data = NULL, family = stats::gaussian(), ziformul
     mfc <- cl[c(1L, match(c("data", "subset", "weights", "offset", "na.action"), names(cl), 0L))]
     mfc[[1L]] <- quote(stats::model.frame)
     mfc$formula <- frame_formula(pf$fixed, pf$bars, c(list(zf$fixed, df$fixed, correlation_vars(rescor)), lapply(sm$smooths, function(e) as.call(list(as.name("~"), e)))), data)
-    mfc$drop.unused.levels <- TRUE
-    frame <- eval(mfc, parent.frame())
+    frame <- complete_frame(mfc, parent.frame(), is.null(cl$na.action) && is.null(attr(data, "na.action")))
     if (nrow(frame) == 0L) stop("no complete observations", call. = FALSE)
 
     spec <- list(fixed = pf$fixed, bars = pf$bars, ziformula = ziformula, dispformula = dispformula, zi_fixed = zf$fixed, disp_fixed = df$fixed, contrasts = contrasts, smooths = sm$smooths,
@@ -273,6 +272,21 @@ update.turboglmm <- function(object, formula., ..., evaluate = TRUE) {
     eval(call, env)
 }
 
+# The model frame. If the data are complete, the copies made by na.omit() are avoided.
+complete_frame <- function(call, env, default_action) {
+    fast <- default_action && identical(getOption("na.action"), "na.omit")
+    if (fast) { call$na.action <- quote(stats::na.pass); frame <- eval(call, env); fast <- !any(vapply(frame, anyNA, TRUE, recursive = TRUE)); call$na.action <- NULL }
+    if (!fast) frame <- eval(call, env)
+    for (v in names(frame)) if (is.factor(x <- frame[[v]]) && any(tabulate(x, nlevels(x)) == 0L)) { a <- attr(x, "contrasts"); x <- x[, drop = TRUE]; attr(x, "contrasts") <- a; frame[[v]] <- x }
+    frame
+}
+
+# The response without the names that model.response() adds.
+frame_response <- function(frame) {
+    y <- if (attr(attr(frame, "terms"), "response") > 0L) frame[[1L]]
+    if (is.numeric(y) && is.null(dim(y)) && !is.object(y)) y else stats::model.response(frame, "any")
+}
+
 sub_design <- function(f, frame, contrasts = NULL) {
     tt <- stats::delete.response(stats::terms(f))
     if (length(all.vars(tt)) == 0L) {
@@ -294,7 +308,7 @@ build_model <- function(spec, frame) {
     n <- nrow(frame)
     off <- rep(0, n)
     for (o in list(frame[["(offset)"]], fx$offset)) if (!is.null(o)) off <- off + as.numeric(o)
-    resp <- make_response(stats::model.response(frame, "any"), stats::model.weights(frame), spec$family)
+    resp <- make_response(frame_response(frame), stats::model.weights(frame), spec$family)
     check_support(resp, spec$family$family, !is.null(spec$ziformula))
     if (spec$family$family %in% c("gaussian", "t") && n > 1L && all(resp$y == resp$y[1L]) && all(off == off[1L])) stop("the response has the same value in all rows used", call. = FALSE)
     zi <- if (is.null(spec$ziformula)) NULL else sub_design(spec$zi_fixed, frame)
@@ -347,18 +361,23 @@ fit_model <- function(M, spec, frame, call, formula, REML, nAGQ, start, control)
         M$data$soft <- soft_scale(M)
     }
     M$data$solver <- solver_code(control)
-    ptr <- engine_new_cpp(M$data, exact)
+    crossproducts <- TRUE; new_engine <- function() { e <- engine_new_cpp(M$data, exact, crossproducts); if (!is.null(e)) return(e); M <<- sort_model(M); engine_new_cpp(M$data, exact, crossproducts) }
+    ptr <- new_engine()
     minutes <- engine_work_cpp(ptr) * 4.5e-8 / 60 # measured for fits of 3 to 130 seconds
     if (minutes > 2) message(sprintf("The crossed random effects have many levels that occur together; this fit may take %s or more.", if (minutes < 90) sprintf("%.0f minutes", minutes) else if (minutes < 2880) sprintf("%.0f hours", minutes / 60) else sprintf("%.0f days", minutes / 1440)))
-    s <- start_values(M$resp, M$offset, M, spec$family)
+    s <- start_values(M$resp, M$offset, M, spec$family, if (engine_gram_cpp(ptr)) ptr)
     if (!is.null(M$rescor)) { k <- M$rescor$npar; nt <- length(s$theta); s$theta <- c(s$theta, start_correlation(M)); s$prec <- append(s$prec, rep(1 / max(length(M$data$correlation$ptr) - 1, 10), k), nt) }
     if (!is.null(start)) s <- warm_start(start, s, M)
-    try_fit <- function(theta, aux, beta, skip = FALSE, newton = 15L)
-        engine_fit_cpp(ptr, c(theta, aux), beta, s$prec, REML && length(beta) > 0L, control$hessian, control$maxit, control$tol, control$verbose, skip, newton)
+    try_fit <- function(theta, aux, beta, skip = FALSE, newton = 15L) {
+        r <- engine_fit_cpp(ptr, c(theta, aux), beta, s$prec, REML && length(beta) > 0L, control$hessian, control$maxit, control$tol, control$verbose, skip, newton)
+        if (!engine_gram_cpp(ptr, TRUE)) return(r)
+        crossproducts <<- FALSE; ptr <<- new_engine() # the crossproducts are not accurate enough; see gram.h
+        try_fit(theta, aux, beta, skip, newton)
+    }
     if (reduced <- any(vapply(M$data$terms, function(t) t$type == cov_codes[["rr"]], TRUE))) {
         if (spec$prior$cov_shape > 0) stop("the prior 'cov_shape' is not available with rr()", call. = FALSE)
         L <- if (!isTRUE(s$warm)) reduced_starts(M, s, spec$family)
-        q <- pivot_terms(M, s, lapply(L, function(x) if (length(x)) x[[1L]])); M <- q$M; ptr <- engine_new_cpp(M$data, exact)
+        q <- pivot_terms(M, s, lapply(L, function(x) if (length(x)) x[[1L]])); M <- q$M; ptr <- new_engine()
         others <- lapply(seq_len(max(1L, lengths(L)))[-1L], function(j) set_loadings(M, s, lapply(L, function(x) if (length(x)) x[[min(j, length(x))]]))); s <- q$s
     }
     rotatable <- any(vapply(M$data$terms, function(t) t$type == cov_codes[["us"]] && t$k > 1L, TRUE))
@@ -392,7 +411,7 @@ fit_model <- function(M, spec, frame, call, formula, REML, nAGQ, start, control)
     if (rotatable && isTRUE(r$ok) && !isTRUE(r$converged) && all(is.finite(r$psi))) {
         pp <- split_psi(M, r$psi, REML && ncol(M$ox$B) > 0L); e <- eigen_rotation(M, pp$theta)
         old <- list(M = M, ptr = ptr)
-        M <- rotate_terms(M, e$rotation); ptr <- engine_new_cpp(M$data, exact)
+        M <- rotate_terms(M, e$rotation); ptr <- new_engine()
         r2 <- try_fit(e$theta, pp$aux, if (length(pp$beta)) pp$beta else s$beta, skip = TRUE)
         if (isTRUE(r2$ok) && r2$value <= r$value + 1e-6 * (1 + abs(r$value))) {
             r <- r2
@@ -462,9 +481,9 @@ fit_model <- function(M, spec, frame, call, formula, REML, nAGQ, start, control)
         }
         if (!polished) { r <- agq_fit(r, nAGQ); settled(nAGQ + if (several) 5L else 3L) }
     } else if (nAGQ > 1L) r <- agq_fit(r, nAGQ)
-    if (exact && engine_rows_cpp(ptr) < length(M$data$y)) ptr <- engine_new_cpp(M$data) # for row-level results
+    if (exact && !engine_gram_cpp(ptr) && engine_rows_cpp(ptr) < length(M$data$y)) ptr <- engine_new_cpp(M$data) # for row-level results
     out <- make_fit(M, spec, frame, call, formula, REML, nAGQ, r, ptr, control, tries)
-    out$fit$agq_change <- agq_change
+    out$fit$agq_change <- agq_change; out$fit$crossproducts <- crossproducts
     if (several) { # see wall() in engine.h
         S <- term_cov(M, out$internal$theta)
         big <- vapply(seq_along(M$terms), function(i) term_part(M$terms[[i]]) != "cond" && sqrt(max(diag(S[[i]]))) > 7.99, TRUE)
@@ -791,6 +810,7 @@ make_fit <- function(M, spec, frame, call, formula, REML, nAGQ, r, ptr, control,
     REML <- REML && ncol(M$ox$B) > 0L
     pp <- split_psi(M, r$psi, REML)
     st <- engine_state_cpp(ptr, r$psi, REML)
+    if (gram <- engine_gram_cpp(ptr)) st$eta <- gaussian_eta_cpp(M$data, st$beta, st$u, st$Lambda)
     beta_i <- if (REML) st$beta else pp$beta
     p <- length(beta_i); nt <- length(pp$theta); na <- length(pp$aux)
     # joint covariance of the internal parameters (beta, theta, aux)
@@ -859,9 +879,9 @@ make_fit <- function(M, spec, frame, call, formula, REML, nAGQ, r, ptr, control,
     # random effects on the raw scale, by term: modes, or conditional means if quadrature was used
     if (nAGQ > 1L) { mo <- moments(ptr, r$psi, M, nAGQ); st$condvar <- mo$condvar; st$eta <- mo$eta; st$eta_random <- mo$eta_random }
     re <- raw_ranef(M, if (nAGQ > 1L) mo else st)
-    inv <- order(M$perm)
-    eta <- as.numeric(st$eta)[inv]
-    er <- lapply(seq_along(M$data$parts), function(j) as.numeric(st$eta_random[inv, j])); names(er) <- names(M$data$parts)
+    inv <- if (isTRUE(M$sorted)) NULL else order(M$perm)
+    eta <- if (is.null(inv)) as.numeric(st$eta) else as.numeric(st$eta)[inv]
+    er <- lapply(seq_along(M$data$parts), function(j) if (is.null(inv)) as.numeric(st$eta_random[, j]) else as.numeric(st$eta_random[inv, j])); names(er) <- names(M$data$parts)
     npar <- p + nt + na
     ll <- -r$value + soft
     if (spec$prior$beta_prec > 0) ll <- ll + 0.5 * spec$prior$beta_prec * sum(M$data$beta_pen * beta_i^2)
@@ -869,7 +889,7 @@ make_fit <- function(M, spec, frame, call, formula, REML, nAGQ, r, ptr, control,
     structure(list(call = call, formula = formula, family = spec$family, spec = spec, frame = frame,
         coefficients = beta, aux = aux_out, vcov = V, part = part, Sigma = S, singular = singular,
         varpar = nat, vcov_varpar = Vnat, ranef = re$b, condvar = re$v, linear.predictors = eta, random_parts = er, component = vapply(M$terms, term_part, ""),
-        loglik = ll, npar = npar, nobs = length(eta), nused = sum(used_rows(M$resp)), REML = REML, nAGQ = nAGQ,
+        loglik = ll, npar = npar, nobs = length(eta), nused = if (isTRUE(M$all_used)) length(eta) else sum(used_rows(M$resp)), REML = REML, nAGQ = nAGQ,
         groups = stats::setNames(vapply(M$terms, function(t) length(t$levels), 1L), names(S))[!vapply(M$terms, is_smooth, TRUE)],
         smooth = vapply(M$terms, is_smooth, TRUE),
         types = vapply(M$terms, `[[`, "", "type"), term_names = lapply(M$terms, function(t) if (t$known) "(Intercept)" else t$names),
@@ -878,7 +898,7 @@ make_fit <- function(M, spec, frame, call, formula, REML, nAGQ, r, ptr, control,
         internal = list(map = Tm, psi = r$psi, beta = beta_i, theta = pp$theta, aux = pp$aux, u = st$u, V = Vfull, B = B, hessian = if (length(H)) r$hessian, rotation = M$rotation),
         xterms = M$fx$terms, xlevels = M$fx$xlev, contrasts = M$fx$contrasts, control = control,
         dropped = setdiff(xn, xn[keep]), na.action = attr(frame, "na.action"),
-        cache = list2env(list(ptr = ptr, model = M), parent = emptyenv())), class = "turboglmm") -> out
+        cache = list2env(list(ptr = if (!gram) ptr, model = M), parent = emptyenv())), class = "turboglmm") -> out # engine_of() creates the form with rows when a method needs it
     out
 }
 
@@ -948,15 +968,20 @@ moments <- function(ptr, psi, M, nAGQ) { gh <- gauss_hermite(max(nAGQ, c(25L, 15
 
 # The compiled model object, rebuilt when the fit came from a saved file.
 engine_of <- function(object) {
-    e <- object$cache
+    e <- model_of(object)
     alive <- !is.null(e$ptr) && !identical(e$ptr, methods::new("externalptr"))
+    if (!alive) { e$model <- sort_model(e$model); e$model$data$solver <- solver_code(object$control); e$ptr <- engine_new_cpp(e$model$data); if (is_iterative(object)) engine_iterative_cpp(e$ptr, object$fit$probes) }
+    e
+}
+model_of <- function(object) {
+    e <- object$cache
     if (is.null(e$model)) { e$model <- build_model(object$spec, object$frame); if (!is.null(object$internal$rotation)) e$model <- rotate_terms(e$model, object$internal$rotation) }
-    if (!alive) { e$model$data$solver <- solver_code(object$control); e$ptr <- engine_new_cpp(e$model$data); if (is_iterative(object)) engine_iterative_cpp(e$ptr, object$fit$probes) }
     e
 }
 
 # Model object for repeated evaluations that need no row-level results.
 small_engine <- function(object) {
     if (!exact_gaussian(object)) return(engine_of(object)$ptr)
-    engine_new_cpp(engine_of(object)$model$data, TRUE)
+    build <- function(M) engine_new_cpp(M$data, TRUE, !isFALSE(object$fit$crossproducts)); M <- model_of(object)$model
+    if (is.null(p <- build(M))) build(sort_model(M)) else p
 }

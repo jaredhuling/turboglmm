@@ -82,13 +82,19 @@ expand_dot <- function(pf, data) {
     pf
 }
 
+# factor() for numbers, without the conversion of every element to text.
+quick_factor <- function(x) {
+    if (is.factor(x) || !is.numeric(x) || is.object(x) || !is.null(dim(x)) || anyNA(x)) return(as.factor(x))
+    u <- sort(unique(x)); l <- as.character(u); if (anyDuplicated(l)) return(as.factor(x))
+    structure(match(x, u), levels = l, class = "factor")
+}
 group_factor <- function(group, data, sep = ":") {
     vars <- all.vars(group)
     if (!length(vars)) return(factor(rep("all", NROW(data[[1L]])))) # as in exp(x + y | 1)
     f <- lapply(vars, function(v) data[[v]])
     miss <- vapply(f, is.null, TRUE)
     if (any(miss)) stop("grouping variable not found: ", paste(vars[miss], collapse = ", "), call. = FALSE)
-    if (length(f) == 1L) return(droplevels(as.factor(f[[1L]])))
+    if (length(f) == 1L) { g <- quick_factor(f[[1L]]); return(if (any(tabulate(g, nlevels(g)) == 0L)) droplevels(g) else g) }
     interaction(lapply(f, as.factor), sep = sep, drop = TRUE, lex.order = TRUE)
 }
 
@@ -103,6 +109,7 @@ orthogonalize <- function(X, use = NULL) {
     p <- ncol(X); if (p == 0L) return(list(X = X, B = matrix(0, 0L, 0L), keep = integer()))
     full <- X; if (!is.null(use) && !all(use)) X <- X[use, , drop = FALSE]
     n <- nrow(X)
+    if (is.double(X)) { r <- orthogonal_columns_cpp(X); if (r$ok) return(list(X = if (nrow(full) == n) r$X else full %*% r$B, B = r$B, keep = seq_len(p))) } # columns far from linearly dependent
     sc <- sqrt(colMeans(X^2)); sc[!(sc > 0)] <- 1
     qx <- qr(sweep(X, 2L, sc, "/"), tol = 1e-9)
     r <- qx$rank
@@ -172,14 +179,18 @@ make_terms <- function(bars, data, cov = NULL) {
             out[[i]]$type <- "fixed"; out[[i]]$fname <- paste0(b$name, " (known covariance)")
             next
         }
-        rms <- sqrt(colMeans(Z^2)); rms[!(rms > 0)] <- 1
+        ZZ <- crossprod(Z) / nrow(Z); rms <- sqrt(diag(ZZ)); rms[!(rms > 0)] <- 1
         A <- if (type %in% c("us", "diag") && (k == 1L || type == "diag")) diag(1 / rms, k)
              else if (type == "us") {
+                 R <- tryCatch(chol(ZZ / tcrossprod(rms)), error = function(e) NULL)
+                 if (is.null(R) || min(diag(R)) < 1e-3) { # nearly dependent columns need the decomposition of Z itself
                  q <- qr(sweep(Z, 2L, rms, "/"), tol = 1e-7)
                  if (q$rank < k)
                      stop(sprintf("the columns of the random-effects term (%s | %s) are linearly dependent, so their covariance cannot be estimated; remove one of: %s",
                                   b$label, b$name, paste(names_k, collapse = ", ")), call. = FALSE)
-                 backsolve(qr.R(q), diag(sqrt(nrow(Z)), k)) / rms
+                 R <- qr.R(q) / sqrt(nrow(Z))
+                 }
+                 backsolve(R, diag(k)) / rms
              } else if (type == "rr") diag(sqrt(colSums(Z != 0) / pmax(colSums(Z^2), 1e-300)), k) # scale of the nonzero elements
              else diag(1 / sqrt(mean(rms^2)), k)
         out[[i]] <- c(b, list(k = k, names = names_k, xlev = m$xlev, tt = m$tt, known = FALSE, extra = extra, A = A, Z = Z, f = g, levels = levels_g))
@@ -198,9 +209,9 @@ raw_design <- function(t) {
 # Response, checked against the family, with errors that say what to do.
 make_response <- function(y, w, family) {
     name <- family$family; n <- NROW(y)
-    w <- if (is.null(w)) rep(1, n) else as.numeric(w)
-    if (any(w < 0)) stop("negative weights are not allowed", call. = FALSE)
-    size <- rep(1, n); ncat <- 0L; lev <- NULL
+    ones <- rep(1, n); w <- if (is.null(w)) ones else as.numeric(w)
+    if (min(w, 1) < 0) stop("negative weights are not allowed", call. = FALSE)
+    size <- ones; ncat <- 0L; lev <- NULL
     if (name == "cumulative") {
         if (!is.factor(y)) y <- factor(y, ordered = TRUE)
         y <- droplevels(y); lev <- levels(y); ncat <- length(lev)
@@ -235,7 +246,7 @@ make_response <- function(y, w, family) {
         }
         if (name == "tweedie" && any(y < 0)) stop("the tweedie family needs a nonnegative response", call. = FALSE)
     }
-    if (any(!is.finite(y))) stop("the response has non-finite values", call. = FALSE)
+    if (!is.finite(sum(y)) && any(!is.finite(y))) stop("the response has non-finite values", call. = FALSE)
     list(y = as.numeric(y), size = as.numeric(size), wt = w, ncat = ncat, levels = lev)
 }
 # Known dispersions v from offset(log(v)). The dispersion of an observation is phi / wt for these families, so an
@@ -272,12 +283,12 @@ check_support <- function(resp, name, zi) {
 engine_data <- function(resp, offset, X, Xdisp, Xzi, terms, family, prior, correlation = NULL, nested = FALSE) {
     name <- family$family; tab <- family_table[[name]]
     ordinal <- name == "cumulative"
-    n <- length(resp$y); use <- used_rows(resp)
-    if (!any(use)) stop("every weight is zero", call. = FALSE)
+    n <- length(resp$y); all_used <- min(resp$wt) > 0 && min(resp$size) > 0; use <- if (!all_used) used_rows(resp)
+    if (!all_used && !any(use)) stop("every weight is zero", call. = FALSE)
     center <- NULL
     if (ordinal) {
         X <- X[, colnames(X) != "(Intercept)", drop = FALSE]
-        center <- colMeans(X[use, , drop = FALSE]); X <- sweep(X, 2L, center)
+        center <- colMeans(if (all_used) X else X[use, , drop = FALSE]); X <- sweep(X, 2L, center)
     }
     ox <- orthogonalize(X, use)
     od <- orthogonalize(Xdisp, use); oz <- if (is.null(Xzi)) NULL else orthogonalize(Xzi, use)
@@ -297,30 +308,34 @@ engine_data <- function(resp, offset, X, Xdisp, Xzi, terms, family, prior, corre
         cost <- m * K^3 + (sum(m * K) - m * K)^3 + 5 * n * (sum(K) - K)^2
         ord <- if (nested) order(-m) else c(which.min(cost), setdiff(order(-m * K), which.min(cost))) # with survey weights, from the innermost factor to the outermost
         factors <- factors[ord]
-        perm <- order(factors[[1L]]$lev)
-    } else perm <- seq_len(n)
+        sorted <- !is.unsorted(factors[[1L]]$lev)
+        # the crossproducts of a Gaussian model do not depend on the order of the rows; see sort_model()
+        later <- !sorted && name == "gaussian" && family$link == "identity" && is.null(correlation) && !length(parts) && ncol(od$X) <= 1L && !any(vapply(terms, is_position, TRUE))
+        sorted <- sorted || later; perm <- if (sorted) seq_len(n) else order(factors[[1L]]$lev)
+    } else { perm <- seq_len(n); sorted <- TRUE; later <- FALSE }
     # correlated residuals also need the rows of a group together, in the order of their positions
     rescor <- if (is.null(correlation)) NULL else correlation(if (length(factors)) factors[[1L]]$lev else rep(1L, n))
-    if (!is.null(rescor)) { perm <- rescor$order; rescor$order <- NULL }
+    if (!is.null(rescor)) { perm <- rescor$order; rescor$order <- NULL; sorted <- FALSE }
+    rows <- if (sorted) function(x) x else function(x) if (is.matrix(x)) x[perm, , drop = FALSE] else x[perm] # the rows in the order of the first factor
     tpos <- vector("list", length(terms)); zpos <- integer(length(terms)) # columns before the term, among the internal random effects and in the design
     fac <- lapply(seq_along(factors), function(f) {
         col <- zcol <- 0L; Zs <- list(); part <- integer()
         for (i in factors[[f]]$terms) {
             t <- terms[[i]]
-            Zs[[length(Zs) + 1L]] <- (if (t$known || is_position(t)) raw_design(t) else t$Z %*% t$A)[perm, , drop = FALSE]
+            Zs[[length(Zs) + 1L]] <- rows(if (t$known || is_position(t)) raw_design(t) else if (t$k == 1L && t$A[1L] == 1) t$Z else t$Z %*% t$A)
             tpos[[i]] <<- c(f, col); zpos[i] <<- zcol; col <- col + term_rank(t); zcol <- zcol + t$k; part <- c(part, rep(match(term_part(t), parts, 0L), t$k))
         }
-        list(m = factors[[f]]$m, K = as.integer(factors[[f]]$K), Z = unname(do.call(cbind, Zs)), lev = factors[[f]]$lev[perm] - 1L, part = part)
+        list(m = factors[[f]]$m, K = as.integer(factors[[f]]$K), Z = unname(do.call(cbind, Zs)), lev = rows(factors[[f]]$lev) - 1L, part = part)
     })
     zi <- !is.null(oz)
     disp <- isTRUE(tab$disp)
     pen <- as.numeric(prior$beta_prec) > 0
-    data <- list(y = resp$y[perm], size = resp$size[perm], wt = resp$wt[perm], offset = offset[perm],
-                 X = unname(ox$X[perm, , drop = FALSE]),
+    data <- list(y = rows(resp$y), size = rows(resp$size), wt = rows(resp$wt), offset = rows(offset),
+                 X = unname(rows(ox$X)),
                  logdet_x = if (ncol(ox$B)) sum(log(abs(diag(ox$B)))) else 0,
                  family = list(code = tab$code, link_code = link_codes[[family$link]], disp = disp, shape = isTRUE(tab$shape), zi = zi, ncat = resp$ncat, bounds = bounds_in(resp$y, name)),
-                 Xdisp = if (disp) unname(od$X[perm, , drop = FALSE]) else matrix(0, 0L, 0L),
-                 Xzi = if (zi) unname(oz$X[perm, , drop = FALSE]) else matrix(0, 0L, 0L),
+                 Xdisp = if (disp) unname(rows(od$X)) else matrix(0, 0L, 0L),
+                 Xzi = if (zi) unname(rows(oz$X)) else matrix(0, 0L, 0L),
                  beta_prec = prior$beta_prec, beta_pen = rep(if (pen) 1 else 0, ncol(ox$B)), cov_shape = prior$cov_shape,
                  factors = fac, parts = c(disp = 0L, zi = 2L)[parts],
                  terms = lapply(seq_along(terms), function(i) c(if (is_position(terms[[i]])) { e <- terms[[i]]$engine; e$pos <- as.integer(e$pos[perm]); e$pattern <- as.integer(e$pattern); e }, list(type = cov_codes[[if (is_position(terms[[i]])) "position" else terms[[i]]$type]], k = terms[[i]]$k,
@@ -329,8 +344,20 @@ engine_data <- function(resp, offset, X, Xdisp, Xzi, terms, family, prior, corre
     if (pen && "(Intercept)" %in% colnames(X)[ox$keep]) data$beta_pen[match("(Intercept)", colnames(X)[ox$keep])] <- 0
     npar <- vapply(data$terms, function(t) cov_npar_cpp(t$type, t$k, t$extra), 1L)
     if (!is.null(rescor)) data$correlation <- rescor$data
-    list(data = data, perm = perm, ox = ox, od = od, oz = oz, center = center, tpos = tpos, zpos = zpos, npar = npar,
+    if (later) data$unsorted <- TRUE
+    list(data = data, perm = perm, sorted = sorted, all_used = all_used, ox = ox, od = od, oz = oz, center = center, tpos = tpos, zpos = zpos, npar = npar,
          tstart = cumsum(c(0L, npar))[seq_along(npar)], factors = factors, xnames = colnames(X), rescor = rescor)
+}
+
+# Puts the rows in the order of the first factor, which the computations by rows require. build_model() leaves
+# this to the first use of the rows, because reordering takes longer than fitting many Gaussian models.
+sort_model <- function(M) {
+    if (is.null(M$data$unsorted)) return(M)
+    M$data$unsorted <- NULL; M$sorted <- FALSE; M$perm <- perm <- order(M$factors[[1L]]$lev)
+    for (v in c("y", "size", "wt", "offset")) M$data[[v]] <- M$data[[v]][perm]
+    for (v in c("X", "Xdisp", "Xzi")) if (nrow(M$data[[v]]) == length(perm)) M$data[[v]] <- M$data[[v]][perm, , drop = FALSE]
+    for (f in seq_along(M$data$factors)) { M$data$factors[[f]]$Z <- M$data$factors[[f]]$Z[perm, , drop = FALSE]; M$data$factors[[f]]$lev <- M$data$factors[[f]]$lev[perm] }
+    M
 }
 
 # ---- starting values ---------------------------------------------------------
@@ -384,8 +411,12 @@ eigen_rotation <- function(M, theta) {
     list(rotation = rotation, theta = theta)
 }
 
-start_values <- function(resp, offset, E, family) {
-    n <- length(resp$y); limit <- 50000L
+start_values <- function(resp, offset, E, family, gram = NULL) {
+    n <- length(resp$y); limit <- 50000L; name <- family$family; d <- E$data
+    if (!is.null(gram)) { # the same formulas as below, from the crossproducts of gram.h
+        s <- gram_start_cpp(gram); v <- if (ncol(E$od$X)) 0.6 * min(max(s$variance, 1e-10), 1e10) else 1
+        return(start_theta(E, s$beta, if (ncol(E$od$X)) log(v) * d$Xdisp[1L] else numeric(), score_sds(s$U, s$I, v), n))
+    }
     if (n > 2L * limit && family$family != "cumulative") {
         # Large data: use every row of a subset of the levels of the first factor.
         # Starting values affect the number of iterations, not the solution.
@@ -404,7 +435,7 @@ start_values <- function(resp, offset, E, family) {
             return(s)
         }
     }
-    name <- family$family; y <- resp$y; n <- length(y); d <- E$data
+    y <- resp$y; n <- length(y)
     X <- E$ox$X
     p <- ncol(X)
     lin <- family$linkfun
@@ -483,6 +514,16 @@ start_values <- function(resp, offset, E, family) {
         }
         if (base != "real") sds <- pmin(pmax(sds, 0.1), 2)
     } else sds[] <- 0.7
+    start_theta(E, beta, aux, sds, n)
+}
+# Standard deviations from the sums over the levels of e z and z^2, by factor, where e are residuals with variance v.
+score_sds <- function(U, I, v) vapply(seq_along(U), function(f) {
+    u <- U[[f]] / v; i <- I[[f]] / v; unit <- sqrt(v); x <- sum(u^2 - i) / sum(i^2)
+    if (is.finite(x) && x > 0) min(max(sqrt(x), 0.1 * unit), 3 * unit, 1e6) else 0.2 * unit
+}, 0)
+# Starting values of the parameters of the covariance matrices, and rough inverse curvatures.
+start_theta <- function(E, beta, aux, sds, n) {
+    d <- E$data
     tsd <- vapply(seq_along(d$terms), function(i) if (term_part(E$terms[[i]]) == "cond") sds[E$tpos[[i]][1L]] else 0.5, 0) # logit and log scales
     theta <- unlist(lapply(seq_along(d$terms), function(i) {
         t <- d$terms[[i]]; sd0 <- tsd[i]; k <- t$k; np <- E$npar[i]

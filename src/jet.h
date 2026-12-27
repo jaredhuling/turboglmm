@@ -187,6 +187,42 @@ template <class T> inline T jlgamma(const T& x) {
 }
 template <> inline double jlgamma<double>(const double& x) { double f[4]; lgamma_derivs(x, f); return f[0]; }
 
+// As a dispersion parameter approaches a limit (a negative binomial that approaches the Poisson
+// distribution, a t distribution with many degrees of freedom, a small residual variance), densities
+// contain differences of gamma functions with large arguments. The difference is of moderate size and
+// each term is not, so that subtraction would lose all digits. The functions below contain only
+// what remains after the large terms have been removed algebraically.
+
+// x log(x) - x - lgamma(x) as a function of l = log(x). For large x it is log(x / (2 pi)) / 2 minus
+// the Stirling series.
+template <class T> inline T stirling_rest(const T& l) {
+    const double L = val(l), x = std::exp(L);
+    if (x < 14) {
+        double g[4]; lgamma_derivs(x, g);
+        const double h1 = x * (L - g[1]), h2 = h1 + x - x * x * g[2];
+        return chain(l, x * L - x - g[0], h1, h2, h2 + x - 2 * x * x * g[2] - x * x * x * g[3]);
+    }
+    static const double c[6] = {1.0 / 12, -1.0 / 360, 1.0 / 1260, -1.0 / 1680, 1.0 / 1188, -691.0 / 360360};
+    double r[4] = {0, 0, 0, 0}, u = 1 / x; const double u2 = u * u;
+    for (int k = 0; k < 6; ++k, u *= u2) { double w = c[k] * u; for (int m = 0; m < 4; ++m, w *= -(2 * k + 1)) r[m] += w; }
+    return chain(l, 0.5 * L - 0.9189385332046727 - r[0], 0.5 - r[1], -r[2], -r[3]);
+}
+// lgamma((1 + x) / 2) - lgamma(x / 2) - log(x) / 2 as a function of l = log(x), with the limit -log(2) / 2
+template <class T> inline T lgamma_half_rest(const T& l) {
+    const double L = val(l), x = std::exp(L);
+    if (x < 30) {
+        double a[4], b[4]; lgamma_derivs(0.5 * (1 + x), a); lgamma_derivs(0.5 * x, b);
+        const double h = 0.5 * x, d1 = h * (a[1] - b[1]), d2 = h * h * (a[2] - b[2]), d3 = h * h * h * (a[3] - b[3]);
+        return chain(l, a[0] - b[0] - 0.5 * L, d1 - 0.5, d1 + d2, d1 + 3 * d2 + d3);
+    }
+    static const double c[5] = {-0.25, 1.0 / 24, -1.0 / 20, 17.0 / 112, -31.0 / 36};
+    double r[4] = {-0.34657359027997264, 0, 0, 0}, u = 1 / x; const double u2 = u * u;
+    for (int k = 0; k < 5; ++k, u *= u2) { double w = c[k] * u; for (int m = 0; m < 4; ++m, w *= -(2 * k + 1)) r[m] += w; }
+    return chain(l, r[0], r[1], r[2], r[3]);
+}
+// 1 + x - exp(x), which is close to -x^2 / 2 for small x
+template <class T> inline T exp_rest(const T& x) { const double m = std::expm1(val(x)); return chain(x, val(x) - m, -m, -1 - m, -1 - m); }
+
 // lgamma(x + y) - lgamma(x) for a fixed y >= 0. For the small whole numbers that
 // are typical of counts this is a sum of logarithms without cancellation.
 template <class T> inline T lgamma_diff(const T& x, double y) {
@@ -201,17 +237,25 @@ template <class T> inline T lgamma_diff(const T& x, double y) {
         }
         return chain(x, f0 + std::log(p), f1, f2, f3);
     }
-    double a[4], b[4];
-    lgamma_derivs(z + y, a); lgamma_derivs(z, b);
-    double f0 = a[0] - b[0];
-    if (z >= 15) { // as in fastglm's nb_theta.h
-        const auto r = [](double u) {
-            const double u2 = 1 / (u * u);
-            return (1.0 / 12 - u2 * (1.0 / 360 - u2 * (1.0 / 1260 - u2 * (1.0 / 1680 - u2 / 1188)))) / u;
-        };
-        f0 = (z - 0.5) * std::log1p(y / z) + y * std::log(z + y) - y + r(z + y) - r(z);
+    if (z < 15) {
+        double a[4], b[4]; lgamma_derivs(z + y, a); lgamma_derivs(z, b);
+        return chain(x, a[0] - b[0], a[1] - b[1], a[2] - b[2], a[3] - b[3]);
     }
-    return chain(x, f0, a[1] - b[1], a[2] - b[2], a[3] - b[3]);
+    // as in fastglm's nb_theta.h, with derivatives in the same form
+    const auto r = [](double u) {
+        const double u2 = 1 / (u * u);
+        return (1.0 / 12 - u2 * (1.0 / 360 - u2 * (1.0 / 1260 - u2 * (1.0 / 1680 - u2 / 1188)))) / u;
+    };
+    const double f0 = (z - 0.5) * std::log1p(y / z) + y * std::log(z + y) - y + r(z + y) - r(z);
+    const double i = 1 / z, j = 1 / (z + y), t = i * i, s = j * j;
+    const double di = -y * i * j, dt = di * (i + j); // 1 / (z + y) - 1 / z and the same for the squares
+    const auto r1 = [](double t) { return t * (1.0 / 12 - t * (1.0 / 120 - t * (1.0 / 252 - t * (1.0 / 240 - t * (1.0 / 132 - t * 691.0 / 32760))))); };
+    const auto r2 = [](double i, double t) { return i * t * (1.0 / 6 - t * (1.0 / 30 - t * (1.0 / 42 - t * (1.0 / 30 - t * (5.0 / 66 - t * 691.0 / 2730))))); };
+    const auto r3 = [](double i, double t) { return i * t + t * t * (0.5 - t * (1.0 / 6 - t * (1.0 / 6 - t * (0.3 - t * (5.0 / 6 - t * 691.0 / 210))))); };
+    const double f1 = std::log1p(y / z) - 0.5 * di - (r1(s) - r1(t));
+    const double f2 = di + 0.5 * dt + (r2(j, s) - r2(i, t));
+    const double f3 = -dt - (r3(j, s) - r3(i, t));
+    return chain(x, f0, f1, f2, f3);
 }
 
 } // namespace fgmm

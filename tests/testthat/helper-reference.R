@@ -35,7 +35,7 @@ engine_grad <- function(ptr, psi, border = FALSE, tol = 1e-18) as.numeric(turbog
 # Largest relative difference between the exact gradient and a fourth-order
 # numerical derivative of the objective.
 gradient_error <- function(M, psi, border = FALSE, h = 1e-3) {
-    ptr <- turboglmm:::engine_new_cpp(M$data)
+    ptr <- turboglmm:::engine_new_cpp(turboglmm:::sort_model(M)$data)
     g <- engine_grad(ptr, psi, border)
     f <- function(x) engine_value(ptr, x, border)
     num <- vapply(seq_along(psi), function(j) { e <- replace(numeric(length(psi)), j, h); (8 * (f(psi + e) - f(psi - e)) - (f(psi + 2 * e) - f(psi - 2 * e))) / (12 * h) }, 0)

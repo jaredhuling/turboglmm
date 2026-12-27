@@ -15,6 +15,7 @@ articles:
   - coming-from-lme4
   - treatment-effects
   - survey-weights
+  - planning-a-study
   - troubleshooting
 - title: Computing time and accuracy
   navbar: Computing time and accuracy

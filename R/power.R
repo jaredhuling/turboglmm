@@ -57,7 +57,7 @@
 #' @param ddf Degrees of freedom of the test, as in [summary.turboglmm()].
 #' @param ... Further arguments for [turboglmm()], such as `ziformula`, `REML`, or `nAGQ`.
 #' @return An object of class `turboglmm_plan`.
-#' @seealso [power()][power.turboglmm_plan()] for the power of the study, the smallest detectable effect, and the sample size.
+#' @seealso [power()][power.turboglmm_plan()] for the power of the study, the smallest detectable effect, and the sample size. The vignette `vignette("planning-a-study")` contains worked examples.
 #' @examples
 #' # 30 clinics with 25 patients each; half of the clinics receive the treatment
 #' plan <- plan_study(infection ~ treated + (1 | clinic), family = binomial,
@@ -403,7 +403,7 @@ summarize_studies <- function(r, alpha) {
 #' @param seed Random seed. The default draws one from the current state of the random number generator.
 #' @param ... Not used. For other objects, the arguments of [stats::power()], which has the same name and creates a link function.
 #' @return A data frame of class `turboglmm_power` with the design, the power and its 95% confidence limits, the false positive rate, the median width of the confidence interval, and the number of failed fits. With `find`, the columns `mean.1` or `coefficient`, `groups`, `per_group`, and `icc` contain the solution. There are no rows if the target cannot be reached.
-#' @seealso [plan_study()]
+#' @seealso [plan_study()], and `vignette("planning-a-study")` for worked examples.
 #' @examples
 #' plan <- plan_study(infection ~ treated + (1 | clinic), family = binomial,
 #'                    groups = 30, per_group = 25, treatment = "treated", assigned = "clinic",

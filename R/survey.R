@@ -195,7 +195,7 @@ add_survey_weights <- function(E, w) {
 
 fit_survey <- function(M, spec, plain, call, formula, nAGQ, control) {
     prev <- if (is.null(control$threads)) NULL else set_threads_cpp(cap_threads(control$threads)); if (!is.null(prev)) on.exit(set_threads_cpp(prev), add = TRUE)
-    M$data$solver <- 1L; ptr <- engine_new_cpp(M$data); it <- plain$internal
+    M <- sort_model(M); M$data$solver <- 1L; ptr <- engine_new_cpp(M$data); it <- plain$internal
     p <- length(it$beta); nt <- length(it$theta); one <- length(M$factors) == 1L; K <- M$factors[[1L]]$K; exact <- exact_gaussian(plain)
     auto <- identical(nAGQ, "auto"); if (!auto && (!is.numeric(nAGQ) || length(nAGQ) != 1L || is.na(nAGQ) || nAGQ < 1)) stop("'nAGQ' must be a positive whole number or \"auto\"", call. = FALSE)
     if (!auto && nAGQ > 1 && (!one || K > 3L)) stop("nAGQ > 1 needs one grouping factor with at most 3 random coefficients per level", call. = FALSE)

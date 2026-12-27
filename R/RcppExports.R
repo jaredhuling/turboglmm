@@ -13,8 +13,20 @@ openmp_info_cpp <- function() {
     .Call(`_turboglmm_openmp_info_cpp`)
 }
 
-engine_new_cpp <- function(data, compress = FALSE) {
-    .Call(`_turboglmm_engine_new_cpp`, data, compress)
+engine_new_cpp <- function(data, compress = FALSE, crossproducts = TRUE) {
+    .Call(`_turboglmm_engine_new_cpp`, data, compress, crossproducts)
+}
+
+gram_start_cpp <- function(ptr) {
+    .Call(`_turboglmm_gram_start_cpp`, ptr)
+}
+
+gaussian_eta_cpp <- function(data, beta, u, Lambda) {
+    .Call(`_turboglmm_gaussian_eta_cpp`, data, beta, u, Lambda)
+}
+
+orthogonal_columns_cpp <- function(X) {
+    .Call(`_turboglmm_orthogonal_columns_cpp`, X)
 }
 
 memory_gb_cpp <- function() {
@@ -27,6 +39,10 @@ engine_iterative_cpp <- function(ptr, probes = 0L) {
 
 engine_work_cpp <- function(ptr) {
     .Call(`_turboglmm_engine_work_cpp`, ptr)
+}
+
+engine_gram_cpp <- function(ptr, failed = FALSE) {
+    .Call(`_turboglmm_engine_gram_cpp`, ptr, failed)
 }
 
 engine_rows_cpp <- function(ptr) {
