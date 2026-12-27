@@ -27,6 +27,18 @@ test_that("arguments without an effect are reported", {
     f <- turboglmm(z ~ x + (1 | id), im); expect_error(predict(f, interval = "prediction"), "no argument 'interval'"); expect_warning(predict(f, tpye = "link"), "ignored: tpye"); expect_silent(predict(f, type = "link"))
     expect_error(turboglmm(z ~ x + (1 | id), im, dispformula = ~ 0), "always estimated"); expect_silent(turboglmm(z ~ x + (1 | id), im, dispformula = ~ 0 + g))
 })
+test_that("offsets outside the main formula are an error", { # they were once ignored without a message
+    d <- transform(im, v = 0.5 + abs(x), k = rpois(length(x), 1))
+    expect_error(turboglmm(z ~ x + (1 | id), d, dispformula = ~ 1 + offset(log(v))), "offset() in 'dispformula'", fixed = TRUE)
+    expect_error(turboglmm(z ~ x + (1 | id), d, dispformula = ~ 0 + offset(log(v))), "offset() in 'dispformula'", fixed = TRUE)
+    expect_error(turboglmm(k ~ x + (1 | id), d, poisson, ziformula = ~ 1 + offset(v)), "offset() in 'ziformula'", fixed = TRUE)
+    expect_error(turboglmm(k ~ x + (1 | id), d, poisson, ziformula = ~ offset(v) + (1 | id)), "offset() in 'ziformula'", fixed = TRUE)
+})
+test_that("simulate() reports arguments without an effect", {
+    f <- turboglmm(z ~ x + (1 | id), im)
+    expect_error(simulate(f, 1, newdata = im[1:3, ]), "newdata"); expect_error(simulate(f, 1, re.form = ~ (1 | id)), "re.form")
+    expect_warning(simulate(f, 1, nsmi = 2), "ignored: nsmi"); expect_silent(simulate(f, 1, re.form = NULL)); expect_silent(simulate(f, 1, re.form = ~ 0))
+})
 test_that("starting values for large groups use a bounded number of rows", { # 201 to 500 levels with many rows once led to endless recursion
     skip_on_cran(); set.seed(1)
     for (z in list(c(300, 500), c(201, 700))) { g <- rep(seq_len(z[1]), each = z[2]); x <- rnorm(length(g)); d <- data.frame(g = factor(g), x, y = 0.3 * x + rnorm(z[1], sd = 0.5)[g] + rnorm(length(g)))

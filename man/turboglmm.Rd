@@ -35,11 +35,12 @@ random effects is also accepted.}
 \item{ziformula}{One-sided formula for the probability of an additional zero, on
 the logit scale. The formula \code{~ 1} specifies a constant probability, and
 \code{~ x + (1 | id)} includes a random intercept. The default, \code{NULL}, specifies no zero
-inflation.}
+inflation. Offsets are not available in this formula.}
 
 \item{dispformula}{One-sided formula for the logarithm of the dispersion parameter,
 which is the residual variance for the Gaussian family. Random effects are
-available for all families with a dispersion parameter except the Tweedie family.}
+available for all families with a dispersion parameter except the Tweedie family.
+Offsets are not available in this formula.}
 
 \item{weights}{Prior weights. As in \code{\link[stats:glm]{stats::glm()}}, these are numbers of trials
 for a binomial proportion and divide the dispersion for the Gaussian, Gamma,

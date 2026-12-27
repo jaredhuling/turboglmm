@@ -456,6 +456,11 @@ newrow_variance <- function(object, Xb, Z, lev, theta = TRUE, known = FALSE) {
 #' @importFrom stats simulate
 #' @export
 simulate.turboglmm <- function(object, nsim = 1L, seed = NULL, re.form = NA, ...) {
+    extra <- names(list(...))
+    if ("newdata" %in% extra) stop("simulate() has no argument 'newdata'; it draws new responses for the rows used in the fit", call. = FALSE)
+    if (length(extra)) warning("arguments that simulate() does not have were ignored: ", paste(extra, collapse = ", "), call. = FALSE)
+    if (!is.null(re.form) && !(length(re.form) == 1L && is.na(re.form)) && !identical(deparse1(re.form), "~0"))
+        stop("'re.form' must be NULL (keep the predicted random effects) or NA (draw new ones)", call. = FALSE)
     if (!is.null(seed)) set.seed(seed)
     M <- engine_of(object)$model; i <- row_info(object); n <- object$nobs; name <- object$family$family
     eta0 <- if (is.null(re.form)) object$linear.predictors else {

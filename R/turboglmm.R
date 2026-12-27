@@ -154,10 +154,11 @@
 #' @param ziformula One-sided formula for the probability of an additional zero, on
 #'   the logit scale. The formula `~ 1` specifies a constant probability, and
 #'   `~ x + (1 | id)` includes a random intercept. The default, `NULL`, specifies no zero
-#'   inflation.
+#'   inflation. Offsets are not available in this formula.
 #' @param dispformula One-sided formula for the logarithm of the dispersion parameter,
 #'   which is the residual variance for the Gaussian family. Random effects are
 #'   available for all families with a dispersion parameter except the Tweedie family.
+#'   Offsets are not available in this formula.
 #' @param weights Prior weights. As in [stats::glm()], these are numbers of trials
 #'   for a binomial proportion and divide the dispersion for the Gaussian, Gamma,
 #'   inverse Gaussian, t, and Tweedie families. For the other families they are
@@ -212,6 +213,9 @@ turboglmm <- function(formula, data = NULL, family = stats::gaussian(), ziformul
     if (is.null(data)) data <- environment(formula)
     if (!is.null(ziformula) && identical(deparse1(ziformula[[length(ziformula)]]), "0")) ziformula <- NULL
     zf <- parse_part(ziformula, "zi"); df <- parse_part(dispformula, "disp")
+    for (nm in c("dispformula", "ziformula")) if ("offset" %in% all.names(get(nm)))
+        stop(sprintf("offset() in '%s' is not available; offsets can be used only in the main formula", nm),
+             if (nm == "dispformula") ". For a Gaussian model with known relative precisions, use 'weights', which divide the residual variance", call. = FALSE)
     if (length(df$bars) && family$family == "tweedie") stop("random effects in 'dispformula' are not available for the tweedie family", call. = FALSE)
     if (!is.null(ziformula) && (family$family %in% c("gaussian", "t", "cumulative", "tweedie")))
         stop(sprintf("zero inflation is not available for the %s family", family$family), call. = FALSE)
