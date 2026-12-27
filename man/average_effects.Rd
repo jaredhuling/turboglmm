@@ -131,7 +131,8 @@ When the treatment was randomized, or when the model contains all confounders an
 treatment effect for the distribution of covariates in \code{newdata}. The standard errors regard this distribution as fixed.
 
 Standard errors are computed by the delta method and include the uncertainty of the variance parameters. After \code{\link[=cluster_robust]{cluster_robust()}} they are cluster-robust.
-Intervals use a t distribution with the degrees of freedom of the coefficients of the variable, on the log scale for ratios.
+Intervals use a t distribution with the degrees of freedom of the coefficients of the variable. They are computed on the log scale for ratios. For average predictions,
+they are computed on the logit scale if the mean is a probability or a proportion and on the log scale if it must be positive, so that the limits are possible values of the mean.
 }
 
 \examples{

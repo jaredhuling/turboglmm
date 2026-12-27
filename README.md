@@ -83,10 +83,10 @@ risk
 #> Average predicted mean, averaged over the random effects
 #> 
 #>  period estimate std.error conf.low conf.high
-#>       1   0.2160    0.0364   0.1420     0.290
-#>       2   0.0970    0.0269   0.0425     0.152
-#>       3   0.0861    0.0258   0.0339     0.138
-#>       4   0.0573    0.0232   0.0104     0.104
+#>       1   0.2160    0.0364   0.1510     0.299
+#>       2   0.0970    0.0269   0.0545     0.167
+#>       3   0.0861    0.0258   0.0463     0.155
+#>       4   0.0573    0.0232   0.0249     0.126
 #> 
 #> 95% confidence intervals
 average_effects(fit, "period", compare = "ratio")
@@ -182,15 +182,15 @@ The table reports CPU seconds with one thread for models that use the Laplace ap
 
 The maximized log likelihoods of the four packages agree to within 0.015. The times for *turboglmm* include the standard errors of all parameters, and those for *MixedModels.jl*, a Julia package, exclude compilation. By default, models with one grouping factor are also compared with quadrature, which increased the time by a factor of 1.5 for the model in the first row and by a factor of 2.8 when a random slope was added.
 
-Crossed designs in which both grouping factors have tens of thousands of levels, such as ratings of products by customers, are often impractical to fit, because the factorization on which most software relies requires time and memory that increase rapidly with the number of levels. When this factorization is predicted to take more than about 10 seconds, *turboglmm* uses an iterative method that avoids it. The following times are for simulated data with two crossed random intercepts and four threads.
+Crossed designs in which both grouping factors have tens of thousands of levels, such as ratings of products by customers, are often impractical to fit, because the factorization on which most software relies requires time and memory that increase rapidly with the number of levels. When this factorization is predicted to take more than about one minute, *turboglmm* uses an iterative method that avoids it. The following times are for simulated data with two crossed random intercepts and four threads.
 
 | Response | Rows | Levels | Seconds |
 |:--|--:|--:|--:|
-| Poisson | 200,000 | 60,000 and 50,000 | 5 |
-| Poisson | 1,000,000 | 100,000 and 50,000 | 16 |
-| Gaussian | 3,000,000 | 200,000 and 80,000 | 22 |
+| Poisson | 200,000 | 60,000 and 50,000 | 6 |
+| Poisson | 1,000,000 | 100,000 and 50,000 | 15 |
+| Gaussian | 3,000,000 | 200,000 and 80,000 | 26 |
 
-The factorization was predicted to take about 47 hours for the first of these data sets. The iterative method combines the conjugate gradient method with stochastic Lanczos quadrature (Ubaru, Chen, and Saad, 2017), as studied for crossed random effects by Kündig and Sigrist (2026). It introduces a Monte Carlo error, which is measured and reported with the results; the help page `?turboglmm_control` provides details.
+The factorization was predicted to take about 47 hours for the first of these data sets. The iterative method combines the conjugate gradient method with stochastic Lanczos quadrature (Ubaru, Chen, and Saad, 2017), as studied for crossed random effects by Kündig and Sigrist (2026). It introduces a Monte Carlo error, which was at most 0.2% of the standard error of each estimate in these three fits. This error is reported with the results; the help page `?turboglmm_control` provides details.
 
 Models with smooth terms can also be fitted with *mgcv*. The following times are for a linear term, two smooths, and a random intercept.
 
@@ -224,7 +224,7 @@ The settings were chosen to be difficult, and we expect smaller differences for 
 * Some models with several grouping factors and random effects for zero inflation cannot be fitted reliably. A warning is given in this case.
 * With a few dozen binary observations, the likelihood can have several maxima, and the highest one is not always found.
 * The computing time of a process in time or space increases with the cube of the number of positions in a group. Repeated measures with many groups are fast, while a single spatial field with a few thousand locations takes minutes.
-* For very large crossed designs, estimates have a small Monte Carlo error. It is at most 5% of the standard error of each estimate in most cases, and `summary()` reports it.
+* For very large crossed designs, estimates have a small Monte Carlo error. It is usually below 1% of the standard error of each estimate, and `summary()` reports it.
 
 ## References
 

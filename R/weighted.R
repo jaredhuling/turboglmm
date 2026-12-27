@@ -52,7 +52,8 @@ weighted_table <- function(object, variable, values, compare, by, weights, targe
     back <- if (compare %in% c("ratio", "oddsratio")) exp else identity; q <- stats::qt((1 + level) / 2, m - 1); lab <- format(values, trim = TRUE); out <- data.frame(row.names = seq_along(est))
     out[[if (compare == "none") variable else "contrast"]] <- rep(if (compare == "none") lab else paste(lab[-1L], switch(compare, difference = "-", "/"), lab[1L]), each = G)
     if (!is.null(by)) out[[by]] <- rep(levels(g), length(est) / G)
-    out$estimate <- back(est); out$std.error <- s; out$conf.low <- back(est - q * s); out$conf.high <- back(est + q * s)
+    ci <- if (compare == "none") mean_limits(object$family$family, est, s, q) else list(back(est - q * s), back(est + q * s))
+    out$estimate <- back(est); out$std.error <- s; out$conf.low <- ci[[1L]]; out$conf.high <- ci[[2L]]
     if (compare != "none") { out$statistic <- est / s; out$df <- m - 1; out$p.value <- 2 * stats::pt(-abs(est / s), m - 1) }
     out$model.only <- back(target_of(e$model))
     ess <- vapply(values, function(v) { u <- w$weights[as.character(x) == as.character(v)]; sum(u)^2 / sum(u^2) }, 0); obs <- vapply(values, function(v) sum(as.character(x) == as.character(v)), 0)

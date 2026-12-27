@@ -28,7 +28,7 @@ namespace fgmm {
 
 // Operations of one factorization above which the iterative solver is used, and the factor
 // by which an operation is cheaper in the dense than in the sparse factorization.
-const double kIterative = 2.2e8, kDense = 55; // about 10 seconds for a whole fit on one thread
+const double kIterative = 1.3e9, kDense = 55; // about one minute for a whole fit on one thread
 typedef Eigen::MatrixXd Mat;
 typedef Eigen::VectorXd Vec;
 typedef Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor> RMat;
@@ -965,7 +965,7 @@ public:
             if (q == 0 && !border) return p;
             multiply(du, border ? &db : nullptr, deta);
             double step = 1; bool ok = false;
-            const double slack = 1e-13 * (1 + std::fabs(p));
+            const double slack = std::max(1e-13, 1e-15 * std::sqrt(double(P.n))) * (1 + std::fabs(p)); // rounding error of the sum over the rows
             const Vec eta0 = eta;
             for (int h = 0; h < 40; ++h) {
                 eta.noalias() = eta0 + step * deta;
@@ -1003,11 +1003,11 @@ public:
                     }
                 }
             });
-            if (iterative) parallel_chunks(m0, chunk0(), threads(), [&](Index b, Index e, int) { // with M in place of S
+            if (iterative) parallel_chunks(m0, chunk0(), threads(), [&](Index b, Index e, int) { // with Ds in place of S^{-1}
                 for (Index j = b; j < e; ++j) {
                     const Index rj = rptr[j + 1] - rptr[j]; const int* rr = rrow.data() + rptr[j];
                     for (Index r = 0; r < rj;) {
-                        const int f = cfac[rr[r]], K = P.fac[f].K; const double* iv = Di.data() + dpos[f] + (rr[r] - P.fac[f].off) * K;
+                        const int f = cfac[rr[r]], K = P.fac[f].K; const double* iv = Ds.data() + dpos[f] + (rr[r] - P.fac[f].off) * K;
                         for (int m = 0; m < K0; ++m) { const double* v = V_(j) + m * rj; for (int a = 0; a < K; ++a) { double y = 0; for (int c = 0; c < K; ++c) y += iv[a + c * K] * v[r + c]; H20[rptr[j] * K0 + m * rj + r + a] = -y; } }
                         r += K;
                     }
@@ -1105,7 +1105,7 @@ public:
         if (iterative) {
             const int f = cfac[r]; if (cfac[c] != f) return 0;
             const Index off = P.fac[f].off, K = P.fac[f].K, l = (r - off) / K;
-            return (c - off) / K == l ? Di[dpos[f] + l * K * K + (r - off) % K + ((c - off) % K) * K] : 0;
+            return (c - off) / K == l ? Ds[dpos[f] + l * K * K + (r - off) % K + ((c - off) % K) * K] : 0;
         }
         return sparse ? Sinv_sp.valuePtr()[locate(static_cast<int>(r), static_cast<int>(c))] : Sinv(r, c);
     }
@@ -1138,7 +1138,7 @@ public:
             for (int f = 0; f < F; ++f) { const Factor& g = P.fac[f]; const double* t = g.T.data() + i * g.K; const Index at = coef(f, i);
                 for (int a = 0; a < g.K; ++a) { const double *x = XP.data() + (at + a) * N, *y = YP.data() + (at + a) * N; for (Index k = 0; k < N; ++k) { tx[k] += t[a] * x[k]; ty[k] += t[a] * y[k]; } } }
             o = 0;
-            for (int f = 0; f < F; ++f) { const Index at = coef(f, i); for (int a = 0; a < P.fac[f].K; ++a) { const double *x = XP.data() + (at + a) * N, *y = YP.data() + (at + a) * N; double v = 0; for (Index k = 0; k < N; ++k) v += x[k] * ty[k] + y[k] * tx[k]; r[o++] += v / (2.0 * N); } }
+            for (int f = 0; f < F; ++f) { const Index at = coef(f, i); for (int a = 0; a < P.fac[f].K; ++a) { const double *x = XP.data() + (at + a) * N, *y = YP.data() + (at + a) * N; double v = 0; for (Index k = 0; k < N; ++k) v += x[k] * ty[k] + y[k] * tx[k]; r[o++] += v; } }
         }
         double h = 0; o = 0;
         for (int f = 0; f < F; ++f) { const double* t = P.fac[f].T.data() + i * P.fac[f].K; for (int a = 0; a < P.fac[f].K; ++a) h += t[a] * r[o++]; }
@@ -1230,7 +1230,7 @@ public:
         double val = find_mode(tol);
         if (!std::isfinite(val) || (guard > 0 && F > 0 && smallest_pivot() < guard)) return kInf;
         val += 0.5 * logdet_u - P.constant; if (rc.on) val += rc.logdet;
-        if (iterative) { if (!run_probes()) return kInf; val += 0.5 * probe_ld.mean(); }
+        if (iterative) { if (!run_probes()) return kInf; val += 0.5 * (dir_ld + probe_ld.mean()); }
         if (border) val += 0.5 * logdet_c - P.logdet_x - 0.9189385332046727 * P.p;
         else if (P.beta_prec > 0) val += 0.5 * P.beta_prec * (P.beta_pen.array() * beta.array().square()).sum();
         // remaining quadratic decrease in p

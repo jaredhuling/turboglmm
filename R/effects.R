@@ -40,7 +40,8 @@
 #' treatment effect for the distribution of covariates in `newdata`. The standard errors regard this distribution as fixed.
 #'
 #' Standard errors are computed by the delta method and include the uncertainty of the variance parameters. After [cluster_robust()] they are cluster-robust.
-#' Intervals use a t distribution with the degrees of freedom of the coefficients of the variable, on the log scale for ratios.
+#' Intervals use a t distribution with the degrees of freedom of the coefficients of the variable. They are computed on the log scale for ratios. For average predictions,
+#' they are computed on the logit scale if the mean is a probability or a proportion and on the log scale if it must be positive, so that the limits are possible values of the mean.
 #' @param object A model fitted by [turboglmm()].
 #' @param variable Name of a variable in the formula. For `average_predictions()` the default, `NULL`, averages over the observed values.
 #' @param values Values of the variable to use. The first is the reference in `average_effects()`.
@@ -141,9 +142,21 @@ average_table <- function(object, variable, values, compare, by, newdata, weight
     if (!is.null(variable)) out[[if (compare == "none") variable else "contrast"]] <- rep(if (compare == "none") lab else if (slope) paste("slope of", variable) else paste(lab[-1L], switch(compare, difference = "-", "/"), lab[1L]), each = nl * nc)
     if (!is.null(by)) out[[by]] <- rep(levels(g), nc * ns)
     if (!is.null(cats)) out$category <- rep(rep(cats, each = nl), ns)
-    out$estimate <- back(est); out$std.error <- se; out$conf.low <- back(est - q * se); out$conf.high <- back(est + q * se)
+    ci <- if (compare == "none") mean_limits(object$family$family, est, se, q) else list(back(est - q * se), back(est + q * se))
+    out$estimate <- back(est); out$std.error <- se; out$conf.low <- ci[[1L]]; out$conf.high <- ci[[2L]]
     if (compare != "none") { out$statistic <- est / se; out$df <- df; out$p.value <- 2 * stats::pt(-abs(est / se), df) }
     structure(out, compare = compare, marginal = marginal, level = level, slope = slope, variable = variable, class = c("turboglmm_average", "data.frame"))
+}
+# Confidence limits of means: on the logit scale for probabilities and proportions and on the log scale for
+# positive means, by the delta method, so that they are possible values. An estimate that is not inside this range
+# itself, which can occur after the correction with balancing weights, has symmetric limits.
+mean_limits <- function(name, est, se, q) {
+    unit <- is_binomial(name) || name %in% c("beta", "ordbeta", "cumulative")
+    if (!unit && name %in% c("gaussian", "t")) return(list(est - q * se, est + q * se))
+    ok <- is.finite(est) & est > 0 & (!unit | est < 1); e <- ifelse(ok, est, 0.5)
+    h <- if (unit) q * se / (e * (1 - e)) else q * se / e
+    at <- function(d) ifelse(ok, if (unit) stats::plogis(stats::qlogis(e) + d) else e * exp(d), est + sign(d) * q * se)
+    list(at(-h), at(h))
 }
 #' @export
 print.turboglmm_average <- function(x, digits = max(3L, getOption("digits") - 3L), ...) {

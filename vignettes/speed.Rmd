@@ -63,21 +63,21 @@ When two grouping factors are crossed, for example subjects and items, the rando
 
 <img src="speed-figs/crossed-1.png" alt="Computing time against the number of levels of two crossed factors"  />
 
-The dashed line is the direct method of *turboglmm*. When this method is predicted to require more than about 10 seconds, or more than 70% of the installed memory, *turboglmm* uses an iterative method that does not need the factorization. With 100,000 levels for each factor and 1,000,000 rows, the fit required 55 seconds. The comparison with *glmmTMB* and *lme4* ends at 1,000 levels, because we did not time fits that were predicted to exceed 100 seconds.
+The dashed line is the direct method of *turboglmm*, which uses the factorization, and the solid line is an iterative method that does not need it. The direct method is the default unless it is predicted to require more than about one minute on one thread, or more than 70% of the installed memory. With 100,000 levels for each factor and 1,000,000 rows, the fit required 66 seconds. The comparison with *glmmTMB* and *lme4* ends at 1,000 levels, because we did not time fits that were predicted to exceed 100 seconds.
 
 ### Monte Carlo error of the iterative method
 
-The iterative method estimates the log determinant in the likelihood with random vectors, so that its estimates have a Monte Carlo error. The number of vectors is increased, up to 512, until this error is estimated to be at most 5% of each standard error. The table compares both methods where both were run, with one data set of each size.
+The iterative method estimates the log determinant in the likelihood with random vectors, so that its estimates have a Monte Carlo error. Two calculations reduce this error. The contribution of the overall level of each grouping factor, which is often the most variable part, is computed exactly. In addition, terms whose expectation is known to be zero are subtracted from the estimated derivatives. The number of vectors is increased from 32, up to 512, until the error is estimated to be at most 1% of each standard error. The table compares both methods where both were run, with one data set of each size.
 
 
 | Levels| Seconds, direct| Seconds, iterative| Largest difference (standard errors)| Reported error (standard errors)| Difference in log likelihood|
 |------:|---------------:|------------------:|------------------------------------:|--------------------------------:|----------------------------:|
-|    100|           0.008|              0.021|                                0.015|                            0.017|                         0.01|
-|    300|           0.041|              0.057|                                0.004|                            0.015|                         0.08|
-|  1,000|             0.9|               0.21|                                0.008|                            0.014|                         0.07|
-|  3,000|              22|               0.64|                                0.002|                            0.013|                         0.01|
+|    100|           0.007|              0.024|                               0.0010|                           0.0007|                        0.002|
+|    300|           0.039|              0.069|                               0.0002|                           0.0006|                        0.010|
+|  1,000|            0.86|               0.25|                               0.0003|                           0.0006|                        0.006|
+|  3,000|              21|               0.79|                               0.0009|                           0.0006|                        0.002|
 
-The differences between the methods are small relative to the uncertainty of the estimates. For more levels the direct method was not run, and the accuracy there rests on the estimated error, which was at most 0.013 standard errors. The log likelihood is less precise, with an estimated error of up to 0.23, which matters if models are compared. The functions `summary()` and `anova()` report the size of the error. `check_laplace()`, `correct_laplace()`, and `cluster_robust()` are not available with the iterative method, and random effects for zero inflation or dispersion always use the direct method. The method can be selected with `turboglmm_control(solver = "iterative")` or `"direct"`. The direct method remains the default for moderate problems although it can be slower, as with 1,000 levels in the table, because it has no Monte Carlo error.
+The differences between the methods are small relative to the uncertainty of the estimates. For more levels the direct method was not run, and the accuracy there rests on the estimated error, which was at most 0.0007 standard errors. The log likelihood is less precise, with an estimated error of up to 0.08, which matters if models are compared. The functions `summary()` and `anova()` report the size of the error. `check_laplace()`, `correct_laplace()`, and `cluster_robust()` are not available with the iterative method, and random effects for zero inflation or dispersion always use the direct method. The method can be selected with `turboglmm_control(solver = "iterative")` or `"direct"`. The direct method remains the default for moderate problems although it can be slower, as with 1,000 and 3,000 levels in the table, because it has no Monte Carlo error and all functions of the package can be used with it.
 
 ### Memory
 
@@ -90,7 +90,7 @@ The differences between the methods are small relative to the uncertainty of the
 |  30,000|   300,000|       0.1|       0.8| not run| not run|
 | 100,000| 1,000,000|       0.2|       1.4| not run| not run|
 
-The table reports the largest amount of memory in gigabytes that the whole R process used for the models of the figure. The column *Data only* is a process that only creates the data. The *glmmTMB* process for 3,000 levels required 884 CPU seconds, compared with 0.66 seconds for the fit with *turboglmm*. The entries *not run* were omitted because of their expected computing time. If the direct method would require more than 70% of the installed memory, the iterative method is used, or the fit is stopped before the memory is allocated if that method is not available. The limit can be changed with `options(turboglmm.memory_gb = )`.
+The table reports the largest amount of memory in gigabytes that the whole R process used for the models of the figure. The column *Data only* is a process that only creates the data. The *glmmTMB* process for 3,000 levels required 884 CPU seconds, compared with 21 seconds for the fit with *turboglmm*. The entries *not run* were omitted because of their expected computing time. If the direct method would require more than 70% of the installed memory, the iterative method is used, or the fit is stopped before the memory is allocated if that method is not available. The limit can be changed with `options(turboglmm.memory_gb = )`.
 
 ## Gaussian models with many rows
 

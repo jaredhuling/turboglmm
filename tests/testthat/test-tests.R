@@ -37,6 +37,15 @@ test_that("average predictions and effects match direct calculations", {
     expect_equal(nrow(average_effects(f, "g", by = "trt")), 4L); expect_error(average_effects(f, "id"), "not in the model|must be"); expect_error(average_predictions(f, "x"), "'values' is needed"); expect_output(print(e), "Average slope")
     z <- turboglmm(c ~ log(x + 10) + trt + (1 | id), td, poisson); expect_true(is.finite(average_effects(z, "x")$estimate)) # a transformed variable
 })
+test_that("the limits of average predictions are possible values of the mean", {
+    set.seed(6120); d <- data.frame(id = factor(rep(1:25, each = 8)), x = rnorm(200)); d$y <- rbinom(200, 1, plogis(-4)); d$y[1:2] <- 1; d$k <- rpois(200, 0.03); d$k[3] <- 1
+    f <- turboglmm(y ~ x + (1 | id), d, binomial); a <- average_predictions(f, level = 0.999); q <- qt(0.9995, turboglmm:::effect_df(f, NULL))
+    expect_lt(a$estimate - q * a$std.error, 0); expect_gt(a$conf.low, 0); expect_lt(a$conf.high, 1)
+    expect_equal(qlogis(a$conf.high) - qlogis(a$estimate), q * a$std.error / (a$estimate * (1 - a$estimate)), tolerance = 1e-8)
+    p <- average_predictions(turboglmm(k ~ x + (1 | id), d, poisson), level = 0.999); expect_gt(p$conf.low, 0); expect_equal(p$conf.low * p$conf.high, p$estimate^2, tolerance = 1e-8)
+    g <- average_predictions(turboglmm(y ~ x + (1 | id), td)); expect_equal(g$conf.low + g$conf.high, 2 * g$estimate, tolerance = 1e-10)
+    m <- turboglmm:::mean_limits("binomial", c(-0.01, 0.2), c(0.02, 0.05), 2); expect_equal(m[[1]][1], -0.05); expect_equal(m[[2]][1], 0.03); expect_gt(m[[1]][2], 0.1)
+})
 test_that("profile intervals for standard deviations are at the critical value of the profile", {
     f <- turboglmm(y ~ x + (1 | id), td, REML = FALSE); ci <- confint(f, method = "profile", component = "varpar"); cut <- qchisq(0.95, 1) / 2
     prof <- function(s) { V <- function(l) { S <- diag(l, 160) + s^2 * outer(td$id, td$id, "=="); X <- cbind(1, td$x); Si <- solve(S); b <- solve(t(X) %*% Si %*% X, t(X) %*% Si %*% td$y); r <- td$y - X %*% b; 0.5 * (determinant(S)$modulus + sum(r * (Si %*% r)) + 160 * log(2 * pi)) }; optimize(V, c(0.3, 6), tol = 1e-8)$objective }

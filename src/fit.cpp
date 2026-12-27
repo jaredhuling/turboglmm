@@ -291,7 +291,7 @@ static Vec diff_scale(const Mat& Hinv, const Vec& x) {
 // The same for the iterative solver, whose gradient is an estimate. Finds the root of the
 // gradient for the fixed set of random vectors, without using the value. The Hessian is reused while
 // the steps converge quickly. The result has a Monte Carlo error, which is measured by splitting
-// the vectors into groups; vectors are added until it is below 5% of each standard error.
+// the vectors into groups; vectors are added until it is below 1% of each standard error.
 struct MonteCarlo { double ratio = 0, loglik = 0; int probes = 0; };
 static void use_probes(Engine& E, int n) { E.nprobe = n; E.probe_from = 0; E.probe_to = n; }
 static Polish polish_estimated(Engine& E, Vec x, Vec h, double tol, int maxit, bool verbose, MonteCarlo& mc) {
@@ -334,10 +334,10 @@ static Polish polish_estimated(Engine& E, Vec x, Vec h, double tol, int maxit, b
         const Mat dev = gb.colwise() - gb.rowwise().mean(); mc.ratio = 0;
         // standard error of each parameter: sd of (H^{-1} g)_i over (H^{-1})_ii^{1/2}
         for (Index i = 0; i < n; ++i) { Vec a(n); for (Index k = 0; k < n; ++k) a[k] = Q(i, k) / std::sqrt(std::max(std::fabs(ev[k]), 1e-7)); mc.ratio = std::max(mc.ratio, std::sqrt((a.transpose() * dev).squaredNorm() / (B * (B - 1.0)) / a.squaredNorm())); }
-        mc.probes = E.nprobe; mc.loglik = 0.5 * std::sqrt((E.probe_ld.array() - E.probe_ld.mean()).square().sum() / (double(E.nprobe) * (E.nprobe - 1.0)));
-        if (verbose) Rcpp::Rcout << "Monte Carlo error: at most " << mc.ratio << " standard errors; log likelihood " << mc.loglik << "\n";
-        if (mc.ratio <= 0.05 || E.nprobe >= most) { R.ok = R.mineig > 0; return R; }
-        use_probes(E, std::min(most, 32 * static_cast<int>(std::ceil(E.nprobe * std::min(8.0, 1.2 * mc.ratio * mc.ratio / 0.0025) / 32))));
+        mc.probes = E.nprobe;
+        if (verbose) Rcpp::Rcout << "Monte Carlo error: at most " << mc.ratio << " standard errors\n";
+        if (mc.ratio <= 0.01 || E.nprobe >= most) { R.ok = R.mineig > 0; return R; }
+        use_probes(E, std::min(most, 32 * static_cast<int>(std::ceil(E.nprobe * std::min(8.0, 1.2 * mc.ratio * mc.ratio / 1e-4) / 32))));
         f = E.objective(x, &g, 1e-16); if (!std::isfinite(f)) return R; fresh = true;
     }
     return R;
@@ -397,6 +397,10 @@ List engine_fit_cpp(SEXP ptr, Vec theta_aux, Vec beta, Vec prec, bool reml, bool
     if (hessian || E.iterative) {
         pl = E.iterative ? polish_estimated(E, x, 30 * diff_scale(H, x), tol, newton_maxit, verbose, mc) : polish(E, x, diff_scale(H, x), tol, newton_maxit);
         if (!std::isfinite(pl.f)) { pl.x = x; pl.f = r.f; pl.g = r.g; pl.decrement = r.decrement; pl.ok = false; }
+        if (E.iterative) { // the log likelihood needs more vectors than the estimates, but only once
+            const double f = E.objective(pl.x, nullptr, 1e-16);
+            if (std::isfinite(f)) { pl.f = f + 0.5 * E.extend_log_det(256); const double n = double(E.probe_ld.size()); mc.loglik = 0.5 * std::sqrt((E.probe_ld.array() - E.probe_ld.mean()).square().sum() / (n * (n - 1))); }
+        }
         if (verbose) Rcpp::Rcout << "check    -2 log L = " << 2 * pl.f << "  expected remaining change = " << 2 * pl.decrement << "\n";
     }
     return List::create(Named("ok") = true, Named("psi") = pl.x, Named("value") = pl.f, Named("gradient") = pl.g, Named("hessian") = pl.H,

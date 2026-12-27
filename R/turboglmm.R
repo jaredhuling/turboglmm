@@ -607,11 +607,13 @@ warm_start <- function(start, s, M) {
 #' combination of methods for crossed random effects.
 #'
 #' The log determinant and its derivatives are estimated with random vectors. The same vectors are used
-#' at each step and in each fit, so repeated fits yield the same result. The number of vectors is increased from 32, up to
-#' 512, until the estimated Monte Carlo error of each estimate is at most 5% of its standard error, an amount that has little effect on
-#' inference. The output of `summary()` includes the size of this error and that of the log
-#' likelihood. Differences between log likelihoods that are small relative to the latter should not be interpreted, and
-#' [anova()] reports the corresponding error of its test statistics.
+#' at each step and in each fit, so repeated fits yield the same result. To reduce the Monte Carlo error, the
+#' contribution of the overall level of each grouping factor is computed exactly, and terms whose expectation is known to
+#' be zero are subtracted. The number of vectors is increased from 32, up to
+#' 512, until the estimated Monte Carlo error of each estimate is at most 1% of its standard error, an amount that has little effect on
+#' inference. The log likelihood of the final model is computed with at least 256 vectors, because its error can matter when models
+#' are compared. The output of `summary()` includes the size of both errors. Differences between log likelihoods
+#' that are small relative to their error should not be interpreted, and [anova()] reports the corresponding error of its test statistics.
 #'
 #' The iterative solver is available for random effects in the main formula. The functions [check_laplace()], [correct_laplace()], and
 #' [cluster_robust()] cannot be used with it.
@@ -635,8 +637,8 @@ warm_start <- function(start, s, M) {
 #' @param solver Computation for models with crossed random effects. `"direct"` factorizes the matrix that
 #'   connects the levels of the smaller grouping factors, and the approximate likelihood is then evaluated
 #'   exactly. `"iterative"` avoids this factorization and introduces a small Monte Carlo error; see Details. The default,
-#'   `"auto"`, uses the direct solver unless it is predicted to require more than about 10 seconds of
-#'   computing time or more than 70% of the installed memory.
+#'   `"auto"`, uses the direct solver unless it is predicted to require more than about one minute of
+#'   computing time on one thread or more than 70% of the installed memory.
 #' @param threads Number of threads for this fit. With `NULL`, the setting of
 #'   [turboglmm_threads()] is used.
 #' @param verbose If `TRUE`, the progress of the optimization is printed.

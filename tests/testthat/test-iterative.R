@@ -21,7 +21,7 @@ test_that("its gradient is an unbiased estimate of the exact one", {
     d <- crossed(900, 200, 120); d$y <- rpois(900, exp(d$eta)); M <- make_model(y ~ x + (1 | a) + (1 + x | b), d, poisson()); psi <- c(0.1, 0.3, 0.6, 0.5, 0.1, 0.3)
     ptr <- turboglmm:::engine_new_cpp(M$data); g <- engine_grad(ptr, psi); v <- engine_value(ptr, psi)
     M$data$solver <- 2L; p2 <- turboglmm:::engine_new_cpp(M$data); expect_true(turboglmm:::engine_iterative_cpp(p2, 512L))
-    e <- turboglmm:::engine_eval_cpp(p2, psi, FALSE, TRUE, 1e-16); expect_lt(max(abs(e$gradient - g)), 0.02 * max(abs(g))); expect_lt(abs(e$value - v), 0.3)
+    e <- turboglmm:::engine_eval_cpp(p2, psi, FALSE, TRUE, 1e-16); expect_lt(max(abs(e$gradient - g)), 0.002 * max(abs(g))); expect_lt(abs(e$value - v), 0.1)
 })
 test_that("its results do not depend on threads and survive saving", {
     d <- crossed(); d$y <- rpois(2500, exp(d$eta)); f <- y ~ x + (1 | a) + (1 | b); old <- turboglmm_threads(); on.exit(turboglmm_threads(old$threads))
@@ -39,5 +39,5 @@ test_that("the reported Monte Carlo error is of the right size", {
     skip_on_cran(); set.seed(3); n <- 2400; a <- sample(1000, n, TRUE); b <- sample(750, n, TRUE); x <- rnorm(n); y <- 0.3 * x + rnorm(1000)[a] + rnorm(750)[b] + rnorm(n, sd = 0.2); f <- y ~ x + (1 | a) + (1 | b)
     e <- turboglmm(f, data.frame(a = factor(a), b = factor(b), x, y), control = direct); se <- sqrt(diag(e$vcov_varpar))
     r <- vapply(1:20, function(i) { set.seed(i); m <- turboglmm(f, data.frame(a = factor(sample(1000)[a]), b = factor(sample(750)[b]), x, y), control = iterative); c(max(abs(m$varpar - e$varpar) / se), m$fit$mc_ratio) }, numeric(2)) # new labels give new random vectors
-    expect_lt(sqrt(mean(r[1, ]^2) / mean(r[2, ]^2)), 1.8); expect_lt(max(r[2, ]), 0.0501)
+    expect_lt(sqrt(mean(r[1, ]^2) / mean(r[2, ]^2)), 1.8); expect_lt(max(r[2, ]), 0.0101)
 })

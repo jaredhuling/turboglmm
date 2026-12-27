@@ -378,7 +378,7 @@ check_fit <- function(object) {
             add("Laplace approximation", if (m < 0.1) "ok" else if (m < 0.5) "note" else "problem",
                 sprintf("The approximation changes the estimates by up to about %.2f standard errors.%s", m, if (m < 0.1) "" else if (startsWith(attr(lc, "method"), "quad")) " Quadrature (nAGQ > 1) is more accurate." else " See check_laplace() for the affected parameters.")) }
     }
-    if (is_iterative(object)) add("Monte Carlo error", if (object$fit$mc_ratio <= 0.1) "ok" else "note", sprintf("The fit used the iterative solver with %d random vectors. The Monte Carlo error of each estimate is at most %.3f of its standard error, and that of the log likelihood is %.2g. The accuracy of the Laplace approximation was not checked.", object$fit$probes, object$fit$mc_ratio, object$fit$mc_loglik))
+    if (is_iterative(object)) add("Monte Carlo error", if (object$fit$mc_ratio <= 0.1) "ok" else "note", sprintf("The fit used the iterative solver with %d random vectors. The Monte Carlo error of each estimate is at most %.2g of its standard error, and that of the log likelihood is %.2g. The accuracy of the Laplace approximation was not checked.", object$fit$probes, object$fit$mc_ratio, object$fit$mc_loglik))
     if (object$nAGQ > 1L) { ch <- object$fit$agq_change
         if (is.null(ch) || !is.finite(ch)) add("quadrature", "ok", sprintf("The fit used %d quadrature points, as requested.", object$nAGQ))
         else if (ch < 0.05) add("quadrature", "ok", sprintf("%d quadrature points were chosen; more would change no estimate by more than 0.05 standard errors.", object$nAGQ))
