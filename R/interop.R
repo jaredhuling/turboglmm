@@ -81,7 +81,7 @@ get_variance.turboglmm <- function(x, component = "all", verbose = TRUE, ...) {
     random <- function(o) { m <- engine_of(o)$model; sum(vapply(which(!o$smooth & o$component == "cond"), function(i) { t <- m$terms[[i]]; S <- o$Sigma[[i]]; if (t$known) S[1L] * mean(rowSums(t$extra^2)[t$index]) else mean(rowSums((t$Z %*% S) * t$Z)) }, 0)) }
     ok <- names(x$coefficients)[!is.na(x$coefficients)]; fixed <- as.numeric(M$fx$X[, ok, drop = FALSE] %*% x$coefficients[ok])
     for (i in which(x$smooth)) fixed <- fixed + as.numeric(M$terms[[i]]$Z %*% x$ranef[[i]][1L, ])
-    fam <- x$family$family; link <- x$family$link; phi <- if (length(x$aux$disp) == 1L && !any(x$component == "disp")) exp(x$aux$disp[[1L]]) else NA
+    fam <- x$family$family; link <- x$family$link; phi <- if (length(k <- known_phi(x))) sigma.turboglmm(x) else if (length(x$aux$disp) == 1L && !any(x$component == "disp")) exp(x$aux$disp[[1L]]) else NA
     mean0 <- function() { # mean of the response in the model without covariates
         if (length(x$coefficients) == 1L && !any(x$smooth)) o <- x else {
             sp <- x$spec; sp$fixed <- stats::as.formula(call("~", sp$fixed[[2L]], 1), env = environment(sp$fixed)); sp$smooths <- NULL
@@ -118,4 +118,4 @@ isSingular.turboglmm <- function(x, tol = 1e-4, ...) { # a generic function in l
 #' @exportS3Method lme4::ngrps
 ngrps.turboglmm <- function(object, ...) object$groups
 #' @exportS3Method lme4::refit
-refit.turboglmm <- function(object, newresp = NULL, ...) refit_response(object, if (is.null(newresp)) object$frame[[1L]] else if (is.data.frame(newresp) && ncol(newresp) == 1L) newresp[[1L]] else newresp)
+refit.turboglmm <- function(object, newresp = NULL, newweights = NULL, ...) refit_response(object, if (is.data.frame(newresp) && ncol(newresp) == 1L) newresp[[1L]] else newresp, newweights)

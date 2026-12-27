@@ -118,6 +118,12 @@ print.turboglmm_family <- function(x, ...) {
     invisible(x)
 }
 
+# The parameter theta of a family made by MASS::negative.binomial(), or NULL for all other families.
+fixed_theta <- function(family) {
+    if (!inherits(family, "family") || is.null(family$family) || !startsWith(family$family, "Negative Binomial(")) return(NULL)
+    theta <- get0(".Theta", environment(family$variance), inherits = FALSE)
+    if (is.numeric(theta) && length(theta) == 1L && is.finite(theta) && theta > 0) as.numeric(theta)
+}
 resolve_family <- function(family, env) {
     if (is.character(family)) {
         alias <- c(beta = "beta_family", t = "t_family", ordinal = "cumulative")
@@ -133,7 +139,7 @@ resolve_family <- function(family, env) {
         stop("'family' must be a family object, function, or name", call. = FALSE)
     name <- family$family
     if (startsWith(name, "Negative Binomial"))
-        stop("use family = nbinom2(), which estimates theta", call. = FALSE)
+        stop("use family = nbinom2(), which estimates theta; a known value of theta can be specified with dispformula = ~ 0 + offset(log(theta))", call. = FALSE)
     if (startsWith(name, "quasi"))
         stop("quasi-likelihood families have no likelihood to maximize. For overdispersion use nbinom2(), nbinom1(), ",
              "betabinomial(), or an observation-level random effect", call. = FALSE)

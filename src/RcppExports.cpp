@@ -66,6 +66,43 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// independent_columns_cpp
+Rcpp::IntegerVector independent_columns_cpp(SEXP X, Vec scale);
+RcppExport SEXP _turboglmm_independent_columns_cpp(SEXP XSEXP, SEXP scaleSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< SEXP >::type X(XSEXP);
+    Rcpp::traits::input_parameter< Vec >::type scale(scaleSEXP);
+    rcpp_result_gen = Rcpp::wrap(independent_columns_cpp(X, scale));
+    return rcpp_result_gen;
+END_RCPP
+}
+// positive_inverse_cpp
+Mat positive_inverse_cpp(Mat H, double least);
+RcppExport SEXP _turboglmm_positive_inverse_cpp(SEXP HSEXP, SEXP leastSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Mat >::type H(HSEXP);
+    Rcpp::traits::input_parameter< double >::type least(leastSEXP);
+    rcpp_result_gen = Rcpp::wrap(positive_inverse_cpp(H, least));
+    return rcpp_result_gen;
+END_RCPP
+}
+// weighted_solve_cpp
+Rcpp::NumericVector weighted_solve_cpp(SEXP X, Vec w, Vec z);
+RcppExport SEXP _turboglmm_weighted_solve_cpp(SEXP XSEXP, SEXP wSEXP, SEXP zSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< SEXP >::type X(XSEXP);
+    Rcpp::traits::input_parameter< Vec >::type w(wSEXP);
+    Rcpp::traits::input_parameter< Vec >::type z(zSEXP);
+    rcpp_result_gen = Rcpp::wrap(weighted_solve_cpp(X, w, z));
+    return rcpp_result_gen;
+END_RCPP
+}
 // gaussian_eta_cpp
 Rcpp::NumericVector gaussian_eta_cpp(List data, Vec beta, Vec u, List Lambda);
 RcppExport SEXP _turboglmm_gaussian_eta_cpp(SEXP dataSEXP, SEXP betaSEXP, SEXP uSEXP, SEXP LambdaSEXP) {
@@ -220,6 +257,21 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// engine_hessian_cpp
+List engine_hessian_cpp(SEXP ptr, Vec psi, Vec node, Vec lweight, Vec step);
+RcppExport SEXP _turboglmm_engine_hessian_cpp(SEXP ptrSEXP, SEXP psiSEXP, SEXP nodeSEXP, SEXP lweightSEXP, SEXP stepSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< SEXP >::type ptr(ptrSEXP);
+    Rcpp::traits::input_parameter< Vec >::type psi(psiSEXP);
+    Rcpp::traits::input_parameter< Vec >::type node(nodeSEXP);
+    Rcpp::traits::input_parameter< Vec >::type lweight(lweightSEXP);
+    Rcpp::traits::input_parameter< Vec >::type step(stepSEXP);
+    rcpp_result_gen = Rcpp::wrap(engine_hessian_cpp(ptr, psi, node, lweight, step));
+    return rcpp_result_gen;
+END_RCPP
+}
 // engine_soft_cpp
 double engine_soft_cpp(SEXP ptr, double value);
 RcppExport SEXP _turboglmm_engine_soft_cpp(SEXP ptrSEXP, SEXP valueSEXP) {
@@ -348,15 +400,70 @@ BEGIN_RCPP
 END_RCPP
 }
 // engine_newrow_cpp
-List engine_newrow_cpp(SEXP ptr, List Z, List lev);
-RcppExport SEXP _turboglmm_engine_newrow_cpp(SEXP ptrSEXP, SEXP ZSEXP, SEXP levSEXP) {
+List engine_newrow_cpp(SEXP ptr, List Z, List lev, bool slopes);
+RcppExport SEXP _turboglmm_engine_newrow_cpp(SEXP ptrSEXP, SEXP ZSEXP, SEXP levSEXP, SEXP slopesSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
     Rcpp::traits::input_parameter< SEXP >::type ptr(ptrSEXP);
     Rcpp::traits::input_parameter< List >::type Z(ZSEXP);
     Rcpp::traits::input_parameter< List >::type lev(levSEXP);
-    rcpp_result_gen = Rcpp::wrap(engine_newrow_cpp(ptr, Z, lev));
+    Rcpp::traits::input_parameter< bool >::type slopes(slopesSEXP);
+    rcpp_result_gen = Rcpp::wrap(engine_newrow_cpp(ptr, Z, lev, slopes));
+    return rcpp_result_gen;
+END_RCPP
+}
+// engine_mean_slopes_cpp
+Mat engine_mean_slopes_cpp(SEXP ptr, Vec psi, Vec node, Vec lweight);
+RcppExport SEXP _turboglmm_engine_mean_slopes_cpp(SEXP ptrSEXP, SEXP psiSEXP, SEXP nodeSEXP, SEXP lweightSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< SEXP >::type ptr(ptrSEXP);
+    Rcpp::traits::input_parameter< Vec >::type psi(psiSEXP);
+    Rcpp::traits::input_parameter< Vec >::type node(nodeSEXP);
+    Rcpp::traits::input_parameter< Vec >::type lweight(lweightSEXP);
+    rcpp_result_gen = Rcpp::wrap(engine_mean_slopes_cpp(ptr, psi, node, lweight));
+    return rcpp_result_gen;
+END_RCPP
+}
+// row_variance_cpp
+Vec row_variance_cpp(SEXP ptr, List Z, List lev, SEXP X, Mat V, Mat rest, Mat G);
+RcppExport SEXP _turboglmm_row_variance_cpp(SEXP ptrSEXP, SEXP ZSEXP, SEXP levSEXP, SEXP XSEXP, SEXP VSEXP, SEXP restSEXP, SEXP GSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< SEXP >::type ptr(ptrSEXP);
+    Rcpp::traits::input_parameter< List >::type Z(ZSEXP);
+    Rcpp::traits::input_parameter< List >::type lev(levSEXP);
+    Rcpp::traits::input_parameter< SEXP >::type X(XSEXP);
+    Rcpp::traits::input_parameter< Mat >::type V(VSEXP);
+    Rcpp::traits::input_parameter< Mat >::type rest(restSEXP);
+    Rcpp::traits::input_parameter< Mat >::type G(GSEXP);
+    rcpp_result_gen = Rcpp::wrap(row_variance_cpp(ptr, Z, lev, X, V, rest, G));
+    return rcpp_result_gen;
+END_RCPP
+}
+// whitening_cpp
+Mat whitening_cpp(Mat V);
+RcppExport SEXP _turboglmm_whitening_cpp(SEXP VSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Mat >::type V(VSEXP);
+    rcpp_result_gen = Rcpp::wrap(whitening_cpp(V));
+    return rcpp_result_gen;
+END_RCPP
+}
+// row_quad_cpp
+Vec row_quad_cpp(const Eigen::Map<Mat> L, const Eigen::Map<Mat> V);
+RcppExport SEXP _turboglmm_row_quad_cpp(SEXP LSEXP, SEXP VSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const Eigen::Map<Mat> >::type L(LSEXP);
+    Rcpp::traits::input_parameter< const Eigen::Map<Mat> >::type V(VSEXP);
+    rcpp_result_gen = Rcpp::wrap(row_quad_cpp(L, V));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -430,6 +537,21 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// engine_beta_hessian_cpp
+List engine_beta_hessian_cpp(SEXP ptr, Vec psi, Vec node, Vec lweight, double step);
+RcppExport SEXP _turboglmm_engine_beta_hessian_cpp(SEXP ptrSEXP, SEXP psiSEXP, SEXP nodeSEXP, SEXP lweightSEXP, SEXP stepSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< SEXP >::type ptr(ptrSEXP);
+    Rcpp::traits::input_parameter< Vec >::type psi(psiSEXP);
+    Rcpp::traits::input_parameter< Vec >::type node(nodeSEXP);
+    Rcpp::traits::input_parameter< Vec >::type lweight(lweightSEXP);
+    Rcpp::traits::input_parameter< double >::type step(stepSEXP);
+    rcpp_result_gen = Rcpp::wrap(engine_beta_hessian_cpp(ptr, psi, node, lweight, step));
+    return rcpp_result_gen;
+END_RCPP
+}
 // kr_matrices_cpp
 List kr_matrices_cpp(List components, List base, List directions, Mat X, int max_size, int nthread, bool reduce);
 RcppExport SEXP _turboglmm_kr_matrices_cpp(SEXP componentsSEXP, SEXP baseSEXP, SEXP directionsSEXP, SEXP XSEXP, SEXP max_sizeSEXP, SEXP nthreadSEXP, SEXP reduceSEXP) {
@@ -454,6 +576,9 @@ static const R_CallMethodDef CallEntries[] = {
     {"_turboglmm_openmp_info_cpp", (DL_FUNC) &_turboglmm_openmp_info_cpp, 0},
     {"_turboglmm_engine_new_cpp", (DL_FUNC) &_turboglmm_engine_new_cpp, 3},
     {"_turboglmm_gram_start_cpp", (DL_FUNC) &_turboglmm_gram_start_cpp, 1},
+    {"_turboglmm_independent_columns_cpp", (DL_FUNC) &_turboglmm_independent_columns_cpp, 2},
+    {"_turboglmm_positive_inverse_cpp", (DL_FUNC) &_turboglmm_positive_inverse_cpp, 2},
+    {"_turboglmm_weighted_solve_cpp", (DL_FUNC) &_turboglmm_weighted_solve_cpp, 3},
     {"_turboglmm_gaussian_eta_cpp", (DL_FUNC) &_turboglmm_gaussian_eta_cpp, 4},
     {"_turboglmm_orthogonal_columns_cpp", (DL_FUNC) &_turboglmm_orthogonal_columns_cpp, 1},
     {"_turboglmm_memory_gb_cpp", (DL_FUNC) &_turboglmm_memory_gb_cpp, 0},
@@ -466,6 +591,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_turboglmm_engine_state_cpp", (DL_FUNC) &_turboglmm_engine_state_cpp, 3},
     {"_turboglmm_engine_joint_cpp", (DL_FUNC) &_turboglmm_engine_joint_cpp, 2},
     {"_turboglmm_engine_fit_cpp", (DL_FUNC) &_turboglmm_engine_fit_cpp, 11},
+    {"_turboglmm_engine_hessian_cpp", (DL_FUNC) &_turboglmm_engine_hessian_cpp, 5},
     {"_turboglmm_engine_soft_cpp", (DL_FUNC) &_turboglmm_engine_soft_cpp, 2},
     {"_turboglmm_engine_soft_value_cpp", (DL_FUNC) &_turboglmm_engine_soft_value_cpp, 2},
     {"_turboglmm_engine_agq_value_cpp", (DL_FUNC) &_turboglmm_engine_agq_value_cpp, 5},
@@ -475,12 +601,17 @@ static const R_CallMethodDef CallEntries[] = {
     {"_turboglmm_engine_color_cpp", (DL_FUNC) &_turboglmm_engine_color_cpp, 3},
     {"_turboglmm_rescor_values_cpp", (DL_FUNC) &_turboglmm_rescor_values_cpp, 3},
     {"_turboglmm_engine_correction_cpp", (DL_FUNC) &_turboglmm_engine_correction_cpp, 3},
-    {"_turboglmm_engine_newrow_cpp", (DL_FUNC) &_turboglmm_engine_newrow_cpp, 3},
+    {"_turboglmm_engine_newrow_cpp", (DL_FUNC) &_turboglmm_engine_newrow_cpp, 4},
+    {"_turboglmm_engine_mean_slopes_cpp", (DL_FUNC) &_turboglmm_engine_mean_slopes_cpp, 4},
+    {"_turboglmm_row_variance_cpp", (DL_FUNC) &_turboglmm_row_variance_cpp, 7},
+    {"_turboglmm_whitening_cpp", (DL_FUNC) &_turboglmm_whitening_cpp, 1},
+    {"_turboglmm_row_quad_cpp", (DL_FUNC) &_turboglmm_row_quad_cpp, 2},
     {"_turboglmm_family_eval_cpp", (DL_FUNC) &_turboglmm_family_eval_cpp, 9},
     {"_turboglmm_cov_build_cpp", (DL_FUNC) &_turboglmm_cov_build_cpp, 5},
     {"_turboglmm_cov_npar_cpp", (DL_FUNC) &_turboglmm_cov_npar_cpp, 3},
     {"_turboglmm_kernel_cpp", (DL_FUNC) &_turboglmm_kernel_cpp, 2},
     {"_turboglmm_nearest_cpp", (DL_FUNC) &_turboglmm_nearest_cpp, 1},
+    {"_turboglmm_engine_beta_hessian_cpp", (DL_FUNC) &_turboglmm_engine_beta_hessian_cpp, 5},
     {"_turboglmm_kr_matrices_cpp", (DL_FUNC) &_turboglmm_kr_matrices_cpp, 7},
     {NULL, NULL, 0}
 };

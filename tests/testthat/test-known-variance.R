@@ -30,5 +30,5 @@ test_that("an estimated factor times known variances is the same as weights", {
     m <- turboglmm_many(~ x + (1 | id), d, data.frame(a = d$y, b = y2), dispformula = ~ 0 + offset(log(v))); expect_equal(m$coefficients$estimate[1:2], unname(fixef(turboglmm(y ~ x + (1 | id), d, dispformula = ~ 0 + offset(log(v))))), tolerance = 1e-5)
     expect_equal(predict(f, data.frame(id = 1, x = 0)), predict(f, data.frame(id = 1, x = 0, v = 1))); expect_error(predict(f, data.frame(id = 1, x = 0), interval = "prediction"), "needs the variable 'v'")
     expect_error(turboglmm(y ~ x + (1 | id), transform(d, v = -v), dispformula = ~ 0 + offset(log(abs(v) - 1))), "not finite|must be positive|No complete|NaN", ignore.case = TRUE) |> suppressWarnings()
-    expect_error(turboglmm(y ~ x + (1 | id), transform(d, v = 0), dispformula = ~ 0 + offset(log(v))), "variances v must be positive"); expect_error(turboglmm(y ~ x + (1 | id), d, dispformula = ~ 0 + offset(2)), "logarithm of a variable")
+    expect_error(turboglmm(y ~ x + (1 | id), transform(d, v = 0), dispformula = ~ 0 + offset(log(v))), "variances v must be positive"); expect_equal(logLik(turboglmm(y ~ x + (1 | id), d, dispformula = ~ 0 + offset(log(2)))), logLik(turboglmm(y ~ x + (1 | id), transform(d, v = 2), dispformula = ~ 0 + offset(log(v)))))
 })

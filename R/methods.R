@@ -143,16 +143,20 @@ weights.turboglmm <- function(object, ...) { w <- stats::model.weights(object$fr
 #' @rdname turboglmm-methods
 #' @export
 sigma.turboglmm <- function(object, ...) {
+    k <- known_phi(object); if (length(k)) return(if (length(object$aux$disp) || any(object$component == "disp") || length(k) > 1L) NA_real_ else k)
     if (!length(object$aux$disp)) return(1) # also with known residual variances
     if (length(object$aux$disp) > 1L || any(object$component == "disp")) return(NA_real_)
     phi <- exp(object$aux$disp[[1L]])
     if (object$family$family %in% c("gaussian", "t", "Gamma", "inverse.gaussian", "lognormal")) sqrt(phi) else phi
 }
 
+# Different values of the known part of the dispersion, for families whose dispersion is not divided by the weights.
+known_phi <- function(object) if ("offset" %in% all.names(object$spec$dispformula) && !object$family$family %in% weighted_families) unique(exp(attr(engine_of(object)$model$dp$X, "known")))
+
 # Row-level quantities at the fitted values.
 row_info <- function(object) {
     M <- engine_of(object)$model; n <- object$nobs; r <- M$resp
-    ld <- if (is.null(object$aux$disp)) rep(0, n) else as.numeric(M$dp$X[, names(object$aux$disp), drop = FALSE] %*% object$aux$disp)
+    ld <- if (is.null(object$aux$disp)) rep(0, n) else log_dispersion(M$dp$X, object$aux$disp)
     lz <- if (is.null(object$aux$zi)) NULL else as.numeric(M$zi$X[, names(object$aux$zi), drop = FALSE] %*% object$aux$zi)
     e <- object$random_parts; phi <- exp(if (is.null(e$disp)) ld else ld + e$disp)
     list(y = r$y, size = r$size, wt = r$wt, phi = phi, pzi = if (!is.null(lz)) stats::plogis(if (is.null(e$zi)) lz else lz + e$zi), shape = shape_value(object), fixed_disp = ld, fixed_zi = lz)
@@ -217,7 +221,9 @@ residuals.turboglmm <- function(object, type = c("pearson", "response", "quantil
 }
 
 quantile_residuals <- function(object, i) {
-    name <- object$family$family; y <- i$y; n <- length(y); phi <- i$phi; i$wt[i$wt == 0] <- 1 # relative to an observation with weight one
+    name <- object$family$family; y <- i$y; n <- length(y); phi <- i$phi
+    if ((is_count(name) || is_binomial(name)) && !is_whole(i)) stop("quantile residuals are not available, because the response is not a whole number in some rows; use type = \"pearson\"", call. = FALSE)
+    i$wt[i$wt == 0] <- 1 # relative to an observation with weight one
     if (name == "cumulative") {
         P <- category_probs(object, object$linear.predictors); C <- t(apply(P, 1L, cumsum))
         hi <- C[cbind(seq_len(n), y)]; lo <- hi - P[cbind(seq_len(n), y)]
@@ -306,14 +312,13 @@ predict.turboglmm <- function(object, newdata = NULL, type = c("response", "link
         lev <- lapply(M$terms, function(t) if (!use_re && !is_smooth(t)) rep(0L, object$nobs) else term_index(t))
     } else {
         newdata <- as.data.frame(newdata)
-        mf <- stats::model.frame(object$xterms, newdata, xlev = object$xlevels, na.action = stats::na.pass)
-        X <- stats::model.matrix(object$xterms, mf, contrasts.arg = object$contrasts)
+        fx <- new_fixed_design(M$fx, newdata); X <- fx$X
         sm <- lapply(M$smooths, smooth_design, newdata)
         for (i in seq_along(sm)) if (length(k <- M$smooths[[i]]$fixed)) { colnames(sm[[i]]$Xf) <- k; X <- cbind(X, sm[[i]]$Xf) }
-        off <- rep(0, nrow(X)); o <- stats::model.offset(mf); if (!is.null(o)) off <- off + o
+        off <- rep(0, nrow(X)); o <- fx$offset; if (!is.null(o)) off <- off + o
         if (!is.null(object$call$offset)) off <- off + eval(object$call$offset, newdata, environment(object$formula))
         d2 <- function(m) { f <- stats::model.frame(m$terms, newdata, xlev = m$xlev, na.action = stats::na.pass); if (length(all.vars(m$terms))) stats::model.matrix(m$terms, f, contrasts.arg = m$contrasts) else matrix(1, nrow(newdata), ncol(m$X), dimnames = list(NULL, colnames(m$X))) }
-        dn <- if (!is.null(object$aux$disp)) new_dispersion(M$dp, newdata, future || type == "disp"); Xd <- dn$X; if (!is.null(dn$offset)) offd <- dn$offset; Xz <- if (!is.null(M$zi)) d2(M$zi)
+        dn <- if (!is.null(object$aux$disp)) new_dispersion(M$dp, newdata, future || type == "disp" || is_truncated(object$family$family)); Xd <- dn$X; if (!is.null(dn$offset)) offd <- dn$offset; Xz <- if (!is.null(M$zi)) d2(M$zi)
         Z <- lapply(M$terms, function(t) if (is_smooth(t)) sm[[t$smooth[1L]]]$rand[[t$smooth[2L]]] else if (is_position(t)) matrix(1, nrow(newdata), 1L) else if (!use_re && !marginal) matrix(0, nrow(newdata), t$k)
                     else if (t$known) matrix(1, nrow(newdata), 1L) else term_matrix(t, newdata, t$tt, t$xlev)$Z)
         {
@@ -346,7 +351,7 @@ predict.turboglmm <- function(object, newdata = NULL, type = c("response", "link
         if (is_position(M$terms[[i]]) && anyNA(lev[[i]])) b[] <- position_mean(M, i, object$internal$theta, object$internal$u, lev[[i]], attr(lev[[i]], "where"))
         k <- term_part(M$terms[[i]]); re[[k]] <- re[[k]] + rowSums(Z[[i]] * b)
     }
-    phi <- if (is.null(object$aux$disp)) rep(1, nr) else exp(re$disp + as.numeric(Xd[, names(object$aux$disp), drop = FALSE] %*% object$aux$disp))
+    phi <- if (is.null(object$aux$disp)) rep(1, nr) else exp(re$disp + log_dispersion(Xd, object$aux$disp))
     if (type == "disp") return(phi * exp(offd))
     pz <- if (is.null(object$aux$zi)) rep(0, nr) else stats::plogis(re$zi + as.numeric(Xz[, names(object$aux$zi), drop = FALSE] %*% object$aux$zi))
     if (type == "zprob") return(pz)
@@ -365,7 +370,7 @@ predict.turboglmm <- function(object, newdata = NULL, type = c("response", "link
         for (i in which(object$component != "cond")) lev[[i]] <- rep(0L, nr)
         nv <- newrow_variance(object, Xb, Z, lev)
         v <- nv
-    } else v <- rowSums((Xb %*% V) * Xb)
+    } else v <- row_quad(Xb, V)
     se <- sqrt(pmax(v, 0))
     if (interval != "none") {
         if (future) lim <- prediction_limits(object, X, off, Z, lev, Xd, Xz, offd, weights, level, is.null(newdata), eta, se)
@@ -388,8 +393,10 @@ marginal_mean <- function(object, X, off, Z, Xd, Xz, type, se.fit, rn, in_sample
     if (ordinal) dimnames(fit) <- list(rn, f$categories) else names(fit) <- rn
     if (!se.fit) return(if (in_sample) stats::napredict(object$na.action, fit) else fit)
     if (ordinal) stop("standard errors are not available for category probabilities", call. = FALSE)
-    J <- num_jacobian(f$mean, f$par)
-    list(fit = fit, se.fit = stats::setNames(sqrt(pmax(rowSums((J %*% f$V) * J), 0)), rn))
+    # the derivatives for the fixed effects are those for the linear predictor times the design
+    a <- which(f$cond); b <- which(!f$cond); d <- f$slope(f$par); v <- d^2 * row_quad(f$X, f$V[a, a, drop = FALSE])
+    if (length(b)) { J <- num_jacobian(function(x) f$mean(replace(f$par, b, x)), f$par[b]); v <- v + 2 * d * rowSums(as.matrix(f$X %*% f$V[a, b, drop = FALSE]) * J) + rowSums((J %*% f$V[b, b, drop = FALSE]) * J) }
+    list(fit = fit, se.fit = stats::setNames(sqrt(pmax(v, 0)), rn))
 }
 # The mean of the response as a function of the reported parameters and theta, their values `par`,
 # and their covariance matrix V. With average = FALSE the random effects are set to zero.
@@ -400,12 +407,12 @@ marginal_function <- function(object, X, off, Z, Xd, Xz, type, average = TRUE) {
     gh <- gauss_hermite(61L); use <- gh$weight > 1e-25; x <- gh$node[use]; w <- gh$weight[use]; if (!average) { x <- 0; w <- 1 }
     p <- length(it$beta); nt <- length(it$theta); na <- length(it$aux)
     est <- c(object$coefficients[ok], object$aux$disp, object$aux$shape, object$aux$zi, object$aux$cuts); part <- object$part
-    f <- function(est, theta) {
-        eta <- off + as.numeric(Xb %*% est[part == "cond"])
+    f <- function(est, theta, shift = 0) {
+        eta <- off + shift + as.numeric(Xb %*% est[part == "cond"])
         v <- vz <- numeric(n)
         if (average && length(M$terms)) { S <- term_cov(M, theta); for (i in which(!object$smooth)) { a <- rowSums((Z[[i]] %*% S[[i]]) * Z[[i]]); if (object$component[i] == "cond") v <- v + a else if (object$component[i] == "zi") vz <- vz + a } }
         s <- sqrt(pmax(v, 0)); sz <- sqrt(pmax(vz, 0))
-        phi <- if (any(part == "disp")) exp(as.numeric(Xd[, names(object$aux$disp), drop = FALSE] %*% est[part == "disp"])) else rep(1, n)
+        phi <- if (is.null(Xd)) rep(1, n) else exp(log_dispersion(Xd, stats::setNames(est[part == "disp"], names(object$aux$disp))))
         if (ordinal) {
             cuts <- est[part == "threshold"]; F <- vapply(cuts, function(k) { a <- 0; for (g in seq_along(x)) a <- a + w[g] * inv(k - eta - s * x[g]); a }, numeric(n))
             P <- cbind(matrix(F, n), 1); P <- P - cbind(0, P[, -ncol(P), drop = FALSE]); return(P)
@@ -417,10 +424,11 @@ marginal_function <- function(object, X, off, Z, Xd, Xz, type, average = TRUE) {
         m
     }
     k <- p + seq_len(nt); T <- rbind(it$map, diag(p + nt + na)[k, , drop = FALSE]); V <- it$V; V[is.na(V)] <- 0
-    V <- T %*% V %*% t(T); a <- seq_along(est)
+    V <- sandwich(if (is_sparse(it$map)) column_storage(T) else T, V); a <- seq_along(est)
     z <- length(est) + seq_len(nt)
     if (!is.null(object$robust)) { V[a, a] <- object$vcov; if (!is.null(object$robust$theta)) { V[z, z] <- object$robust$theta; V[a, z] <- object$robust$cross; V[z, a] <- t(object$robust$cross) } }
-    list(mean = function(v) f(v[a], v[z]), par = c(est, it$theta), V = V, categories = if (ordinal) M$resp$levels)
+    h <- 1e-4 # `cond`: positions of the fixed effects; `slope`: derivative of the mean in each row with respect to the linear predictor
+    list(mean = function(v) f(v[a], v[z]), slope = function(v) (f(v[a], v[z], h) - f(v[a], v[z], -h)) / (2 * h), X = Xb, cond = c(part == "cond", rep(FALSE, nt)), par = c(est, it$theta), V = V, categories = if (ordinal) M$resp$levels)
 }
 
 # Variance of x'(beta_hat - beta) + z'(b_hat - b). With t the row of Z Lambda and
@@ -433,6 +441,11 @@ marginal_function <- function(object, X, off, Z, Xd, Xz, type, average = TRUE) {
 # With known = TRUE, the covariance matrix of the fixed effects is also conditional on the variance
 # parameters, and the curvature at the mode is used after quadrature.
 newrow_variance <- function(object, Xb, Z, lev, theta = TRUE, known = FALSE) {
+    if (is_sparse(Xb) && !few_nonzero(object)) { # the derivatives below are dense, so many rows are processed in blocks
+        n <- nrow(Xb); step <- max(1L, as.integer(2e7 / ncol(Xb))); i <- seq(1L, n, by = step)
+        if (length(i) > 1L) return(unlist(lapply(i, function(a) { k <- a:min(n, a + step - 1L); newrow_variance(object, Xb[k, , drop = FALSE], lapply(Z, function(z) z[k, , drop = FALSE]), lapply(lev, `[`, k), theta, known) })))
+        Xb <- as.matrix(Xb)
+    }
     e <- engine_of(object); M <- e$model; it <- object$internal; n <- nrow(Xb); p <- length(it$beta)
     engine_set_state_cpp(e$ptr, it$u, it$beta)
     V0 <- engine_joint_cpp(e$ptr, c(it$beta, it$theta, it$aux))
@@ -452,20 +465,23 @@ newrow_variance <- function(object, Xb, Z, lev, theta = TRUE, known = FALSE) {
             if (any(new)) extra[new] <- extra[new] + rowSums((Z[[i]][new, , drop = FALSE] %*% object$Sigma[[i]]) * Z[[i]][new, , drop = FALSE])
         }
     }
+    few <- p > 0L && few_nonzero(object); slopes <- matrix(0, 0L, 0L)
     quad <- object$nAGQ > 1L && !known # conditional covariances and the derivatives of the conditional means by quadrature
     r <- if (quad) {
         cv <- moments(e$ptr, c(it$beta, it$theta, it$aux), M, object$nAGQ)$condvar[[1L]]; z <- Zs[[1L]]; l <- ls[[1L]]; k <- which(l >= 0L); q <- numeric(n)
         for (a in seq_len(ncol(z))) for (b in seq_len(ncol(z))) q[k] <- q[k] + z[k, a] * z[k, b] * cv[a, b, l[k] + 1L]
-        list(var = q, D = matrix(0, n, p))
-    } else engine_newrow_cpp(e$ptr, Zs, ls)
+        if (few) { gh <- gauss_hermite(object$nAGQ); slopes <- engine_mean_slopes_cpp(e$ptr, c(it$beta, it$theta, it$aux), gh$node, log(gh$weight)); few <- length(slopes) > 0L }
+        list(var = q, D = if (!few) matrix(0, n, p))
+    } else engine_newrow_cpp(e$ptr, Zs, ls, !few)
     v <- as.numeric(r$var) + extra
     if (p) {
         Xi <- (if (is.null(M$center)) Xb else sweep(Xb, 2L, M$center[M$ox$keep])) %*% M$ox$B # internal scale
-        D <- Xi - r$D
+        D <- if (!few) as.matrix(Xi) - r$D
     } else D <- matrix(0, n, 0L)
     V <- it$V; rest <- seq_len(ncol(V) - p) + p; full <- theta && !known && length(rest) && !anyNA(V) && !object$REML
+    dT <- matrix(0, n, 0L)
     if (full || quad) {
-        move <- c(if (quad) seq_len(p), if (full) rest); dT <- matrix(0, n, length(move))
+        move <- c(if (quad && !few) seq_len(p), if (full) rest); dT <- matrix(0, n, length(move))
         predictor <- function(psi) {
             engine_set_state_cpp(e$ptr, it$u, it$beta)
             st <- if (quad) moments(e$ptr, psi, M, object$nAGQ) else engine_state_cpp(e$ptr, psi, FALSE); re <- raw_ranef(M, st)$b; out <- numeric(n)
@@ -476,12 +492,15 @@ newrow_variance <- function(object, Xb, Z, lev, theta = TRUE, known = FALSE) {
         }
         psi <- c(it$beta, it$theta, it$aux)
         for (j in seq_along(move)) { h <- 1e-4 * max(1, abs(psi[move[j]])); a <- b <- psi; a[move[j]] <- a[move[j]] + h; b[move[j]] <- b[move[j]] - h; dT[, j] <- (predictor(a) - predictor(b)) / (2 * h) }
-        if (quad && p) { D <- D + dT[, seq_len(p), drop = FALSE]; dT <- dT[, -seq_len(p), drop = FALSE] }
-        if (full) D <- cbind(D, dT)
+        if (quad && p && !few) { D <- D + dT[, seq_len(p), drop = FALSE]; dT <- dT[, -seq_len(p), drop = FALSE] }
+        if (full && !few) D <- cbind(D, dT)
     }
     if (!full) V <- if (known) V0 else V[seq_len(p), seq_len(p), drop = FALSE]
+    if (few) return(v + row_variance_cpp(e$ptr, Zs, ls, if (is_sparse(Xi)) column_storage(Xi) else as.matrix(Xi), V, dT, slopes))
     v + rowSums((D %*% V) * D)
 }
+# TRUE if each row of the random-effects design has few nonzero elements, so that row_variance_cpp() is efficient
+few_nonzero <- function(object) { M <- engine_of(object)$model; length(M$data$factors) > 0L && sum(vapply(M$data$factors, function(f) ncol(f$Z), 1L)) <= 12L && !any(vapply(M$terms, is_position, TRUE)) }
 
 #' @rdname turboglmm-methods
 #' @param nsim Number of simulated responses.
@@ -497,6 +516,7 @@ simulate.turboglmm <- function(object, nsim = 1L, seed = NULL, re.form = NA, ...
         stop("'re.form' must be NULL (keep the predicted random effects) or NA (draw new ones)", call. = FALSE)
     if (!is.null(seed)) set.seed(seed)
     M <- engine_of(object)$model; i <- row_info(object); n <- object$nobs; name <- object$family$family
+    if (is_binomial(name) && any(i$size != round(i$size))) stop("responses cannot be simulated, because the number of trials is not a whole number in some rows", call. = FALSE)
     eta0 <- if (is.null(re.form)) object$linear.predictors else {
         bn <- names(object$coefficients)[!is.na(object$coefficients)]
         M$offset + as.numeric(M$fx$X[, bn, drop = FALSE] %*% object$coefficients[bn]) }
@@ -533,18 +553,35 @@ simulate.turboglmm <- function(object, nsim = 1L, seed = NULL, re.form = NA, ...
     as.data.frame(out)
 }
 
-#' Refit a model to a new response
+#' Refit a model to a new response or with new weights
+#'
+#' The model is fitted again with the same design, and the estimates of `object` are the starting values. This is faster than a new
+#' call of [turboglmm()] and gives the same estimates. For a fit by `turboglmm()`, `lme4::refit(object, newresp, newweights)` is equivalent.
 #' @param object A fitted model.
-#' @param newresp New response, in the form used in the original fit.
+#' @param newresp New response, in the form used in the original fit. The default is the response of `object`.
+#' @param newweights New prior weights, with the meaning of the argument `weights` of [turboglmm()]. The default is the weights of
+#'   `object`. For a binomial model whose response is a proportion, these are the numbers of trials.
+#'   Both `newresp` and `newweights` have one value for each row used in the original fit, that is, for each row of `model.frame(object)`.
 #' @param hessian If `TRUE`, the exact Hessian is computed, which standard errors require.
 #' @return A fitted model.
+#' @examples
+#' set.seed(1)
+#' d <- data.frame(id = gl(20, 10), x = rnorm(200))
+#' d$y <- rpois(200, exp(0.5 * d$x + rnorm(20, 0, 0.5)[d$id]))
+#' fit <- turboglmm(y ~ x + (1 | id), d, poisson)
+#' refit_response(fit, simulate(fit, seed = 2)[[1]])
+#' refit_response(fit, newweights = rep(1:2, 100))
 #' @export
-refit_response <- function(object, newresp, hessian = object$control$hessian) {
+refit_response <- function(object, newresp = NULL, newweights = NULL, hessian = object$control$hessian) {
     no_survey(object, "refit_response()")
-    frame <- object$frame
-    frame[[1L]] <- newresp
-    M <- engine_of(object)$model
-    M$resp <- known_dispersion(make_response(newresp, stats::model.weights(frame), object$family), M$dp)
+    frame <- object$frame; M <- engine_of(object)$model
+    if (!is.null(newresp)) { if (NROW(newresp) != nrow(frame)) stop("'newresp' has ", NROW(newresp), " values, but the fit used ", nrow(frame), " rows", call. = FALSE); frame[[1L]] <- newresp } else newresp <- frame_response(frame)
+    if (!is.null(newweights)) {
+        if (!is.numeric(newweights) || length(newweights) != nrow(frame) || any(!is.finite(newweights))) stop("'newweights' must contain one finite number for each of the ", nrow(frame), " rows used in the fit", call. = FALSE)
+        frame[["(weights)"]] <- as.numeric(newweights)
+    }
+    before <- used_rows(M$resp); M$resp <- known_dispersion(make_response(newresp, stats::model.weights(frame), object$family), M$dp)
+    if (!identical(before, used_rows(M$resp))) M <- build_model(object$spec, frame) # the rows used determine the coordinates of the fixed effects
     if (M$resp$ncat != M$data$family$ncat) stop("the new response has a different number of categories", call. = FALSE)
     M$data$family$bounds <- bounds_in(M$resp$y, object$family$family)
     M$data$y <- M$resp$y[M$perm]; M$data$size <- M$resp$size[M$perm]; M$data$wt <- M$resp$wt[M$perm]
@@ -576,7 +613,7 @@ print_header <- function(x, tests = NULL) {
     if (!linear) cat(" Family: ", x$family$family, "  ( ", x$family$link, " )\n", sep = "")
     cat("Formula: ", paste(deparse(x$formula), collapse = "\n"), "\n", sep = "")
     if (!is.null(x$spec$ziformula)) cat("Zero inflation: ", deparse1(x$spec$ziformula), "\n", sep = "")
-    if (length(all.vars(x$spec$dispformula)) || any(x$component == "disp")) cat("Dispersion: ", deparse1(x$spec$dispformula), "\n", sep = "")
+    if (length(all.vars(x$spec$dispformula)) || "offset" %in% all.names(x$spec$dispformula) || any(x$component == "disp")) cat("Dispersion: ", deparse1(x$spec$dispformula), "\n", sep = "")
     if (!is.null(d <- x$call$data) && nchar(d <- deparse1(d)) < 60L) cat("   Data: ", d, "\n", sep = "")
     if (!is.null(w <- x$call$weights)) cat("Weights: ", deparse1(w), "\n", sep = "")
     if (!is.null(x$survey)) return(print_design(x))
@@ -601,7 +638,8 @@ print_random <- function(x, digits) {
 print_aux <- function(x, digits) {
     d <- x$aux$disp; nm <- x$family$family
     if (any(x$component == "disp")) { if (length(d) == 1L) cat("\nIntercept of the dispersion model (log scale): ", format(d[[1L]], digits = digits), "\n", sep = "") }
-    else if (length(d) == 1L && nm != "gaussian") cat("\nDispersion parameter: ", format(exp(d[[1L]]), digits = digits), "\n", sep = "")
+    else if (length(d) == 1L && nm != "gaussian") cat(if ("offset" %in% all.names(x$spec$dispformula)) "\nEstimated factor of the dispersion: " else "\nDispersion parameter: ", format(exp(d[[1L]]), digits = digits), "\n", sep = "")
+    if (length(k <- known_phi(x)) == 1L && !length(d) && !any(x$component == "disp")) cat("\nDispersion parameter: ", format(k, digits = digits), " (known)\n", sep = "")
     if (nm == "t") cat("Degrees of freedom: ", format(shape_value(x), digits = digits), "\n", sep = "")
     if (nm == "tweedie") cat("Power: ", format(shape_value(x), digits = digits), "\n", sep = "")
     if (!length(x$Sigma) && nm == "gaussian" && length(d) == 1L) cat("\nResidual standard deviation: ", format(exp(d[[1L]] / 2), digits = digits), "\n", sep = "")
@@ -651,7 +689,7 @@ print_notes <- function(x) {
 #' @references Kenward, M. G., and Roger, J. H. (1997). Small sample inference for fixed effects from restricted maximum likelihood.
 #'   *Biometrics*, 53(3), 983-997.
 #' @return A list of class `summary.turboglmm`, with coefficient tables in `coefficients` and the Pearson residuals in
-#'   `residuals`. Its `print()` method has the arguments `signif.stars` and `correlation`; the correlation matrix of the fixed effects is
+#'   `residuals`. Its `print()` method has the arguments `signif.stars`, `correlation`, and `max.coef`, the number of coefficients shown for each part of the model (60 by default); the correlation matrix of the fixed effects is
 #'   shown by default for up to 10 coefficients.
 #' @export
 summary.turboglmm <- function(object, ddf = c("auto", "satterthwaite", "kenward-roger", "between-within", "asymptotic"), ...) {
@@ -677,16 +715,17 @@ summary.turboglmm <- function(object, ddf = c("auto", "satterthwaite", "kenward-
 #' @export
 coef.summary.turboglmm <- function(object, ...) if (length(object$coefficients) == 1L) object$coefficients[[1L]] else object$coefficients
 #' @export
-print.summary.turboglmm <- function(x, digits = max(3L, getOption("digits") - 3L), signif.stars = getOption("show.signif.stars"), correlation = NULL, ...) {
+print.summary.turboglmm <- function(x, digits = max(3L, getOption("digits") - 3L), signif.stars = getOption("show.signif.stars"), correlation = NULL, max.coef = 60L, ...) {
     o <- x$object
     print_header(o, if (length(o$coefficients) && (length(o$Sigma) || !is.null(o$spec$correlation))) switch(x$ddf, satterthwaite = "t-tests use Satterthwaite's method", "kenward-roger" = "t-tests and standard errors use the method of Kenward and Roger", "between-within" = "t-tests use between-within degrees of freedom", clusters = if (is.null(o$survey)) "t-tests use cluster-robust standard errors" else "t-tests use design-based standard errors"))
     if (!is.null(x$residuals)) { cat("\nScaled residuals:\n"); print(structure(zapsmall(stats::quantile(x$residuals, na.rm = TRUE), digits + 1L), names = c("Min", "1Q", "Median", "3Q", "Max")), digits = digits) }
     print_random(o, digits)
     ttl <- c(cond = "Fixed effects", zi = "Zero-inflation model (logit scale)", disp = "Dispersion model (log scale)", threshold = if (o$family$family == "ordbeta") "Cutpoints for 0 (lower) and 1 (upper)" else "Thresholds")
     for (k in names(x$coefficients)) {
-        cat("\n", ttl[[k]], ":\n", sep = "")
+        cat("\n", ttl[[k]], ":\n", sep = ""); tab <- x$coefficients[[k]]; shown <- min(nrow(tab), max.coef); left <- nrow(tab) - shown; if (left < 5L) { shown <- shown + left; left <- 0L }
         if (k == "threshold") print(x$coefficients[[k]][, 1:2, drop = FALSE], digits = digits)
-        else stats::printCoefmat(x$coefficients[[k]], digits = digits, signif.stars = signif.stars, has.Pvalue = TRUE, P.values = TRUE, cs.ind = 1:2, tst.ind = ncol(x$coefficients[[k]]) - 1L)
+        else stats::printCoefmat(tab[seq_len(shown), , drop = FALSE], digits = digits, signif.stars = signif.stars, has.Pvalue = TRUE, P.values = TRUE, cs.ind = 1:2, tst.ind = ncol(tab) - 1L)
+        if (left > 0L) cat(sprintf("The first %d of %d coefficients are shown; use coef(summary(object)) for all of them, or print(x, max.coef = Inf)\n", shown, nrow(tab)))
     }
     print_aux(o, digits)
     if (!is.null(o$survey)) { print_unweighted(o, digits); if (is.null(correlation)) correlation <- FALSE }

@@ -135,7 +135,12 @@ average_table <- function(object, variable, values, compare, by, newdata, weight
     k <- function(s) (s - 1L) * nl * nc + seq_len(nl * nc)
     link <- switch(compare, ratio = log, oddsratio = stats::qlogis, identity); par <- m[[1L]]$par
     target <- if (compare == "none") avg else if (slope) function(p) { a <- avg(p); (a[k(2L)] - a[k(1L)]) / (2 * h) } else function(p) { a <- link(avg(p)); unlist(lapply(seq_along(sets)[-1L], function(s) a[k(s)] - a[k(1L)])) }
-    est <- target(par); J <- num_jacobian(target, par); se <- sqrt(pmax(rowSums((J %*% m[[1L]]$V) * J), 0))
+    est <- target(par); of <- if (compare == "none") identity else if (slope) function(a) (a[k(2L)] - a[k(1L)]) / (2 * h) else function(a) { a <- link(a); unlist(lapply(seq_along(sets)[-1L], function(s) a[k(s)] - a[k(1L)])) }
+    # derivatives of the averages: for the fixed effects from those with respect to the linear predictor, for the other parameters by differences
+    a1 <- which(m[[1L]]$cond); a2 <- which(!m[[1L]]$cond); Ja <- matrix(0, length(avg(par)), length(par))
+    if (length(a1)) Ja[, a1] <- do.call(rbind, lapply(m, function(f) { d <- matrix(f$slope(par), n); do.call(rbind, lapply(seq_len(ncol(d)), function(j) as.matrix(sweep(A, 2L, d[, j], "*") %*% f$X))) }))
+    if (length(a2)) Ja[, a2] <- num_jacobian(function(x) avg(replace(par, a2, x)), par[a2])
+    J <- num_jacobian(of, avg(par)) %*% Ja; se <- sqrt(pmax(rowSums((J %*% m[[1L]]$V) * J), 0))
     df <- effect_df(object, variable); q <- stats::qt((1 + level) / 2, df); back <- if (compare %in% c("ratio", "oddsratio")) exp else identity
     ns <- if (compare == "none") length(sets) else if (slope) 1L else length(sets) - 1L
     out <- data.frame(row.names = seq_along(est))

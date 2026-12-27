@@ -140,7 +140,7 @@
 #'
 #' For other families, a random effect such as `exp(time | id)` in the main formula describes
 #' correlation over time. In a Gaussian model, such a term adds to the independent residuals, whereas `correlation` replaces them.
-#' @section Known residual variances:
+#' @section Known residual variances and dispersion parameters:
 #' In a meta-analysis, each observation is an estimate from one study, and its sampling variance is known. With the
 #' variances in a variable `v`, the argument `dispformula = ~ 0 + offset(log(v))` fixes the residual variances at these values. In
 #' glmmTMB, the dispersion formula of a Gaussian model describes the logarithm of the standard deviation (as of version 1.1.15), so that the same model has
@@ -148,7 +148,31 @@
 #' is the random-effects model for one estimate per study. With `~ 1 + offset(log(v))`, the residual variances are proportional
 #' to `v`, and the factor is estimated. This is the same model as with `weights = 1 / v`.
 #'
-#' Offsets in `dispformula` are available for the families whose dispersion is divided by the prior weights: Gaussian, Gamma, inverse Gaussian, t, lognormal, and Tweedie.
+#' An offset is available for each family with a dispersion parameter, and it can be a single number. For example,
+#' `family = nbinom2, dispformula = ~ 0 + offset(log(2))` fits a negative binomial model whose parameter theta equals 2. The family
+#' `MASS::negative.binomial(2)` specifies the same model. A known parameter is not counted by `logLik()` and `AIC()`.
+#' @section Responses that are not whole numbers:
+#' The log likelihoods of the binomial and count families are also defined for responses that are not whole numbers, for example
+#' when the response is the mean of several simulated data sets or the fitted value of another model. As in [stats::glm()], these
+#' responses are used without rounding, and a warning is given because they often indicate a proportion without its number
+#' of trials or a rate. The estimates of the mean do not depend on the constant of the log likelihood, which is computed with gamma functions. The
+#' standard errors assume the variance of the family, which such responses generally do not have. Quantile
+#' residuals are not available for them.
+#' @section Many covariates and sparse matrices:
+#' The design matrix of a factor with many levels consists mostly of zeros. If a factor or an interaction of factors has at least 30 levels and
+#' at most 10% of the elements of the design matrix are not zero, only these elements are stored, and the computation uses only the columns that occur in each group. The estimates
+#' and standard errors are the same as with an ordinary matrix up to the convergence criterion.
+#'
+#' A sparse matrix from the Matrix package can be a term of the formula. With such a matrix `W`, in the environment of the
+#' formula or in a data frame after `d$W <- W`, the model `y ~ x + W + (1 | id)` has one coefficient for each column of `W`, with the names that an ordinary matrix would
+#' yield. For predictions, `newdata` must contain a matrix `W` with the same columns. Such a matrix cannot be part of an interaction.
+#'
+#' All coefficients are estimated by maximum likelihood or restricted maximum likelihood without selection or shrinkage, so the model needs more
+#' observations than columns. Columns that are linear combinations of preceding columns are omitted, and their coefficients are `NA`. The time
+#' and memory for the covariance matrix of the coefficients increase with the third and second power of their number.
+#'
+#' Ordinary matrices are used for [svyglmm()], models with `correlation`, `rr()`, or terms for positions such as `exp()`, models with random effects in
+#' `ziformula` or `dispformula`, and the argument `beta_sd` of [turboglmm_prior()].
 #' @section Relation to other packages:
 #' The Laplace approximation can use either the observed or the expected
 #' information of the random effects. This package and glmmTMB use the observed
@@ -167,7 +191,7 @@
 #' @param dispformula One-sided formula for the logarithm of the dispersion parameter,
 #'   which is the residual variance for the Gaussian family. Random effects are
 #'   available for all families with a dispersion parameter except the Tweedie family.
-#'   An offset specifies known values, as in `~ 0 + offset(log(v))`; see the section on known residual variances.
+#'   An offset specifies known values, as in `~ 0 + offset(log(v))`; see the section on known residual variances and dispersion parameters.
 #' @param weights Prior weights. As in [stats::glm()], these are numbers of trials
 #'   for a binomial proportion and divide the dispersion for the Gaussian, Gamma,
 #'   inverse Gaussian, t, lognormal, and Tweedie families. For the other families they are
@@ -218,14 +242,18 @@ turboglmm <- function(formula, data = NULL, family = stats::gaussian(), ziformul
                      weights, offset, subset, na.action, contrasts = NULL, REML = NULL, nAGQ = "auto",
                      cov = NULL, correlation = NULL, prior = NULL, start = NULL, control = turboglmm_control()) {
     cl <- match.call()
+    if (!is.null(theta <- fixed_theta(family))) { # MASS::negative.binomial(theta)
+        if (!missing(dispformula)) stop("the family fixes the dispersion parameter, so 'dispformula' cannot be used; use family = nbinom2()", call. = FALSE)
+        dispformula <- stats::as.formula(call("~", call("+", 0, call("offset", call("log", theta)))), env = baseenv())
+        family <- nbinom2(family$link)
+    }
     family <- resolve_family(family, parent.frame())
     if (is.null(data)) data <- environment(formula)
     if (!is.null(ziformula) && identical(deparse1(ziformula[[length(ziformula)]]), "0")) ziformula <- NULL
     zf <- parse_part(ziformula, "zi"); df <- parse_part(dispformula, "disp")
     if ("offset" %in% all.names(ziformula)) stop("offset() in 'ziformula' is not available; offsets can be used only in the main formula and in 'dispformula'", call. = FALSE)
     if (known <- "offset" %in% all.names(dispformula)) {
-        if (!family$family %in% weighted_families) stop(sprintf("offset() in 'dispformula' is not available for the %s family; it is available for %s", family$family, paste(weighted_families, collapse = ", ")), call. = FALSE)
-        if (!length(all.vars(dispformula))) stop("the offset in 'dispformula' must be the logarithm of a variable, for example offset(log(v))", call. = FALSE)
+        if (!isTRUE(family_table[[family$family]]$disp)) stop(sprintf("the %s family has no dispersion parameter, so 'dispformula' cannot be used", family$family), call. = FALSE)
     }
     if (length(df$bars) && family$family == "tweedie") stop("random effects in 'dispformula' are not available for the tweedie family", call. = FALSE)
     if (!is.null(ziformula) && (family$family %in% c("gaussian", "t", "cumulative", "tweedie")))
@@ -233,7 +261,7 @@ turboglmm <- function(formula, data = NULL, family = stats::gaussian(), ziformul
     if ((length(all.vars(dispformula)) || length(df$bars)) && !isTRUE(family_table[[family$family]]$disp))
         stop(sprintf("the %s family has no dispersion parameter, so 'dispformula' cannot be used", family$family), call. = FALSE)
     if (isTRUE(family_table[[family$family]]$disp) && !known && !length(df$bars) && !length(all.vars(dispformula)) && attr(stats::terms(dispformula), "intercept") == 0L)
-        stop("'dispformula = ~ 0' needs known values of the dispersion, for example ~ 0 + offset(log(v)) with the variances v of the observations. For a Gaussian model whose residuals follow ar1() or another structure, use the argument 'correlation'", call. = FALSE)
+        stop("'dispformula = ~ 0' needs known values of the dispersion, for example ~ 0 + offset(log(v)) with the variances v of the observations, or ~ 0 + offset(log(2)) for a dispersion parameter of 2. For a Gaussian model whose residuals follow ar1() or another structure, use the argument 'correlation'", call. = FALSE)
     rescor <- parse_correlation(correlation)
     if (!is.null(rescor) && (family$family != "gaussian" || family$link != "identity")) stop("'correlation' is available only for Gaussian models with the identity link; for other models use a random effect in the main formula such as exp(time | id)", call. = FALSE)
     if (!is.null(rescor) && length(df$bars)) stop("'correlation' cannot be combined with random effects in 'dispformula'", call. = FALSE)
@@ -244,14 +272,17 @@ turboglmm <- function(formula, data = NULL, family = stats::gaussian(), ziformul
 
     if (is.data.frame(data)) pf <- expand_dot(pf, data)
     pf$bars <- c(pf$bars, zf$bars, df$bars)
+    mats <- matrix_terms(pf$fixed, data); own <- without_terms(pf$fixed, names(mats)) # sparse matrices in the formula are not part of model.frame()
     mfc <- cl[c(1L, match(c("data", "subset", "weights", "offset", "na.action"), names(cl), 0L))]
     mfc[[1L]] <- quote(stats::model.frame)
-    mfc$formula <- frame_formula(pf$fixed, pf$bars, c(list(zf$fixed, df$fixed, correlation_vars(rescor)), lapply(sm$smooths, function(e) as.call(list(as.name("~"), e)))), data)
+    mfc$formula <- frame_formula(own, pf$bars, c(list(zf$fixed, df$fixed, correlation_vars(rescor)), lapply(sm$smooths, function(e) as.call(list(as.name("~"), e)))), data)
     frame <- complete_frame(mfc, parent.frame(), is.null(cl$na.action) && is.null(attr(data, "na.action")))
     if (nrow(frame) == 0L) stop("no complete observations", call. = FALSE)
+    if (length(mats)) frame <- add_matrices(frame, mats, mfc, parent.frame())
+    if (known) { df$fixed <- fix_offsets(df$fixed, names(frame), data); dispformula <- fix_offsets(dispformula, names(frame), data) }
 
     spec <- list(fixed = pf$fixed, bars = pf$bars, ziformula = ziformula, dispformula = dispformula, zi_fixed = zf$fixed, disp_fixed = df$fixed, contrasts = contrasts, smooths = sm$smooths,
-                 cov = cov, correlation = rescor, prior = check_prior(prior), family = family)
+                 cov = cov, correlation = rescor, prior = check_prior(prior), family = family, sparse = control$sparse_x)
     if (is.null(REML)) REML <- family$family == "gaussian" && family$link == "identity"
     M <- build_model(spec, frame)
     if (isTRUE(control$setup_only)) return(list(M = M, spec = spec, frame = frame, call = cl, formula = formula, REML = REML, nAGQ = nAGQ, control = control)) # for turboglmm_many()
@@ -287,7 +318,7 @@ frame_response <- function(frame) {
     if (is.numeric(y) && is.null(dim(y)) && !is.object(y)) y else stats::model.response(frame, "any")
 }
 
-sub_design <- function(f, frame, contrasts = NULL) {
+sub_design <- function(f, frame, contrasts = NULL, sparse = FALSE) {
     tt <- stats::delete.response(stats::terms(f))
     if (length(all.vars(tt)) == 0L) {
         k <- attr(tt, "intercept")
@@ -297,14 +328,15 @@ sub_design <- function(f, frame, contrasts = NULL) {
     tt <- attr(mf, "terms")
     one <- vapply(mf, function(v) (is.factor(v) || is.character(v)) && length(unique(v)) < 2L, TRUE)
     if (any(one)) stop("the covariate '", names(mf)[one][1L], "' has the same value in all rows used", call. = FALSE)
-    X <- stats::model.matrix(tt, mf, contrasts.arg = contrasts[names(contrasts) %in% names(mf)])
-    if (any(!is.finite(X))) stop("non-finite values in the design matrix, in: ", paste(colnames(X)[colSums(!is.finite(X)) > 0], collapse = ", "), call. = FALSE)
+    X <- design_matrix(tt, mf, contrasts[names(contrasts) %in% names(mf)], sparse)
+    if (is_sparse(X)) { if (!all(is.finite(X@x))) stop("non-finite values in the design matrix", call. = FALSE) }
+    else if (any(!is.finite(X))) stop("non-finite values in the design matrix, in: ", paste(colnames(X)[colSums(!is.finite(X)) > 0], collapse = ", "), call. = FALSE)
     list(X = X, terms = tt, xlev = stats::.getXlevels(tt, mf), contrasts = attr(X, "contrasts"), offset = stats::model.offset(mf))
 }
 
 # Turns the specification and a model frame into designs and engine input.
 build_model <- function(spec, frame) {
-    fx <- sub_design(spec$fixed, frame, spec$contrasts)
+    fx <- fixed_design(spec, frame)
     n <- nrow(frame)
     off <- rep(0, n)
     for (o in list(frame[["(offset)"]], fx$offset)) if (!is.null(o)) off <- off + as.numeric(o)
@@ -312,11 +344,11 @@ build_model <- function(spec, frame) {
     check_support(resp, spec$family$family, !is.null(spec$ziformula))
     if (spec$family$family %in% c("gaussian", "t") && n > 1L && all(resp$y == resp$y[1L]) && all(off == off[1L])) stop("the response has the same value in all rows used", call. = FALSE)
     zi <- if (is.null(spec$ziformula)) NULL else sub_design(spec$zi_fixed, frame)
-    dp <- sub_design(spec$disp_fixed, frame); resp <- known_dispersion(resp, dp)
+    dp <- disp_design(spec$disp_fixed, frame, spec$family); resp <- known_dispersion(resp, dp)
     terms <- make_terms(spec$bars, frame, spec$cov); smooths <- NULL
     if (length(spec$smooths)) {
         sm <- build_smooths(spec$smooths, frame, environment(spec$fixed)); smooths <- sm$parts; terms <- c(terms, sm$terms)
-        if (!is.null(sm$X)) { a <- attributes(fx$X); fx$X <- cbind(fx$X, sm$X); attr(fx$X, "assign") <- c(a$assign, rep(-1L, ncol(sm$X))); attr(fx$X, "contrasts") <- a$contrasts }
+        if (!is.null(sm$X)) { fx$X <- dense_x(fx$X); a <- attributes(fx$X); fx$X <- cbind(fx$X, sm$X); attr(fx$X, "assign") <- c(a$assign, rep(-1L, ncol(sm$X))); attr(fx$X, "contrasts") <- a$contrasts }
     }
     if (!is.null(spec$correlation) && any(vapply(terms, is_position, TRUE))) stop("random effects at positions, such as exp(time | id), cannot be combined with 'correlation'", call. = FALSE)
     for (t in terms) if (!t$known && !is_smooth(t) && !is_position(t)) {
@@ -324,6 +356,7 @@ build_model <- function(spec, frame) {
         if (term_part(t) == "cond" && ncol(dp$X) && nlevels(t$f) * t$k >= n && spec$family$family %in% c("gaussian", "t", "Gamma", "inverse.gaussian", "lognormal") && nlevels(t$f) >= n)
             stop(sprintf("the grouping factor '%s' has a level for every observation, so its variance cannot be separated from the residual variance", t$name), call. = FALSE)
     }
+    if (is_sparse(fx$X) && needs_dense(spec, terms)) fx$X <- dense_x(fx$X)
     E <- engine_data(resp, off, fx$X, dp$X, if (is.null(zi)) NULL else zi$X, terms, spec$family, spec$prior,
                      if (!is.null(spec$correlation)) function(lev) make_correlation(spec$correlation, frame, terms, lev), nested = !is.null(spec$survey))
     if (!is.null(spec$survey)) E <- add_survey_weights(E, spec$survey)
@@ -354,6 +387,9 @@ fit_model <- function(M, spec, frame, call, formula, REML, nAGQ, start, control)
     msgs <- character()
     dropped <- setdiff(seq_along(M$xnames), M$ox$keep)
     if (length(dropped)) message("fixed-effect columns dropped because they are linear combinations of others: ", paste(M$xnames[dropped], collapse = ", "))
+    if (control$separation == "penalize" && is_binomial(name) && !REML && !several && !isTRUE(spec$prior$soft) && !isTRUE(spec$prior$beta_prec > 0) && is.null(spec$survey) && known_separation(M, spec$family$link)) {
+        message(separation_note); spec$prior$soft <- TRUE; start <- NULL # a fit without the penalty would be discarded
+    }
     if (isTRUE(spec$prior$soft)) {
         if (!is_binomial(name)) stop("the penalty 'soft' is available only for binary and binomial responses", call. = FALSE)
         if (REML) stop("the penalty 'soft' cannot be combined with REML", call. = FALSE)
@@ -466,7 +502,7 @@ fit_model <- function(M, spec, frame, call, formula, REML, nAGQ, start, control)
             try_agq <- function(r, newton) tryCatch(agq_fit(r, first, newton), error = function(e) NULL)
             two <- Filter(Negate(is.null), list(try_agq(r, FALSE), try_agq(list(psi = c(s$beta, if (reduced) others[[length(others)]] else moderate_theta(M, 0.5), s$aux), converged = FALSE), FALSE))); tries <- tries + 1L
             r2 <- if (length(two)) try_agq(two[[which.min(vapply(two, `[[`, 0, "value"))]], TRUE); if (!is.null(r2) && all(is.finite(r2$psi))) { r <- r2; nAGQ <- first; first <- first + 1L } }
-        settled <- function(k) { check <- agq_shift(ptr, r$psi, r$hessian, k); saddle <<- check$saddle; agq_change <<- max(abs(check$shift)); !is.finite(agq_change) || (agq_change < 0.05 && !check$saddle) }
+        settled <- function(k) { check <- agq_shift(ptr, r$psi, r$hessian, k, ncol(M$ox$B)); saddle <<- check$saddle; agq_change <<- max(abs(check$shift)); !is.finite(agq_change) || (agq_change < 0.05 && !check$saddle) }
         ladder <- if (!several) seq(first, last, by = 3L) else if (M$factors[[1L]]$K == 3L) c(7L, 10L, 13L) else c(10L, 15L, 21L, 31L)
         for (k in ladder[ladder >= first]) {
             if (isTRUE(r$converged) && settled(k)) {
@@ -491,8 +527,7 @@ fit_model <- function(M, spec, frame, call, formula, REML, nAGQ, start, control)
     }
     sep <- separation(out)
     if (sep && control$separation == "penalize" && !REML && !several && is_binomial(name)) {
-        message("separation: some estimates are infinite or nearly so. The model was fitted with a mild penalty that keeps them finite; ",
-                "see turboglmm_prior(). Use control = turboglmm_control(separation = \"warn\") to turn this off.")
+        message(separation_note)
         spec$prior$soft <- TRUE
         return(fit_model(M, spec, frame, call, formula, REML, if (asked_auto) "auto" else nAGQ0, NULL, control))
     }
@@ -529,7 +564,7 @@ refit_points <- function(object, k) {
 
 # Change in the estimates, in standard errors, that one Newton step towards the
 # maximum of the k-point quadrature likelihood would make.
-agq_shift <- function(ptr, psi, H, k) {
+agq_shift <- function(ptr, psi, H, k, p = 0L) { # p: number of fixed effects
     gh <- gauss_hermite(k); lw <- log(gh$weight)
     f <- function(x, g = FALSE) engine_agq_value_cpp(ptr, x, gh$node, lw, g)
     f0 <- f(psi, TRUE); V <- safe_inverse(H); se <- sqrt(diag(V)); step <- -as.numeric(V %*% attr(f0, "gradient"))
@@ -537,7 +572,7 @@ agq_shift <- function(ptr, psi, H, k) {
     # symmetry whatever the approximation, and only the curvature shows that the
     # point is not a maximum of the more accurate likelihood.
     saddle <- FALSE
-    for (j in which(abs(psi) < 1e-3 * se)) { e <- replace(numeric(length(psi)), j, 0.1 * se[j]); saddle <- saddle || isTRUE(f(psi + e) - 2 * f0 + f(psi - e) < -1e-4) }
+    for (j in setdiff(which(abs(psi) < 1e-3 * se), seq_len(p))) { e <- replace(numeric(length(psi)), j, 0.1 * se[j]); saddle <- saddle || isTRUE(f(psi + e) - 2 * f0 + f(psi - e) < -1e-4) }
     list(saddle = saddle, step = step, shift = step / se)
 }
 approx_shift <- function(objective, psi, H) {
@@ -586,6 +621,17 @@ moderate_theta <- function(M, sd0) {
 # categorical response by a covariate or by the groups, or a covariate pattern in which
 # every count is zero. The internal columns have unit mean square, so a standard error above
 # 100 there means that the likelihood is flat in some direction of the predictor.
+separation_note <- "separation: some estimates are infinite or nearly so. The model was fitted with a mild penalty that keeps them finite; see turboglmm_prior(). Use control = turboglmm_control(separation = \"warn\") to turn this off."
+# TRUE if a column of the design without negative values is positive only in rows whose responses are all 0 or all 1. The likelihood
+# then increases without limit in the coefficient of this column. An example is a level of a factor without events.
+known_separation <- function(M, link) {
+    if (!link %in% c("logit", "probit", "cloglog", "cauchit")) return(FALSE)
+    X <- M$fx$X; keep <- match(M$xnames[M$ox$keep], colnames(X)); keep <- keep[!is.na(keep) & colnames(X)[keep] != "(Intercept)"]; if (!length(keep)) return(FALSE)
+    use <- M$resp$wt > 0 & M$resp$size > 0; y <- ifelse(use, M$resp$y, 0); z <- ifelse(use, M$resp$size - M$resp$y, 0)
+    if (!any(y > 0) || !any(z > 0)) return(FALSE)
+    s <- function(v) t_times(X, v)[keep]; low <- if (is_sparse(X)) { r <- rep(0, ncol(X)); neg <- X@x < 0; if (any(neg)) r[unique(rep.int(seq_len(ncol(X)), diff(X@p))[neg])] <- -1; r[keep] } else apply(X[, keep, drop = FALSE], 2L, min)
+    ok <- low >= 0 & s(as.numeric(use)) > 0; any(ok & (s(y) == 0 | s(z) == 0))
+}
 separation <- function(object) {
     name <- object$family$family; b <- object$internal$beta; eta <- object$linear.predictors
     categorical <- is_binomial(name) || name == "cumulative"
@@ -620,7 +666,7 @@ warm_start <- function(start, s, M) {
     if (length(it$aux) == length(s$aux) && identical(names(start$aux$cuts), if (isTRUE(M$data$family$bounds > 0L)) c("lower", "upper")[bitwAnd(M$data$family$bounds, 1:2) > 0L] else names(start$aux$cuts))) s$aux <- it$aux
     if (length(it$beta) == length(s$beta)) {
         # same column space or not, start from the closest linear predictor
-        s$beta <- if (identical(dim(it$B), dim(M$ox$B)) && isTRUE(all.equal(it$B, M$ox$B))) it$beta else s$beta
+        s$beta <- if (identical(dim(it$B), dim(M$ox$B)) && identical(is_sparse(it$B), is_sparse(M$ox$B)) && isTRUE(all.equal(it$B, M$ox$B))) it$beta else s$beta
     }
     s
 }
@@ -802,6 +848,10 @@ safe_inverse <- function(H) {
     if (!length(H)) return(H)
     d <- sqrt(pmax(abs(diag(H)), 1e-300)); R <- H / tcrossprod(d)
     if (any(!is.finite(R))) return(matrix(NA_real_, nrow(H), ncol(H))) # only for fits that failed
+    if (nrow(H) > 60L) { # much faster than the decomposition below; the limit for small eigenvalues is 1e-9 there
+        V <- positive_inverse_cpp(R, 1e-9); if (!length(V)) V <- positive_inverse_cpp(R + diag(1e-9, nrow(R)), 5e-10)
+        if (length(V)) return(V / tcrossprod(d))
+    }
     e <- eigen(R, symmetric = TRUE)
     (e$vectors %*% (t(e$vectors) / pmax(e$values, 1e-9))) / tcrossprod(d)
 }
@@ -821,7 +871,7 @@ make_fit <- function(M, spec, frame, call, formula, REML, nAGQ, r, ptr, control,
         # The gradient is not zero here, so the parameterization matters. The paper uses the
         # logarithms of the standard deviations t; d2/d(log t)2 = t^2 (H + g / t).
         k <- p + sd_index(M); H0[cbind(k, k)] <- H0[cbind(k, k)] + g0[k] / r$psi[k]
-        if (all(is.finite(H0)) && all(diag(H0) > 0) && min(eigen(H0 / sqrt(tcrossprod(diag(H0))), TRUE, TRUE)$values) > 1e-8) H <- H0
+        if (all(is.finite(H0)) && all(diag(H0) > 0) && (if (nrow(H0) > 60L) length(positive_inverse_cpp(H0 / sqrt(tcrossprod(diag(H0))), 1e-8)) > 0L else min(eigen(H0 / sqrt(tcrossprod(diag(H0))), TRUE, TRUE)$values) > 1e-8)) H <- H0
     }
     Vfull <- matrix(NA_real_, p + nt + na, p + nt + na); flat <- integer()
     if (length(H) && control$hessian) {
@@ -840,7 +890,7 @@ make_fit <- function(M, spec, frame, call, formula, REML, nAGQ, r, ptr, control,
     beta[keep] <- as.numeric(B %*% beta_i)
     Tm <- matrix(0, 0, p + nt + na); tn <- character()
     add <- function(m, cols, nm) { x <- matrix(0, nrow(m), p + nt + na); x[, cols] <- m; Tm <<- rbind(Tm, x); tn <<- c(tn, nm) }
-    if (p) add(B, seq_len(p), xn[keep])
+    wide <- is_sparse(B); if (wide) { Tm <- column_storage(cbind(B, Matrix::Matrix(0, p, nt + na, sparse = TRUE))); tn <- xn[keep] } else if (p) add(B, seq_len(p), xn[keep])
     part <- rep("cond", p)
     aux_out <- list()
     if (f$disp) {
@@ -859,7 +909,7 @@ make_fit <- function(M, spec, frame, call, formula, REML, nAGQ, r, ptr, control,
         lv <- M$resp$levels; nm <- paste(lv[-(K + 1L)], lv[-1L], sep = "|")
         aux_out$cuts <- stats::setNames(cuts + shift, nm)
         x <- matrix(0, K, p + nt + na); x[, p + nt + seq_len(K)] <- J
-        if (p) x[, seq_len(p)] <- rep(as.numeric(M$center[keep] %*% B), each = K)
+        if (p && !wide) x[, seq_len(p)] <- rep(as.numeric(M$center[keep] %*% B), each = K)
         Tm <- rbind(Tm, x); tn <- c(tn, nm); part <- c(part, rep("threshold", K))
     }
     if (isTRUE(f$bounds > 0L)) { # cutpoints of ordered beta: c1 and c1 + exp(.)
@@ -867,7 +917,11 @@ make_fit <- function(M, spec, frame, call, formula, REML, nAGQ, r, ptr, control,
         nm <- c("lower", "upper")[bitwAnd(f$bounds, 1:2) > 0L]; aux_out$cuts <- stats::setNames(if (length(g) == 2L) c(g[1L], g[1L] + exp(g[2L])) else g, nm)
         add(J, p + nt + ai$cuts, nm); part <- c(part, rep("threshold", length(g)))
     }
-    lin_V <- function(Tm, V) { bad <- is.na(diag(V)); V[is.na(V)] <- 0; out <- Tm %*% V %*% t(Tm); b <- rowSums(abs(Tm[, bad, drop = FALSE])) > 0; out[b, ] <- NA; out[, b] <- NA; out }
+    lin_V <- function(Tm, V) { # elements that depend on a variance without a value are missing
+        if (!is_sparse(Tm)) Tm <- as.matrix(Tm); bad <- is.na(diag(V)); V[is.na(V)] <- 0; out <- sandwich(Tm, V)
+        if (any(bad)) { b <- Matrix::rowSums(abs(Tm[, bad, drop = FALSE])) > 0; out[b, ] <- NA; out[, b] <- NA }
+        out
+    }
     V <- lin_V(Tm, Vfull); dimnames(V) <- list(tn, tn)
     # covariance matrices of the random effects
     S <- term_cov(M, pp$theta); names(S) <- vapply(M$terms, `[[`, "", "name")
@@ -896,7 +950,7 @@ make_fit <- function(M, spec, frame, call, formula, REML, nAGQ, r, ptr, control,
         fit = list(converged = isTRUE(r$converged), remaining = r$decrement, min_curvature = r$mineig, flat = r$flat, iterations = r$iterations,
                    evaluations = r$evaluations, factorizations = r$factorizations, starts = tries, sparse = r$sparse, iterative = isTRUE(r$iterative), probes = r$probes, mc_ratio = r$mc_ratio, mc_loglik = r$mc_loglik, mc_draws = r$mc_draws),
         internal = list(map = Tm, psi = r$psi, beta = beta_i, theta = pp$theta, aux = pp$aux, u = st$u, V = Vfull, B = B, hessian = if (length(H)) r$hessian, rotation = M$rotation),
-        xterms = M$fx$terms, xlevels = M$fx$xlev, contrasts = M$fx$contrasts, control = control,
+        xterms = if (is.null(M$fx$own_terms)) M$fx$terms else M$fx$own_terms, xlevels = M$fx$xlev, contrasts = M$fx$contrasts, control = control,
         dropped = setdiff(xn, xn[keep]), na.action = attr(frame, "na.action"),
         cache = list2env(list(ptr = if (!gram) ptr, model = M), parent = emptyenv())), class = "turboglmm") -> out # engine_of() creates the form with rows when a method needs it
     out
@@ -913,6 +967,7 @@ sd_index <- function(M) as.integer(unlist(lapply(seq_along(M$data$terms), functi
 # gradient as an attribute.
 likelihood_hessian <- function(ptr, psi, nAGQ) {
     old <- engine_soft_cpp(ptr, 0); on.exit(engine_soft_cpp(ptr, old)); gh <- gauss_hermite(nAGQ)
+    if (length(e <- engine_hessian_cpp(ptr, psi, gh$node, log(gh$weight), 1e-4 * pmax(1e-2, abs(psi))))) return(structure(e$hessian, gradient = as.numeric(e$gradient)))
     g <- function(x) if (nAGQ > 1L) attr(engine_agq_value_cpp(ptr, x, gh$node, log(gh$weight), TRUE), "gradient")
                      else engine_eval_cpp(ptr, x, FALSE, TRUE, 1e-14)$gradient
     H <- num_jacobian(g, psi)

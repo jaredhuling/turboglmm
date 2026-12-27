@@ -34,9 +34,15 @@ rank_argument <- function(args, env) {
 }
 
 # Terms with a constant as the group, such as exp(x + y | 1), are dropped without a message by
-# splitForm(). The constant is replaced by a name before the call, and restored afterwards.
+# splitForm(). The constant is replaced by a name before the call, and restored afterwards. It also drops
+# calls of functions that share their name with a covariance structure, such as the covariates exp(x) and I(exp(x)).
+# These calls contain no bar, and their function is renamed in the same way.
 mark_constant <- function(e, back = FALSE) {
     if (!is.call(e)) return(e)
+    if (is.name(e[[1L]])) {
+        h <- as.character(e[[1L]])
+        if (back) e[[1L]] <- as.name(sub("^\\.function_", "", h)) else if (h %in% re_specials && !any(c("|", "||") %in% all.names(e))) e[[1L]] <- as.name(paste0(".function_", h))
+    }
     if (identical(e[[1L]], as.name("|")) && length(e) == 3L) { if (!back && is.numeric(e[[3L]])) e[[3L]] <- quote(.one_group) else if (back && identical(e[[3L]], quote(.one_group))) e[[3L]] <- 1 }
     for (i in seq_along(e)[-1L]) if (is.call(e[[i]])) e[[i]] <- mark_constant(e[[i]], back)
     e
@@ -107,6 +113,7 @@ group_factor <- function(group, data, sep = ":") {
 # `use` marks the rows with a positive weight, which determine the columns that can be estimated.
 orthogonalize <- function(X, use = NULL) {
     p <- ncol(X); if (p == 0L) return(list(X = X, B = matrix(0, 0L, 0L), keep = integer()))
+    if (is_sparse(X)) return(scale_columns(X, use))
     full <- X; if (!is.null(use) && !all(use)) X <- X[use, , drop = FALSE]
     n <- nrow(X)
     if (is.double(X)) { r <- orthogonal_columns_cpp(X); if (r$ok) return(list(X = if (nrow(full) == n) r$X else full %*% r$B, B = r$B, keep = seq_len(p))) } # columns far from linearly dependent
@@ -207,6 +214,14 @@ raw_design <- function(t) {
 }
 
 # Response, checked against the family, with errors that say what to do.
+# Removes rounding error from whole numbers. Other values are kept, with a warning: the log likelihoods of counts are
+# defined for them through the gamma function, and their derivatives are linear in the response, as in glm().
+near_whole <- function(y, tol, message) {
+    r <- round(y); d <- abs(y - r); d[!is.finite(d)] <- 0; whole <- d <= tol
+    if (!all(whole)) warning(message, call. = FALSE)
+    ifelse(whole, r, y)
+}
+is_whole <- function(resp) all(resp$y == round(resp$y)) && all(resp$size == round(resp$size))
 make_response <- function(y, w, family) {
     name <- family$family; n <- NROW(y)
     ones <- rep(1, n); w <- if (is.null(w)) ones else as.numeric(w)
@@ -232,29 +247,57 @@ make_response <- function(y, w, family) {
             if (any(y < 0 | y > 1)) stop("a binomial response must be 0/1, a two-level factor, a proportion with 'weights' giving the number of trials, or cbind(successes, failures)", call. = FALSE)
             size <- w; w <- rep(1, n); y <- y * size
         }
-        if (any(abs(y - round(y)) > 1e-6 * pmax(1, size)))
-            stop("the number of successes is not a whole number; for a proportion, pass the number of trials as 'weights'", call. = FALSE)
-        y <- round(y)
+        y <- near_whole(y, 1e-6 * pmax(1, size), "the number of successes is not a whole number in some rows. The binomial log likelihood is evaluated at these values, as in glm(). If the response is a proportion, pass the number of trials as 'weights'")
     } else {
         if (is.factor(y) || is.character(y)) stop(sprintf("the %s family needs a numeric response", name), call. = FALSE)
         if (is.matrix(y) && ncol(y) > 1L) stop("matrix responses are supported only for binomial models", call. = FALSE)
         y <- as.numeric(y)
         if (is_count(name)) {
             if (any(y < 0)) stop(sprintf("the %s family needs a nonnegative response", name), call. = FALSE)
-            if (any(abs(y - round(y)) > 1e-6)) stop(sprintf("the %s family needs whole-number counts; for a rate, model the count and add offset(log(exposure))", name), call. = FALSE)
-            y <- round(y)
+            y <- near_whole(y, 1e-6, sprintf("the response of the %s family is not a whole number in some rows. The log likelihood is evaluated at these values, as in glm(). For a rate, model the count and add offset(log(exposure))", name))
         }
         if (name == "tweedie" && any(y < 0)) stop("the tweedie family needs a nonnegative response", call. = FALSE)
     }
     if (!is.finite(sum(y)) && any(!is.finite(y))) stop("the response has non-finite values", call. = FALSE)
     list(y = as.numeric(y), size = as.numeric(size), wt = w, ncat = ncat, levels = lev)
 }
-# Known dispersions v from offset(log(v)). The dispersion of an observation is phi / wt for these families, so an
-# offset is the same as a division of the prior weight by v, also in the constant of the likelihood.
+# Known dispersions v from offset(log(v)). For the families below, the dispersion of an observation is phi / wt, so an
+# offset is the same as a division of the prior weight by v, also in the constant of the likelihood. For the others,
+# such as the negative binomial, the offset is `known`, which is added to the logarithm of the dispersion.
 weighted_families <- c("gaussian", "Gamma", "inverse.gaussian", "t", "lognormal", "tweedie")
+disp_design <- function(f, frame, family) {
+    tt <- stats::terms(f); k <- attr(tt, "offset"); if (!length(k)) return(sub_design(f, frame))
+    e <- lapply(as.list(attr(tt, "variables"))[-1L][k], `[[`, 2L); rhs <- if (attr(tt, "intercept") == 1L) 1 else 0
+    for (l in attr(tt, "term.labels")) rhs <- call("+", rhs, str2lang(l))
+    d <- sub_design(stats::as.formula(call("~", rhs), env = environment(f)), frame); d$known_terms <- e; o <- eval_offsets(d, frame)
+    if (any(!is.finite(o))) stop("the offset in 'dispformula' has values that are not finite; with offset(log(v)), the variances v must be positive", call. = FALSE)
+    if (family$family %in% weighted_families) d$offset <- o else attr(d$X, "known") <- o
+    d
+}
+# Sum of the offsets of the dispersion model, or 0 without offsets.
+eval_offsets <- function(d, data) {
+    n <- nrow(data); o <- numeric(n)
+    for (e in d$known_terms) { v <- as.numeric(eval(e, data, environment(d$terms))); if (!length(v) %in% c(1L, n)) stop("offset(", deparse1(e), ") in 'dispformula' has ", length(v), " values for ", n, " rows", call. = FALSE); o <- o + v }
+    if (length(d$known_terms)) o else 0
+}
+# Replaces single numbers in the offsets of a formula, such as theta in offset(log(theta)), by their values, so that a fit does
+# not change when the variable is changed later.
+fix_offsets <- function(f, columns, data) {
+    env <- environment(f)
+    value <- function(e) {
+        if (is.name(e)) { v <- as.character(e); if (nzchar(v) && !v %in% columns && is.numeric(x <- find_var(v, data, env)) && length(x) == 1L) return(as.numeric(x)); return(e) }
+        if (is.call(e)) for (i in seq_along(e)[-1L]) e[[i]] <- value(e[[i]])
+        e
+    }
+    walk <- function(e) { if (!is.call(e)) return(e); if (identical(e[[1L]], as.name("offset"))) return(value(e)); for (i in seq_along(e)[-1L]) e[[i]] <- walk(e[[i]]); e }
+    f[[length(f)]] <- walk(f[[length(f)]]); f
+}
+# Logarithm of the dispersion without random effects, for coefficients `a` and a design `X` that may have a known part.
+log_dispersion <- function(X, a) {
+    r <- if (length(a)) as.numeric(X[, names(a), drop = FALSE] %*% a) else numeric(nrow(X)); k <- attr(X, "known"); if (is.null(k)) r else r + k
+}
 known_dispersion <- function(resp, dp) {
     if (is.null(dp$offset)) return(resp)
-    if (any(!is.finite(dp$offset))) stop("the offset in 'dispformula' has values that are not finite; with offset(log(v)), the variances v must be positive", call. = FALSE)
     resp$wt <- resp$wt * exp(-as.numeric(dp$offset)); resp
 }
 # Rows that contribute to the likelihood. As in glm(), only these count as observations.
@@ -288,7 +331,7 @@ engine_data <- function(resp, offset, X, Xdisp, Xzi, terms, family, prior, corre
     center <- NULL
     if (ordinal) {
         X <- X[, colnames(X) != "(Intercept)", drop = FALSE]
-        center <- colMeans(if (all_used) X else X[use, , drop = FALSE]); X <- sweep(X, 2L, center)
+        if (is_sparse(X)) center <- rep(0, ncol(X)) else { center <- colMeans(if (all_used) X else X[use, , drop = FALSE]); X <- sweep(X, 2L, center) }
     }
     ox <- orthogonalize(X, use)
     od <- orthogonalize(Xdisp, use); oz <- if (is.null(Xzi)) NULL else orthogonalize(Xzi, use)
@@ -316,7 +359,7 @@ engine_data <- function(resp, offset, X, Xdisp, Xzi, terms, family, prior, corre
     # correlated residuals also need the rows of a group together, in the order of their positions
     rescor <- if (is.null(correlation)) NULL else correlation(if (length(factors)) factors[[1L]]$lev else rep(1L, n))
     if (!is.null(rescor)) { perm <- rescor$order; rescor$order <- NULL; sorted <- FALSE }
-    rows <- if (sorted) function(x) x else function(x) if (is.matrix(x)) x[perm, , drop = FALSE] else x[perm] # the rows in the order of the first factor
+    rows <- if (sorted) function(x) x else function(x) if (length(dim(x)) == 2L) x[perm, , drop = FALSE] else x[perm] # the rows in the order of the first factor
     tpos <- vector("list", length(terms)); zpos <- integer(length(terms)) # columns before the term, among the internal random effects and in the design
     fac <- lapply(seq_along(factors), function(f) {
         col <- zcol <- 0L; Zs <- list(); part <- integer()
@@ -331,8 +374,8 @@ engine_data <- function(resp, offset, X, Xdisp, Xzi, terms, family, prior, corre
     disp <- isTRUE(tab$disp)
     pen <- as.numeric(prior$beta_prec) > 0
     data <- list(y = rows(resp$y), size = rows(resp$size), wt = rows(resp$wt), offset = rows(offset),
-                 X = unname(rows(ox$X)),
-                 logdet_x = if (ncol(ox$B)) sum(log(abs(diag(ox$B)))) else 0,
+                 X = if (is_sparse(ox$X)) column_storage(rows(ox$X)) else unname(rows(ox$X)),
+                 logdet_x = if (ncol(ox$B)) sum(log(abs(if (is_sparse(ox$X)) ox$scale else diag(ox$B)))) else 0,
                  family = list(code = tab$code, link_code = link_codes[[family$link]], disp = disp, shape = isTRUE(tab$shape), zi = zi, ncat = resp$ncat, bounds = bounds_in(resp$y, name)),
                  Xdisp = if (disp) unname(rows(od$X)) else matrix(0, 0L, 0L),
                  Xzi = if (zi) unname(rows(oz$X)) else matrix(0, 0L, 0L),
@@ -340,6 +383,7 @@ engine_data <- function(resp, offset, X, Xdisp, Xzi, terms, family, prior, corre
                  factors = fac, parts = c(disp = 0L, zi = 2L)[parts],
                  terms = lapply(seq_along(terms), function(i) c(if (is_position(terms[[i]])) { e <- terms[[i]]$engine; e$pos <- as.integer(e$pos[perm]); e$pattern <- as.integer(e$pattern); e }, list(type = cov_codes[[if (is_position(terms[[i]])) "position" else terms[[i]]$type]], k = terms[[i]]$k,
                                 factor = tpos[[i]][1L] - 1L, col = as.integer(tpos[[i]][2L]), zcol = zpos[i], extra = unname(terms[[i]]$extra)))))
+    if (disp && !is.null(k <- attr(Xdisp, "known"))) data$disp_known <- rows(k)
     # the intercept direction is not penalized
     if (pen && "(Intercept)" %in% colnames(X)[ox$keep]) data$beta_pen[match("(Intercept)", colnames(X)[ox$keep])] <- 0
     npar <- vapply(data$terms, function(t) cov_npar_cpp(t$type, t$k, t$extra), 1L)
@@ -354,7 +398,7 @@ engine_data <- function(resp, offset, X, Xdisp, Xzi, terms, family, prior, corre
 sort_model <- function(M) {
     if (is.null(M$data$unsorted)) return(M)
     M$data$unsorted <- NULL; M$sorted <- FALSE; M$perm <- perm <- order(M$factors[[1L]]$lev)
-    for (v in c("y", "size", "wt", "offset")) M$data[[v]] <- M$data[[v]][perm]
+    for (v in c("y", "size", "wt", "offset", if (!is.null(M$data$disp_known)) "disp_known")) M$data[[v]] <- M$data[[v]][perm]
     for (v in c("X", "Xdisp", "Xzi")) if (nrow(M$data[[v]]) == length(perm)) M$data[[v]] <- M$data[[v]][perm, , drop = FALSE]
     for (f in seq_along(M$data$factors)) { M$data$factors[[f]]$Z <- M$data$factors[[f]]$Z[perm, , drop = FALSE]; M$data$factors[[f]]$lev <- M$data$factors[[f]]$lev[perm] }
     M
@@ -417,7 +461,7 @@ start_values <- function(resp, offset, E, family, gram = NULL) {
         s <- gram_start_cpp(gram); v <- if (ncol(E$od$X)) 0.6 * min(max(s$variance, 1e-10), 1e10) else 1
         return(start_theta(E, s$beta, if (ncol(E$od$X)) log(v) * d$Xdisp[1L] else numeric(), score_sds(s$U, s$I, v), n))
     }
-    if (n > 2L * limit && family$family != "cumulative") {
+    if (n > 2L * limit && !is_sparse(E$ox$X) && family$family != "cumulative") {
         # Large data: use every row of a subset of the levels of the first factor.
         # Starting values affect the number of iterations, not the solution.
         f <- if (length(E$factors)) E$factors[[1L]] else NULL
@@ -458,16 +502,18 @@ start_values <- function(resp, offset, E, family, gram = NULL) {
         ww <- if (base == "prob") resp$size else resp$wt
         keep <- pos & ww > 0
         # a plain GLM from fastglm; its failure is not a failure of the mixed model
-        fit <- tryCatch(suppressWarnings(fastglm::fastglmPure(X[keep, , drop = FALSE], yy[keep], family = fam0,
+        b <- if (is_sparse(X)) tryCatch(sparse_start(column_storage(X[keep, , drop = FALSE]), yy[keep], ww[keep], offset[keep], fam0), error = function(e) NULL)
+        fit <- if (!is_sparse(X)) tryCatch(suppressWarnings(fastglm::fastglmPure(X[keep, , drop = FALSE], yy[keep], family = fam0,
                                           weights = ww[keep], offset = offset[keep], method = 2L, maxit = 30L)), error = function(e) NULL)
-        b <- if (is.null(fit)) NA else as.numeric(fit$coefficients)
+        if (!is.null(fit)) b <- as.numeric(fit$coefficients)
+        if (is.null(b)) b <- NA
         if (length(b) != p || any(!is.finite(b)) || max(abs(b)) > 50) {
             z <- tryCatch(lin(switch(base, count = y + 0.5, prob = (y + 0.5) / (resp$size + 1), positive = y, real = if (family$link == "identity") y else pmax(y, 0.1 * mean(abs(y))))), error = function(e) y)
             z[!is.finite(z)] <- stats::median(z[is.finite(z)])
-            b <- as.numeric(crossprod(X, z - offset)) / n
+            b <- if (is_sparse(X)) weighted_solve_cpp(X, rep(1, n), z - offset) else as.numeric(crossprod(X, z - offset)) / n
         }
-        if (family$link == "1/mu^2") b <- as.numeric(crossprod(X, 1 / pmax(y, 1e-8)^2)) / n
-        if (name == "binomial" && family$link == "log") { b[] <- 0; b <- as.numeric(crossprod(X, rep(log(max(1e-4, min(0.5, sum(y) / sum(resp$size)))), n))) / n }
+        if (family$link == "1/mu^2") b <- if (is_sparse(X)) weighted_solve_cpp(X, rep(1, n), 1 / pmax(y, 1e-8)^2) else as.numeric(crossprod(X, 1 / pmax(y, 1e-8)^2)) / n
+        if (name == "binomial" && family$link == "log") { l0 <- rep(log(max(1e-4, min(0.5, sum(y) / sum(resp$size)))), n); b <- if (is_sparse(X)) weighted_solve_cpp(X, rep(1, n), l0) else as.numeric(crossprod(X, l0)) / n }
         beta <- b; eta <- offset + as.numeric(X %*% b)
     }
     mu <- if (base == "ordinal") NULL else family$linkinv(eta)
@@ -480,9 +526,10 @@ start_values <- function(resp, offset, E, family, gram = NULL) {
                     beta = , ordbeta = max(1, mean(m * (1 - m)) / mean(r2) - 1), betabinomial = 5, tweedie = mean(r2 / m^1.5),
                     nbinom1 = , truncated_nbinom1 = max(0.2, mean(r2 / m) - 1), max(0.5, min(50, sum(m^2) / max(sum(r2 - m), 1e-3 * sum(m^2)))))
         v <- min(max(v, 1e-10), 1e10); if (!ncol(E$od$X)) v <- 1 # known dispersions
+        kn <- attr(E$dp$X, "known"); if (is.null(kn)) kn <- 0
         if (name %in% c("gaussian", "t", "Gamma", "inverse.gaussian", "lognormal", "tweedie")) v <- 0.6 * v
         pscale <- v
-        a <- numeric(ncol(E$od$X)); a <- as.numeric(crossprod(E$od$X, rep(log(v), n))) / n
+        a <- as.numeric(crossprod(E$od$X, rep(log(v), n) - kn)) / n
         aux <- c(aux, a)
     }
     if (d$family$shape) aux <- c(aux, if (name == "t") log(6) else 0)
@@ -503,7 +550,7 @@ start_values <- function(resp, offset, E, family, gram = NULL) {
     sds <- rep(0.5, length(E$factors))
     if (base != "ordinal") {
         ev <- family_eval_cpp(E$data$family, resp$y, resp$size, resp$wt, eta,
-                              if (d$family$disp) rep(log(pscale), n) else rep(0, n), rep(if (d$family$shape) aux[ncol(E$od$X) + 1L] else c12[1L], n),
+                              if (!d$family$disp) rep(0, n) else if (ncol(E$od$X)) rep(log(pscale), n) else log(pscale) + rep_len(kn, n), rep(if (d$family$shape) aux[ncol(E$od$X) + 1L] else c12[1L], n),
                               rep(if (d$family$zi) stats::qlogis(p0) else c12[2L], n), TRUE)
         s <- ev$deriv[, 1L]; w <- pmax(ev$deriv[, 2L], 0); ok <- is.finite(s) & is.finite(w); s[!ok] <- 0; w[!ok] <- 0
         unit <- 1 / sqrt(max(stats::median(w[w > 0]), 1e-12))

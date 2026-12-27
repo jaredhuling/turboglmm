@@ -2,14 +2,23 @@
 % Please edit documentation in R/methods.R
 \name{refit_response}
 \alias{refit_response}
-\title{Refit a model to a new response}
+\title{Refit a model to a new response or with new weights}
 \usage{
-refit_response(object, newresp, hessian = object$control$hessian)
+refit_response(
+  object,
+  newresp = NULL,
+  newweights = NULL,
+  hessian = object$control$hessian
+)
 }
 \arguments{
 \item{object}{A fitted model.}
 
-\item{newresp}{New response, in the form used in the original fit.}
+\item{newresp}{New response, in the form used in the original fit. The default is the response of \code{object}.}
+
+\item{newweights}{New prior weights, with the meaning of the argument \code{weights} of \code{\link[=turboglmm]{turboglmm()}}. The default is the weights of
+\code{object}. For a binomial model whose response is a proportion, these are the numbers of trials.
+Both \code{newresp} and \code{newweights} have one value for each row used in the original fit, that is, for each row of \code{model.frame(object)}.}
 
 \item{hessian}{If \code{TRUE}, the exact Hessian is computed, which standard errors require.}
 }
@@ -17,5 +26,14 @@ refit_response(object, newresp, hessian = object$control$hessian)
 A fitted model.
 }
 \description{
-Refit a model to a new response
+The model is fitted again with the same design, and the estimates of \code{object} are the starting values. This is faster than a new
+call of \code{\link[=turboglmm]{turboglmm()}} and gives the same estimates. For a fit by \code{turboglmm()}, \code{lme4::refit(object, newresp, newweights)} is equivalent.
+}
+\examples{
+set.seed(1)
+d <- data.frame(id = gl(20, 10), x = rnorm(200))
+d$y <- rpois(200, exp(0.5 * d$x + rnorm(20, 0, 0.5)[d$id]))
+fit <- turboglmm(y ~ x + (1 | id), d, poisson)
+refit_response(fit, simulate(fit, seed = 2)[[1]])
+refit_response(fit, newweights = rep(1:2, 100))
 }

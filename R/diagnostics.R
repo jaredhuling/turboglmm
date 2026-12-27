@@ -102,7 +102,7 @@ hatvalues.turboglmm <- function(model, ...) {
     v <- if (length(M$terms)) {
         Z <- lapply(M$terms, function(t) if (t$known) matrix(1, n, 1L) else t$Z); lev <- lapply(M$terms, term_index)
         newrow_variance(model, X, Z, lev, known = TRUE)
-    } else { V <- vcov.turboglmm(model); rowSums((X %*% V) * X) }
+    } else { V <- vcov.turboglmm(model); row_quad(X, V) }
     f <- M$data$family; cuts <- if (model$family$family == "ordbeta") { k <- c(lower = 0, upper = 0); k[names(model$aux$cuts)] <- model$aux$cuts; k } else c(0, 0)
     if (f$ncat > 0L) stop("leverages are not available for ordinal models", call. = FALSE)
     a1 <- if (length(model$aux$shape)) model$aux$shape else cuts[[1L]]
@@ -143,6 +143,8 @@ print.turboglmm_influence <- function(x, n = 5L, digits = 3L, ...) {
 #' @export
 plot.turboglmm <- function(x, which = 1:3, ...) {
     blue <- "#2a78d6"; gray <- "gray60"; ink <- "gray20"; ordinal <- x$family$family == "cumulative"
+    if (any(which %in% 1:2) && !ordinal && (is_count(x$family$family) || is_binomial(x$family$family)) && !is_whole(row_info(x))) {
+        message("the residuals are not shown, because quantile residuals need whole numbers in the response"); which <- setdiff(which, 1:2) }
     r <- if (any(which %in% 1:2)) with_seed(1L, as.numeric(stats::na.omit(residuals.turboglmm(x, "quantile"))))
     terms <- if (3L %in% which) do.call(c, lapply(which(!x$smooth), function(i) lapply(seq_len(ncol(x$ranef[[i]])), function(k) c(i, k))))
     zero <- vapply(terms, function(t) x$Sigma[[t[1L]]][min(t[2L], nrow(x$Sigma[[t[1L]]])), min(t[2L], nrow(x$Sigma[[t[1L]]]))] < 1e-8 * max(1, mean(x$linear.predictors^2)), TRUE)

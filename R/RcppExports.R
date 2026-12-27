@@ -21,6 +21,18 @@ gram_start_cpp <- function(ptr) {
     .Call(`_turboglmm_gram_start_cpp`, ptr)
 }
 
+independent_columns_cpp <- function(X, scale) {
+    .Call(`_turboglmm_independent_columns_cpp`, X, scale)
+}
+
+positive_inverse_cpp <- function(H, least) {
+    .Call(`_turboglmm_positive_inverse_cpp`, H, least)
+}
+
+weighted_solve_cpp <- function(X, w, z) {
+    .Call(`_turboglmm_weighted_solve_cpp`, X, w, z)
+}
+
 gaussian_eta_cpp <- function(data, beta, u, Lambda) {
     .Call(`_turboglmm_gaussian_eta_cpp`, data, beta, u, Lambda)
 }
@@ -69,6 +81,10 @@ engine_fit_cpp <- function(ptr, theta_aux, beta, prec, reml, hessian, maxit, tol
     .Call(`_turboglmm_engine_fit_cpp`, ptr, theta_aux, beta, prec, reml, hessian, maxit, tol, verbose, skip_stage1, newton_maxit)
 }
 
+engine_hessian_cpp <- function(ptr, psi, node, lweight, step) {
+    .Call(`_turboglmm_engine_hessian_cpp`, ptr, psi, node, lweight, step)
+}
+
 engine_soft_cpp <- function(ptr, value) {
     .Call(`_turboglmm_engine_soft_cpp`, ptr, value)
 }
@@ -105,8 +121,24 @@ engine_correction_cpp <- function(ptr, psi, eps) {
     .Call(`_turboglmm_engine_correction_cpp`, ptr, psi, eps)
 }
 
-engine_newrow_cpp <- function(ptr, Z, lev) {
-    .Call(`_turboglmm_engine_newrow_cpp`, ptr, Z, lev)
+engine_newrow_cpp <- function(ptr, Z, lev, slopes = TRUE) {
+    .Call(`_turboglmm_engine_newrow_cpp`, ptr, Z, lev, slopes)
+}
+
+engine_mean_slopes_cpp <- function(ptr, psi, node, lweight) {
+    .Call(`_turboglmm_engine_mean_slopes_cpp`, ptr, psi, node, lweight)
+}
+
+row_variance_cpp <- function(ptr, Z, lev, X, V, rest, G) {
+    .Call(`_turboglmm_row_variance_cpp`, ptr, Z, lev, X, V, rest, G)
+}
+
+whitening_cpp <- function(V) {
+    .Call(`_turboglmm_whitening_cpp`, V)
+}
+
+row_quad_cpp <- function(L, V) {
+    .Call(`_turboglmm_row_quad_cpp`, L, V)
 }
 
 family_eval_cpp <- function(family, y, size, wt, eta, a0, a1, a2, fast) {
@@ -127,6 +159,10 @@ kernel_cpp <- function(type, u) {
 
 nearest_cpp <- function(x) {
     .Call(`_turboglmm_nearest_cpp`, x)
+}
+
+engine_beta_hessian_cpp <- function(ptr, psi, node, lweight, step = 1e-4) {
+    .Call(`_turboglmm_engine_beta_hessian_cpp`, ptr, psi, node, lweight, step)
 }
 
 kr_matrices_cpp <- function(components, base, directions, X, max_size, nthread, reduce = TRUE) {

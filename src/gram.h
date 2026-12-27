@@ -291,7 +291,8 @@ bool gram_accurate(double s) {
     return true;
 }
 #include "gram_blocks.h"
-bool gram_core(double s, bool solve, bool inM, double nu, int what) { ++nfactor; return gblocks ? gram_blocks(s, solve, inM, nu, what) : gram_full(s, solve, inM, nu, what); }
+#include "gram_sparse.h"
+bool gram_core(double s, bool solve, bool inM, double nu, int what) { ++nfactor; return gsparse ? gram_sparse(s, solve, inM, nu, what) : gblocks ? gram_blocks(s, solve, inM, nu, what) : gram_full(s, solve, inM, nu, what); }
 bool gram_lambda(const double* th) {
     for (auto& g : P.fac) g.Lambda.setZero();
     for (const auto& c : P.terms) { Mat L; if (!c.build(th + c.start, L) || !L.allFinite()) return false; P.fac[c.factor].Lambda.block(c.zcol, c.col, c.k, c.rank()) = L; }

@@ -40,7 +40,7 @@ inflation. Offsets are not available in this formula.}
 \item{dispformula}{One-sided formula for the logarithm of the dispersion parameter,
 which is the residual variance for the Gaussian family. Random effects are
 available for all families with a dispersion parameter except the Tweedie family.
-An offset specifies known values, as in \code{~ 0 + offset(log(v))}; see the section on known residual variances.}
+An offset specifies known values, as in \code{~ 0 + offset(log(v))}; see the section on known residual variances and dispersion parameters.}
 
 \item{weights}{Prior weights. As in \code{\link[stats:glm]{stats::glm()}}, these are numbers of trials
 for a binomial proportion and divide the dispersion for the Gaussian, Gamma,
@@ -247,7 +247,7 @@ For other families, a random effect such as \code{exp(time | id)} in the main fo
 correlation over time. In a Gaussian model, such a term adds to the independent residuals, whereas \code{correlation} replaces them.
 }
 
-\section{Known residual variances}{
+\section{Known residual variances and dispersion parameters}{
 
 In a meta-analysis, each observation is an estimate from one study, and its sampling variance is known. With the
 variances in a variable \code{v}, the argument \code{dispformula = ~ 0 + offset(log(v))} fixes the residual variances at these values. In
@@ -256,7 +256,37 @@ the offset \code{log(v) / 2} there. In such a model, a grouping factor can have 
 is the random-effects model for one estimate per study. With \code{~ 1 + offset(log(v))}, the residual variances are proportional
 to \code{v}, and the factor is estimated. This is the same model as with \code{weights = 1 / v}.
 
-Offsets in \code{dispformula} are available for the families whose dispersion is divided by the prior weights: Gaussian, Gamma, inverse Gaussian, t, lognormal, and Tweedie.
+An offset is available for each family with a dispersion parameter, and it can be a single number. For example,
+\verb{family = nbinom2, dispformula = ~ 0 + offset(log(2))} fits a negative binomial model whose parameter theta equals 2. The family
+\code{MASS::negative.binomial(2)} specifies the same model. A known parameter is not counted by \code{logLik()} and \code{AIC()}.
+}
+
+\section{Responses that are not whole numbers}{
+
+The log likelihoods of the binomial and count families are also defined for responses that are not whole numbers, for example
+when the response is the mean of several simulated data sets or the fitted value of another model. As in \code{\link[stats:glm]{stats::glm()}}, these
+responses are used without rounding, and a warning is given because they often indicate a proportion without its number
+of trials or a rate. The estimates of the mean do not depend on the constant of the log likelihood, which is computed with gamma functions. The
+standard errors assume the variance of the family, which such responses generally do not have. Quantile
+residuals are not available for them.
+}
+
+\section{Many covariates and sparse matrices}{
+
+The design matrix of a factor with many levels consists mostly of zeros. If a factor or an interaction of factors has at least 30 levels and
+at most 10\% of the elements of the design matrix are not zero, only these elements are stored, and the computation uses only the columns that occur in each group. The estimates
+and standard errors are the same as with an ordinary matrix up to the convergence criterion.
+
+A sparse matrix from the Matrix package can be a term of the formula. With such a matrix \code{W}, in the environment of the
+formula or in a data frame after \code{d$W <- W}, the model \code{y ~ x + W + (1 | id)} has one coefficient for each column of \code{W}, with the names that an ordinary matrix would
+yield. For predictions, \code{newdata} must contain a matrix \code{W} with the same columns. Such a matrix cannot be part of an interaction.
+
+All coefficients are estimated by maximum likelihood or restricted maximum likelihood without selection or shrinkage, so the model needs more
+observations than columns. Columns that are linear combinations of preceding columns are omitted, and their coefficients are \code{NA}. The time
+and memory for the covariance matrix of the coefficients increase with the third and second power of their number.
+
+Ordinary matrices are used for \code{\link[=svyglmm]{svyglmm()}}, models with \code{correlation}, \code{rr()}, or terms for positions such as \code{exp()}, models with random effects in
+\code{ziformula} or \code{dispformula}, and the argument \code{beta_sd} of \code{\link[=turboglmm_prior]{turboglmm_prior()}}.
 }
 
 \section{Relation to other packages}{

@@ -55,11 +55,11 @@ cluster_robust <- function(object, cluster = NULL) {
 # Uses R as the covariance matrix of the internal parameters. `robust` describes the clusters; tests use robust$m - 1 degrees of freedom.
 replace_vcov <- function(object, R, robust) {
     M <- engine_of(object)$model; it <- object$internal; p <- length(it$beta); nt <- length(it$theta)
-    nm <- dimnames(object$vcov); object$vcov <- it$map %*% R %*% t(it$map); dimnames(object$vcov) <- nm
+    nm <- dimnames(object$vcov); object$vcov <- sandwich(it$map, R); dimnames(object$vcov) <- nm
     if (nt && !object$REML) {
         J <- num_jacobian(function(t) natural_theta(M, t), it$theta); J[!is.finite(J)] <- 0; k <- p + seq_len(nt)
         nm <- dimnames(object$vcov_varpar); object$vcov_varpar <- J %*% R[k, k, drop = FALSE] %*% t(J); dimnames(object$vcov_varpar) <- nm
-        robust$theta <- R[k, k, drop = FALSE]; robust$cross <- it$map %*% R[, k, drop = FALSE] # for predict()
+        robust$theta <- R[k, k, drop = FALSE]; robust$cross <- as.matrix(it$map %*% R[, k, drop = FALSE]) # for predict()
     }
     object$robust <- robust; object
 }
@@ -115,11 +115,15 @@ coef_df <- function(object, L, ddf = "auto") {
 # number of observations minus the numbers of levels and of the remaining coefficients.
 between_within_df <- function(object, L) {
     M <- engine_of(object)$model; ok <- !is.na(object$coefficients); use <- used_rows(M$resp); X <- M$fx$X[use, names(object$coefficients)[ok], drop = FALSE]
-    n <- nrow(X); p <- ncol(X); scale <- pmax(apply(abs(X), 2L, max), 1e-300)
+    n <- nrow(X); p <- ncol(X); sparse <- is_sparse(X); if (!sparse) scale <- pmax(apply(abs(X), 2L, max), 1e-300)
     terms <- Filter(function(t) nlevels(t$f) > 1L && !t$known && !is_smooth(t) && term_part(t) == "cond", M$terms); if (!length(terms)) return(rep(Inf, nrow(L))); keys <- vapply(terms, `[[`, "", "name")
     between <- vapply(unique(keys), function(k) {
         id <- as.integer(droplevels(terms[[match(k, keys)]]$f[use])); first <- match(seq_len(max(id)), id)
         slopes <- do.call(cbind, lapply(terms[keys == k], function(t) t$Z[use, , drop = FALSE]))
+        if (sparse) { # from sums of squares: within the levels, and after regression on the design of the random slopes
+            G <- Matrix::sparseMatrix(i = id, j = seq_len(n), x = 1, dims = c(max(id), n)); total <- Matrix::colSums(X^2); q <- qr(slopes); Q <- qr.Q(q)[, seq_len(q$rank), drop = FALSE]
+            return(total - Matrix::colSums((G %*% X)^2 / tabulate(id)) < 1e-10 * total | total - colSums(as.matrix(Matrix::crossprod(Q, X))^2) < 1e-10 * total)
+        }
         apply(abs(X - X[first, , drop = FALSE][id, , drop = FALSE]), 2L, max) < 1e-10 * scale |
             colSums(abs(X - slopes %*% qr.coef(qr(slopes), X))^2, na.rm = TRUE) < 1e-16 * n * scale^2
     }, logical(p))

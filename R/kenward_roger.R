@@ -64,7 +64,7 @@ relative_eigen <- function(A, B) tryCatch({ L <- t(chol(B)); eigen(forwardsolve(
 kr_parts <- function(object) {
     if (!is.null(object$cache$kr)) return(object$cache$kr)
     M <- engine_of(object)$model; rows <- which(M$resp$wt > 0); comp <- kr_components(object, rows); ok <- names(object$coefficients)[!is.na(object$coefficients)]
-    X <- unname(M$fx$X[rows, ok, drop = FALSE]); scale <- sqrt(colMeans(X^2)); X <- X / rep(scale, each = nrow(X))
+    X <- unname(dense_x(M$fx$X)[rows, ok, drop = FALSE]); scale <- sqrt(colMeans(X^2)); X <- X / rep(scale, each = nrow(X))
     owner <- rep(seq_along(comp), lengths(lapply(comp, `[[`, "psi"))); inner <- sequence(lengths(lapply(comp, `[[`, "psi"))); unit <- unlist(lapply(comp, `[[`, "unit"))
     piece <- function(k, p, coef) c(list(comp = k - 1L, coef = coef), comp[[k]]$value(p))
     # first derivatives: exact in linear parameters, otherwise fourth-order differences

@@ -71,7 +71,7 @@ add_cluster_means <- function(object, x, id, m) {
     between <- function(X) { X <- as.matrix(X); (rowsum(X, id) / size)[id, , drop = FALSE] }
     treat <- if (is.numeric(x) || is.logical(x)) cbind(as.numeric(x)) else { v <- droplevels(as.factor(x)); outer(as.integer(v), seq_len(nlevels(v))[-1L], `==`) + 0 }
     if (all(abs(treat - between(treat)) < 1e-8)) return(NULL) # whole clusters are treated
-    X <- M$fx$X[, M$ox$keep, drop = FALSE]; Z <- cbind(between(treat), between(X)); vars <- c(rep(TRUE, ncol(treat)), rep(FALSE, ncol(X))); unit <- function(A) sweep(A, 2L, pmax(sqrt(colMeans(A^2)), 1e-300), "/")
+    X <- dense_x(M$fx$X)[, M$ox$keep, drop = FALSE]; Z <- cbind(between(treat), between(X)); vars <- c(rep(TRUE, ncol(treat)), rep(FALSE, ncol(X))); unit <- function(A) sweep(A, 2L, pmax(sqrt(colMeans(A^2)), 1e-300), "/")
     base <- cbind(1, X); q <- qr(unit(base)); base <- base[, q$pivot[seq_len(q$rank)], drop = FALSE]
     q <- qr(unit(cbind(base, Z)), tol = 1e-6); new <- sort(q$pivot[seq_len(q$rank)]); new <- new[new > ncol(base)] - ncol(base) # means that the model does not already contain
     if (!length(new)) return(NULL)
@@ -115,5 +115,5 @@ read_weights <- function(w, object, x, values, target) {
 cluster_influence <- function(object, cl) {
     e <- engine_of(object); it <- object$internal; gh <- gauss_hermite(object$nAGQ); engine_set_state_cpp(e$ptr, it$u, it$beta)
     s <- engine_scores_cpp(e$ptr, c(it$beta, it$theta, it$aux), gh$node, log(gh$weight), as.integer(cl$f)[e$model$perm] - 1L, cl$m); reset_engine(object)
-    p <- length(it$beta); nt <- length(it$theta); s %*% it$V %*% t(rbind(it$map, diag(ncol(it$V))[p + seq_len(nt), , drop = FALSE]))
+    p <- length(it$beta); nt <- length(it$theta); s %*% it$V %*% t(rbind(as.matrix(it$map), diag(ncol(it$V))[p + seq_len(nt), , drop = FALSE]))
 }

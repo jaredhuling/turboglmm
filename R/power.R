@@ -266,7 +266,7 @@ treatment_column <- function(M, plan) {
 arm_rows <- function(plan, setup, M, a) {
     d <- setup$frame; d[[plan$treatment]] <- if (is.factor(d[[plan$treatment]])) factor(rep(as.character(plan$values[a]), nrow(d)), levels(d[[plan$treatment]])) else rep(if (is.factor(plan$values)) as.character(plan$values[a]) else plan$values[a], nrow(d))
     mm <- function(m) { f <- stats::model.frame(m$terms, d, xlev = m$xlev, na.action = stats::na.pass); X <- if (length(all.vars(m$terms))) stats::model.matrix(m$terms, f, contrasts.arg = m$contrasts) else m$X; o <- stats::model.offset(f); list(X = X, off = if (is.null(o)) rep(0, nrow(d)) else o) }
-    fx <- mm(M$fx); dp <- mm(M$dp); zi <- if (!is.null(M$zi)) mm(M$zi)
+    fx <- mm(M$fx); dp <- mm(M$dp); dp$off <- rep_len(eval_offsets(M$dp, d), nrow(d)); zi <- if (!is.null(M$zi)) mm(M$zi)
     Z <- lapply(M$terms, function(t) if (t$known) matrix(1, nrow(d), 1L) else term_matrix(t, d, t$tt, t$xlev)$Z)
     all <- do.call(cbind, c(list(fx$X, fx$off, dp$X, dp$off, zi$X), Z)); key <- do.call(paste, c(as.data.frame(unname(all)), sep = "\r")); i <- which(!duplicated(key)); w <- tabulate(match(key, key[i]), length(i))
     sub <- function(m) m[i, , drop = FALSE]
@@ -277,7 +277,7 @@ arm_mean <- function(obj, arm, b) {
     v <- function(p) { s <- numeric(length(arm$off)); for (i in which(obj$component == p)) s <- s + rowSums((arm$Z[[i]] %*% obj$Sigma[[i]]) * arm$Z[[i]]); sqrt(s) }
     eta <- arm$off + as.numeric(arm$X[, names(b), drop = FALSE] %*% b); s <- v("cond"); name <- obj$family$family
     if (obj$family$link == "identity" && name %in% c("gaussian", "t")) return(sum(arm$w * eta))
-    phi <- if (is.null(obj$aux$disp)) rep(1, length(eta)) else exp(arm$offd + as.numeric(arm$Xd[, names(obj$aux$disp), drop = FALSE] %*% obj$aux$disp))
+    phi <- exp(arm$offd + log_dispersion(arm$Xd, obj$aux$disp))
     gh <- normal_grid(); m <- 0; for (g in seq_along(gh$x)) m <- m + gh$w[g] * response_mean(name, obj$family$linkinv(eta + s * gh$x[g]), phi, obj$aux$cuts)
     if (!is.null(arm$Xz)) { lz <- as.numeric(arm$Xz[, names(obj$aux$zi), drop = FALSE] %*% obj$aux$zi); sz <- v("zi"); p <- 0; for (g in seq_along(gh$x)) p <- p + gh$w[g] * stats::plogis(-lz - sz * gh$x[g]); m <- m * p }
     sum(arm$w * m)
@@ -301,7 +301,7 @@ icc_value <- function(eta, s, obj) {
     name <- obj$family$family; gh <- normal_grid(); mu <- obj$family$linkinv(eta + s * gh$x); phi <- if (is.null(obj$aux$disp)) 1 else exp(obj$aux$disp[[1L]])
     m <- sum(gh$w * mu); v <- sum(gh$w * (mu - m)^2); v / (v + sum(gh$w * response_var(name, mu, phi, NULL, 1, 1)))
 }
-icc_available <- function(obj) obj$family$family %in% icc_families && is.null(obj$aux$zi) && length(obj$aux$disp) < 2L
+icc_available <- function(obj) obj$family$family %in% icc_families && !"offset" %in% all.names(obj$spec$dispformula) && is.null(obj$aux$zi) && length(obj$aux$disp) < 2L
 icc_of <- function(obj, arms, a, b) {
     if (obj$family$family == "gaussian" && obj$family$link == "identity") { v <- obj$Sigma[[1L]][1L]; return(if (length(obj$aux$disp) == 1L) v / (v + exp(obj$aux$disp[[1L]])) else NA) }
     if (!icc_available(obj) || is.null(arms) || length(arms[[a]]$w) != 1L || anyNA(b)) return(NA)

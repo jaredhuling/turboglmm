@@ -105,8 +105,8 @@ hypotheses_of <- function(object, terms, contrast, null, joint) {
 }
 
 wald_test <- function(object, h, ddf, single) { # t statistics if every hypothesis is about one combination
-    b <- object$coefficients; b <- b[!is.na(b)]; V <- vcov_ddf(object, ddf); q <- nrow(h$L); d <- as.numeric(h$L %*% b) - h$null; Vh <- h$L %*% V %*% t(h$L)
-    W <- sum(d * solve(Vh, d)); kr <- if (ddf == "kenward-roger") kr_f(object, h$L); nu <- if (ddf == "asymptotic") Inf else if (is.null(kr)) f_df(object, h$L, Vh, ddf) else { W <- W * kr[["scale"]]; kr[["df"]] }
+    b <- object$coefficients; b <- b[!is.na(b)]; V <- vcov_ddf(object, ddf); q <- nrow(h$L); d <- as.numeric(h$L %*% b) - h$null; Vh <- sandwich(compact(h$L), V)
+    W <- wald_statistic(Vh, d); kr <- if (ddf == "kenward-roger") kr_f(object, h$L); nu <- if (ddf == "asymptotic") Inf else if (is.null(kr)) f_df(object, h$L, Vh, ddf) else { W <- W * kr[["scale"]]; kr[["df"]] }
     p <- if (is.finite(nu)) stats::pf(W / q, q, nu, lower.tail = FALSE) else stats::pchisq(W, q, lower.tail = FALSE)
     if (single) data.frame(estimate = d + h$null, std.error = sqrt(Vh[1L]), statistic = d / sqrt(Vh[1L]), df = nu, p.value = p)
     else data.frame(statistic = if (is.finite(nu)) W / q else W, df1 = q, df2 = nu, p.value = p)
@@ -115,14 +115,18 @@ wald_test <- function(object, h, ddf, single) { # t statistics if every hypothes
 # matching the mean of the F distribution.
 f_df <- function(object, L, Vh, ddf = "auto") {
     if (!is.null(object$robust) && ddf == "auto") return(object$robust$m - 1)
-    nu <- coef_df(object, t(eigen(Vh, symmetric = TRUE)$vectors) %*% L, ddf); q <- length(nu)
+    if (nrow(L) > 60L) { # the eigendecomposition takes long; the Cholesky decomposition also yields independent contrasts
+        d <- if (ddf == "auto") default_ddf(object) else ddf; if (d != "satterthwaite") return(min(coef_df(object, matrix(as.numeric(Matrix::colSums(L != 0) > 0), 1L), ddf)))
+        W <- whitening_cpp(as.matrix(Vh)); nu <- coef_df(object, as.matrix((if (length(W)) W else t(eigen(Vh, symmetric = TRUE)$vectors)) %*% L), ddf)
+    } else nu <- coef_df(object, t(eigen(Vh, symmetric = TRUE)$vectors) %*% L, ddf)
+    q <- length(nu)
     if (all(is.infinite(nu)) || diff(range(nu)) < 1e-8) nu[1L] else if (any(nu <= 2)) 2 else { E <- sum(ifelse(is.finite(nu), nu / (nu - 2), 1)); 2 * E / (E - q) }
 }
 
 # Fit under L b = null: b = b0 + N g, so that the design is X N and X b0 is added to the offset.
 restricted_fit <- function(object, h, hessian = FALSE) {
     M <- engine_of(object)$model; ok <- !is.na(object$coefficients); X <- M$fx$X[, names(object$coefficients)[ok], drop = FALSE]
-    b0 <- as.numeric(t(h$L) %*% solve(tcrossprod(h$L), h$null)); N <- constraint_basis(h$L); XN <- X %*% N; colnames(XN) <- sprintf("g%d", seq_len(ncol(N)))
+    b0 <- as.numeric(t(h$L) %*% solve(tcrossprod(h$L), h$null)); N <- constraint_basis(h$L); XN <- X %*% compact(N); if (is_sparse(X)) XN <- if (is_sparse(XN) && is_worth_sparse(XN)) column_storage(XN) else as.matrix(XN) else if (isS4(XN)) XN <- as.matrix(XN); colnames(XN) <- sprintf("g%d", seq_len(ncol(N)))
     off <- M$offset + as.numeric(X %*% b0); ctl <- object$control; ctl$hessian <- hessian; ctl$separation <- "warn"
     E <- engine_data(M$resp, off, XN, M$dp$X, if (is.null(M$zi)) NULL else M$zi$X, M$terms, object$family, object$spec$prior)
     E <- c(E, list(resp = M$resp, offset = off, fx = list(X = XN), zi = M$zi, dp = M$dp, terms = M$terms, smooths = M$smooths))
@@ -148,7 +152,7 @@ restricted_point <- function(object, h) {
     # `use` leaves out the variance parameters of the random effects. Their expected cross-information with the
     # fixed effects is zero in linear mixed models and small in others, whereas its observed value is
     # noisy and distorts the tests when there are few clusters.
-    list(ptr = e$ptr, M = e$model, psi = c(solve(it$B, f$restricted), f$internal$theta, f$internal$aux), use = c(seq_len(p), p + nt + seq_len(na)), C = cbind(h$L %*% it$B, matrix(0, nrow(h$L), na)), fit = f)
+    list(ptr = e$ptr, M = e$model, psi = c(as.numeric(if (is_sparse(it$B)) Matrix::solve(it$B, f$restricted) else solve(it$B, f$restricted)), f$internal$theta, f$internal$aux), use = c(seq_len(p), p + nt + seq_len(na)), C = cbind(as.matrix(h$L %*% it$B), matrix(0, nrow(h$L), na)), fit = f)
 }
 score_test <- function(object, h) {
     r <- restricted_point(object, h); H <- likelihood_hessian(r$ptr, r$psi, object$nAGQ); g <- attr(H, "gradient")[r$use]; attr(H, "gradient") <- NULL; H <- H[r$use, r$use, drop = FALSE]; q <- nrow(h$L)

@@ -26,6 +26,7 @@ Imports:
     fastglm (>= 0.1.4),
     graphics,
     grDevices,
+    Matrix (>= 1.4-0),
     methods,
     nlme,
     parallel,

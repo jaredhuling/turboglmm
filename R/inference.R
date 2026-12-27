@@ -16,11 +16,8 @@ satterthwaite_parts <- function(object) {
 }
 satterthwaite_df <- function(object, L) {
     s <- satterthwaite_parts(object); B <- object$internal$B
-    apply(L, 1L, function(l) {
-        l <- as.numeric(crossprod(B, l)); g <- vapply(s$dV, function(D) sum(l * (D %*% l)), 0)
-        v <- sum(l * (s$V %*% l)); d <- 2 * v^2 / sum(g * (s$A %*% g))
-        if (is.finite(d)) max(d, 1) else Inf
-    })
+    L <- compact(L) %*% B; v <- row_quad(L, s$V); g <- matrix(vapply(s$dV, function(D) row_quad(L, D), numeric(nrow(L))), nrow(L))
+    d <- 2 * v^2 / rowSums((g %*% s$A) * g); ifelse(is.finite(d), pmax(d, 1), Inf)
 }
 
 #' Confidence intervals
@@ -86,7 +83,7 @@ confint.turboglmm <- function(object, parm, level = 0.95, method = c("wald", "pr
 # Refits with one coefficient held fixed through the offset.
 profile_interval <- function(object, v, level) {
     M <- engine_of(object)$model
-    x <- M$fx$X[, v]; b <- object$coefficients[[v]]; se <- sqrt(object$vcov[which(object$part == "cond" & rownames(object$vcov) == v), which(object$part == "cond" & rownames(object$vcov) == v)])
+    x <- as.numeric(M$fx$X[, v]); b <- object$coefficients[[v]]; se <- sqrt(object$vcov[which(object$part == "cond" & rownames(object$vcov) == v), which(object$part == "cond" & rownames(object$vcov) == v)])
     if (!is.finite(se)) return(c(-Inf, Inf))
     keep <- setdiff(names(object$coefficients)[!is.na(object$coefficients)], v)
     cut <- stats::qchisq(level, 1) / 2
@@ -206,7 +203,7 @@ term_contrasts <- function(object) {
     M <- engine_of(object)$model; tt <- M$fx$terms; X <- M$fx$X; ok <- !is.na(object$coefficients)
     keep <- if (object$family$family == "cumulative") colnames(X) != "(Intercept)" else rep(TRUE, ncol(X))
     lab <- attr(tt, "term.labels"); asg <- attr(X, "assign")
-    fac <- names(M$fx$contrasts)
+    fac <- names(M$fx$contrasts); if (is_sparse(X) && all(attr(tt, "order") <= 1L)) fac <- NULL # without interactions, the tests do not depend on the contrasts
     if (length(fac) && all(ok)) {
         Xs <- stats::model.matrix(tt, stats::model.frame(tt, object$frame, na.action = stats::na.pass, xlev = M$fx$xlev), contrasts.arg = stats::setNames(rep(list("contr.sum"), length(fac)), fac))
         if (ncol(X) > length(attr(Xs, "assign"))) { a <- attr(Xs, "assign"); extra <- which(asg == -1L); Xs <- cbind(Xs, X[, extra, drop = FALSE]); attr(Xs, "assign") <- c(a, rep(-1L, length(extra))) } # smooth terms
@@ -220,12 +217,14 @@ term_contrasts <- function(object) {
     lapply(stats::setNames(seq_along(lab), lab), function(k) I[asg[ok] == k, , drop = FALSE])
 }
 
+# b'V^{-1}b
+wald_statistic <- function(V, b) { if (length(b) > 60L && length(W <- whitening_cpp(V))) sum((W %*% b)^2) else sum(b * solve(V, b)) }
 wald_terms <- function(object, ddf = "auto") {
     ddf <- match.arg(ddf, ddf_choices); b <- object$coefficients; b <- b[!is.na(b)]; V <- vcov_ddf(object, ddf); Ls <- term_contrasts(object); lab <- names(Ls)
     gauss <- length(b) > 0L && (if (ddf == "auto") default_ddf(object) else ddf) != "asymptotic" # F tests
     rows <- lapply(Ls, function(L) {
         q <- nrow(L); if (!q) return(c(NA, 0, NA, NA))
-        Vi <- L %*% V %*% t(L); bi <- as.numeric(L %*% b); W <- sum(bi * solve(Vi, bi))
+        L <- compact(L); Vi <- sandwich(L, V); bi <- as.numeric(L %*% b); W <- wald_statistic(Vi, bi)
         if (!gauss) return(c(W, q, NA, stats::pchisq(W, q, lower.tail = FALSE)))
         if (ddf == "kenward-roger") { k <- kr_f(object, L); w <- k[["scale"]] * W / q; return(c(w, q, k[["df"]], stats::pf(w, q, k[["df"]], lower.tail = FALSE))) }
         if (!is.null(object$robust)) return(c(W / q, q, nu <- object$robust$m - 1, stats::pf(W / q, q, nu, lower.tail = FALSE)))
@@ -383,7 +382,7 @@ check_fit <- function(object) {
         if (is.null(ch) || !is.finite(ch)) add("quadrature", "ok", sprintf("The fit used %d quadrature points, as requested.", object$nAGQ))
         else if (ch < 0.05) add("quadrature", "ok", sprintf("%d quadrature points were chosen; more would change no estimate by more than 0.05 standard errors.", object$nAGQ))
         else add("quadrature", "note", sprintf("The limit of the automatic choice was reached with %d points; the estimates may still change by about %.2f standard errors with more. Set nAGQ to a larger number to check.", object$nAGQ, ch)) }
-    if (length(object$aux$disp) == 1L) {
+    if (length(object$aux$disp) == 1L && !length(known_phi(object))) {
         a <- object$aux$disp[[1L]]
         lim <- switch(name, nbinom2 = , truncated_nbinom2 = a > 8, nbinom1 = , truncated_nbinom1 = a < -7, betabinomial = a > 9, FALSE)
         if (isTRUE(lim)) add("dispersion", "note", sprintf("The dispersion parameter is at the limit where the %s family equals the simpler %s family; the simpler one is sufficient.", name, if (name == "betabinomial") "binomial" else sub("nbinom[12]", "poisson", name)))
@@ -411,6 +410,7 @@ recover_data.turboglmm <- function(object, ...) {
 }
 #' @exportS3Method emmeans::emm_basis
 emm_basis.turboglmm <- function(object, trms, xlev, grid, ddf = "auto", ...) {
+    if (length(engine_of(object)$model$fx$matrix_terms)) stop("emmeans is not available for models with a sparse matrix in the formula; use predict() or average_predictions()", call. = FALSE)
     if (any(object$smooth)) stop("emmeans is not available for models with smooth terms; use predict() with re.form = NA", call. = FALSE)
     m <- stats::model.frame(trms, grid, na.action = stats::na.pass, xlev = xlev)
     X <- stats::model.matrix(trms, m, contrasts.arg = object$contrasts)

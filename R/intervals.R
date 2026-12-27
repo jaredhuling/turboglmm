@@ -3,11 +3,13 @@
 # Design of the dispersion model at new data, and its known offset. The variables of the offset are required only if
 # `need` is TRUE, because the mean of the response does not depend on them.
 new_dispersion <- function(m, newdata, need) {
-    n <- nrow(newdata); if (!length(all.vars(m$terms))) return(list(X = matrix(1, n, ncol(m$X), dimnames = list(NULL, colnames(m$X))), offset = 0))
-    e <- as.list(attr(m$terms, "variables"))[-1L]; k <- attr(m$terms, "offset"); v <- setdiff(unlist(lapply(e[k], all.vars)), unlist(lapply(e[setdiff(seq_along(e), k)], all.vars)))
+    n <- nrow(newdata); k <- attr(m$X, "known")
+    X <- if (!length(all.vars(m$terms))) matrix(1, n, ncol(m$X), dimnames = list(NULL, colnames(m$X)))
+         else stats::model.matrix(m$terms, stats::model.frame(m$terms, newdata, xlev = m$xlev, na.action = stats::na.pass), contrasts.arg = m$contrasts)
+    v <- setdiff(unlist(lapply(m$known_terms, all.vars)), all.vars(m$terms))
     if (length(miss <- setdiff(v, names(newdata)))) { if (need) stop("'newdata' needs the variable '", miss[1L], "', which specifies the known dispersion of the new observations", call. = FALSE); newdata[miss] <- 1 }
-    f <- stats::model.frame(m$terms, newdata, xlev = m$xlev, na.action = stats::na.pass); o <- stats::model.offset(f)
-    list(X = stats::model.matrix(m$terms, f, contrasts.arg = m$contrasts), offset = if (is.null(o)) 0 else as.numeric(o))
+    o <- eval_offsets(m, newdata); if (!is.null(k)) { attr(X, "known") <- rep_len(o, n); o <- 0 }
+    list(X = X, offset = o)
 }
 
 check_interval <- function(object, interval, type, level) {
@@ -36,7 +38,7 @@ prediction_limits <- function(object, X, off, Z, lev, Xd, Xz, offd, weights, lev
     if (!is.null(lev)) between <- function(o) numeric(n)
     else { new <- which(!object$smooth); between <- function(o) { v <- numeric(n); for (i in new) v <- v + rowSums((Z[[i]] %*% o$Sigma[[i]]) * Z[[i]]); v }
         eta <- off + as.numeric(Xb %*% object$coefficients[bn]); V <- object$vcov[object$part == "cond", object$part == "cond", drop = FALSE]; se <- sqrt(pmax(rowSums((Xb %*% V) * Xb), 0) + between(object)) }
-    residual <- function(o) if (is.null(o$aux$disp)) rep(1, n) else exp(as.numeric(Xd[, names(o$aux$disp), drop = FALSE] %*% o$aux$disp))
+    residual <- function(o) if (is.null(Xd)) rep(1, n) else exp(log_dispersion(Xd, o$aux$disp))
     if (exact_gaussian(object)) {
         none <- lapply(Z, function(z) rep(0L, n)); at <- if (is.null(lev)) none else lev
         df <- variance_df(object, function(o) (if (length(M$terms)) newrow_variance(o, Xb, Z, at, theta = FALSE, known = TRUE) else fixed_variance(o, Xb)) + between(o) + residual(o) / wt)
@@ -46,7 +48,7 @@ prediction_limits <- function(object, X, off, Z, lev, Xd, Xz, offd, weights, lev
     lim <- lapply(c(a, 1 - a), function(p) response_quantile(object, p, eta, se, phi, wt, size, pzi)); if (is_binomial(name)) lapply(lim, `/`, size) else lim
 }
 # Variance of the fixed part at the variance parameters in `o`, for models without random effects.
-fixed_variance <- function(o, Xb) { it <- o$internal; e <- engine_of(o); V <- engine_joint_cpp(e$ptr, c(it$beta, it$theta, it$aux)); D <- Xb %*% it$B; rowSums((D %*% V) * D) }
+fixed_variance <- function(o, Xb) { it <- o$internal; e <- engine_of(o); V <- engine_joint_cpp(e$ptr, c(it$beta, it$theta, it$aux)); row_quad(Xb %*% it$B, V) }
 
 # Degrees of freedom of an estimated variance f(object), one for each row, from its first two moments: 2 f^2 / Var(f), with Var(f) by
 # the delta method from the covariance matrix of the variance parameters. For a linear model without random effects, f is proportional to the residual

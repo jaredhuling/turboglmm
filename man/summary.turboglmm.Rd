@@ -21,7 +21,7 @@ used by lme4 and glmmTMB for models that are not Gaussian.}
 }
 \value{
 A list of class \code{summary.turboglmm}, with coefficient tables in \code{coefficients} and the Pearson residuals in
-\code{residuals}. Its \code{print()} method has the arguments \code{signif.stars} and \code{correlation}; the correlation matrix of the fixed effects is
+\code{residuals}. Its \code{print()} method has the arguments \code{signif.stars}, \code{correlation}, and \code{max.coef}, the number of coefficients shown for each part of the model (60 by default); the correlation matrix of the fixed effects is
 shown by default for up to 10 coefficients.
 }
 \description{

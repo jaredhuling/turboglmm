@@ -18,7 +18,7 @@ test_that("input that cannot be used is explained", {
     e <- function(..., text) expect_error(turboglmm(...), text)
     e(ifelse(y == 1, "yes", "no") ~ x + (1 | id), im, binomial, text = "character vector"); e(y ~ x + (1 | id), im, "binomal", text = "did you mean 'binomial'"); e(z ~ x + (1 | id), transform(im, z = 1), text = "same value in all rows")
     e(y ~ x + f + (1 | id), transform(im, f = "a"), binomial, text = "covariate 'f' has the same value"); e(z ~ x + (1 | f), transform(im, f = "a"), text = "only one level"); e(y ~ x + (1 | id), transform(im, x = replace(x, 4, Inf)), binomial, text = "non-finite values")
-    e(k ~ x + (1 | id), transform(im, k = k + 0.5), poisson, text = "whole-number counts"); e(y ~ x + (1 | id), transform(im, y = y + 1), binomial, text = "must be 0/1"); expect_message(turboglmm(factor(rep(c("a", "b", "c", "d"), 50)) ~ x + (1 | id), im, binomial), "4 levels")
+    expect_warning(turboglmm(k ~ x + (1 | id), transform(im, k = k + 0.5), poisson), "not a whole number"); e(y ~ x + (1 | id), transform(im, y = y + 1), binomial, text = "must be 0/1"); expect_message(turboglmm(factor(rep(c("a", "b", "c", "d"), 50)) ~ x + (1 | id), im, binomial), "4 levels")
 })
 test_that("a large but well-determined variance is not treated as separation", {
     set.seed(5); d <- data.frame(id = factor(rep(1:400, each = 4)), x = rnorm(1600)); d$y <- rbinom(1600, 1, plogis(0.5 * d$x + 15 * rnorm(400)[d$id])); expect_silent(f <- turboglmm(y ~ x + (1 | id), d, binomial, nAGQ = 1)); expect_false(isTRUE(f$spec$prior$soft)); expect_gt(exp(f$varpar), 8)
@@ -29,7 +29,7 @@ test_that("arguments without an effect are reported", {
 })
 test_that("offsets outside the main formula are an error", { # they were once ignored without a message
     d <- transform(im, v = 0.5 + abs(x), k = rpois(length(x), 1))
-    expect_error(turboglmm(k ~ x + (1 | id), d, nbinom2(), dispformula = ~ 1 + offset(log(v))), "offset() in 'dispformula' is not available for the nbinom2 family", fixed = TRUE)
+    expect_error(turboglmm(k ~ x + (1 | id), d, poisson(), dispformula = ~ 1 + offset(log(v))), "the poisson family has no dispersion parameter", fixed = TRUE)
     expect_error(turboglmm(k ~ x + (1 | id), d, poisson, ziformula = ~ 1 + offset(v)), "offset() in 'ziformula'", fixed = TRUE)
     expect_error(turboglmm(k ~ x + (1 | id), d, poisson, ziformula = ~ offset(v) + (1 | id)), "offset() in 'ziformula'", fixed = TRUE)
 })

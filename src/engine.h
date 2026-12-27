@@ -18,6 +18,7 @@
 // the remaining factors needs a general Cholesky factorization, dense or sparse
 // depending on its fill. Rows of the data are sorted by the levels of factor 0.
 #include "covstruct.h"
+#include "fixed_design.h"
 #include "families.h"
 #include "kernels.h"
 #include "parallel.h"
@@ -91,10 +92,11 @@ struct Problem {
     double max_gb = 16;          // memory allowed for the system of the crossed factors
     int solver = 0;              // 0: by predicted time and memory, 1: direct, 2: iterative
     Vec y, size, wt, offset;
-    RMat X;
+    RMat X; SparseRows Xs;       // the design of the fixed effects is one of the two; see fixed_design.h
     double logdet_x = 0;         // log |d beta / d beta_internal|, for REML
     FamilySpec fs;
     Mat Ad, Az;                  // designs of the dispersion and zero-inflation models
+    Vec ad_known;                // known part of the log dispersion, or empty
     std::vector<Factor> fac;
     std::vector<CovTerm> terms;
     bool positions = false;      // are there terms of type POSITION?
@@ -295,6 +297,7 @@ public:
 #include "gram.h"
 #include "rescor.h"
 #include "position.h"
+#include "exact_hessian.h"
 
     void init() {
         F = static_cast<int>(P.fac.size());
@@ -445,7 +448,8 @@ public:
     void multiply(const Vec& du, const Vec* db, Vec& out) {
         out.resize(P.n);
         parallel_chunks(P.n, 4096, threads(), [&](Index b, Index e, int) {
-            if (db && P.p) out.segment(b, e - b).noalias() = P.X.middleRows(b, e - b) * *db;
+            if (db && P.p && P.Xs.on) { for (Index i = b; i < e; ++i) out[i] = P.Xs.dot(i, db->data()); }
+            else if (db && P.p) out.segment(b, e - b).noalias() = P.X.middleRows(b, e - b) * *db;
             else out.segment(b, e - b).setZero();
             for (int f = 0; f < F; ++f) {
                 const int K = P.fac[f].K;
@@ -480,8 +484,28 @@ public:
     }
     Vec xt(const Vec& r) {
         return parallel_sum(P.n, 4096, P.p, threads(), [&](Index b, Index e, int, double* acc) {
+            if (P.Xs.on) { for (Index i = b; i < e; ++i) P.Xs.add(i, r[i], acc); return; }
             Eigen::Map<Vec>(acc, P.p).noalias() += P.X.middleRows(b, e - b).transpose() * r.segment(b, e - b);
         });
+    }
+    // out += a (row i of X)
+    void add_x(Index i, double a, double* out) const {
+        if (P.Xs.on) P.Xs.add(i, a, out); else { const double* x = P.X.data() + i * P.p; for (int c = 0; c < P.p; ++c) out[c] += a * x[c]; }
+    }
+    void fixed_part(Vec& out) const { // offset + X beta
+        out = P.offset; if (!P.p) return;
+        if (P.Xs.on) { for (Index i = 0; i < P.n; ++i) out[i] += P.Xs.dot(i, beta.data()); } else out.noalias() += P.X * beta;
+    }
+    // M = X' diag(v) X, with at most about 1 GB for partial sums
+    void x_crossproduct(const Vec& v, Mat& M) const {
+        const int p = P.p; M.setZero(p, p); if (!p) return;
+        if (P.Xs.on) { P.Xs.crossproduct(v.data(), M, threads()); M.triangularView<Eigen::StrictlyUpper>() = M.transpose(); return; }
+        const Index pp = Index(p) * p, parts = std::max<Index>(1, std::min<Index>(64, 125000000 / pp));
+        const Vec xx = parallel_sum(P.n, std::max<Index>(1024, (P.n + parts - 1) / parts), pp, threads(), [&](Index b, Index e, int, double* acc) {
+            Eigen::Map<Mat> A_(acc, p, p);
+            for (Index i = b; i < e; i += 1024) { const Index k = std::min<Index>(1024, e - i); const RMat VX = v.segment(i, k).asDiagonal() * P.X.middleRows(i, k); A_.noalias() += P.X.middleRows(i, k).transpose() * VX; }
+        });
+        M = Eigen::Map<const Mat>(xx.data(), p, p);
     }
     Index chunk0() const { return std::max<Index>(1, m0 / 128); }
 
@@ -509,7 +533,7 @@ public:
             if (F > 0) parallel_chunks(m0, chunk0(), threads(), [&](Index b, Index e, int) {
                 for (Index j = b; j < e; ++j) for (int i = ptr0[j]; i < ptr0[j + 1]; ++i) {
                     const double* t = Tptr(0, i);
-                    for (int a = 0; a < K0; ++a) HubX.row(j * K0 + a) += (wt[i] * t[a]) * P.X.row(i);
+                    for (int a = 0; a < K0; ++a) add_x(i, wt[i] * t[a], HubX.data() + (j * K0 + a) * p);
                 }
             });
             for (int f = 1; f < F; ++f) {
@@ -517,16 +541,11 @@ public:
                 parallel_chunks(g.m, std::max(1, g.m / 64), threads(), [&](Index b, Index e, int) {
                     for (Index l = b; l < e; ++l) for (int k = g.optr[l]; k < g.optr[l + 1]; ++k) {
                         const int i = g.obs[k]; const double* t = Tptr(f, i);
-                        for (int a = 0; a < g.K; ++a) HubX.row(q0 + g.off + l * g.K + a) += (wt[i] * t[a]) * P.X.row(i);
+                        for (int a = 0; a < g.K; ++a) add_x(i, wt[i] * t[a], HubX.data() + (q0 + g.off + l * g.K + a) * p);
                     }
                 });
             }
-            Vec xx = parallel_sum(P.n, 1024, Index(p) * p, threads(), [&](Index b, Index e, int, double* acc) {
-                Eigen::Map<Mat> M(acc, p, p);
-                const RMat WX = wt.segment(b, e - b).asDiagonal() * P.X.middleRows(b, e - b);
-                M.noalias() += P.X.middleRows(b, e - b).transpose() * WX;
-            });
-            C = Eigen::Map<Mat>(xx.data(), p, p);
+            x_crossproduct(wt, C);
             if (P.beta_prec > 0) C.diagonal() += P.beta_prec * P.beta_pen;
             KX = HubX;
             solve_u(KX);
@@ -889,7 +908,11 @@ public:
             fill(0, up); fill(1, dn);
             return cuts.allFinite();
         }
-        if (P.fs.disp) { fill(0, rc.on || nd() == 0 ? Vec(Vec::Zero(P.n)) : Vec(P.Ad * psi.segment(o, nd()))); o += nd(); }
+        if (P.fs.disp) {
+            Vec d = rc.on || nd() == 0 ? Vec(Vec::Zero(P.n)) : Vec(P.Ad * psi.segment(o, nd()));
+            if (P.ad_known.size()) d += P.ad_known;
+            fill(0, d); o += nd();
+        }
         if (P.fs.fam == ORDBETA) { // the upper cutpoint is the lower one plus exp(.) if both exist
             const double c1 = (P.fs.bounds & 1) ? psi[o] : 0, c2 = P.fs.bounds == 3 ? c1 + std::exp(psi[o + 1]) : P.fs.bounds == 2 ? psi[o] : 0;
             fill(1, Vec::Constant(P.nobs, c1)); fill(2, Vec::Constant(P.nobs, c2));
@@ -1163,12 +1186,10 @@ public:
     // h_i = x_i' J^{-1} x_i, the derivative of the first part is sum_i h_i W_i' x_i / 2.
     // Structured covariance matrices use the diagonal only, with weight 1/k when all
     // standard deviations are equal by assumption. Requires set_parameters().
-    double soft_penalty(const Vec& psi, Vec* grad) {
-        double pen = 0; const int o0 = nbeta_outer();
-        if (P.p) {
-            Vec W(P.n), dW(P.n); const Vec e0 = P.offset + P.X * beta;
-            FamilySpec b = P.fs; b.fam = BINOMIAL; b.zi = b.disp = b.shape = false;
-            const double one = 1, zero = 0;
+    // Working weights of the regression without random effects at the linear predictor e0, and their derivatives.
+    void soft_weights(const Vec& e0, Vec& W, Vec& dW) const {
+        W.resize(P.n); dW.resize(P.n); FamilySpec b = P.fs; b.fam = BINOMIAL; b.zi = b.disp = b.shape = false;
+        const double one = 1, zero = 0;
             parallel_chunks(P.n, std::max<Index>(1, P.n / 1024), threads(), [&](Index lo, Index hi, int) {
                 for (Index i = lo; i < hi; ++i) { // expectation over y = 0, 1 of the observed information
                     double l[2], s1[2], w1[2], d1[2];
@@ -1181,13 +1202,25 @@ public:
                     dW[i] = m * (l[0] * (s1[0] * w1[0] + d1[0]) + l[1] * (s1[1] * w1[1] + d1[1]));
                 }
             });
-            const Mat J = P.X.transpose() * W.asDiagonal() * P.X; Eigen::LLT<Mat> lj(J);
-            if (lj.info() != Eigen::Success) return kInf;
-            pen -= P.soft * lj.matrixLLT().diagonal().array().log().sum();
-            if (grad) {
-                const Mat Q = lj.matrixL().solve(P.X.transpose()); const Vec h = Q.colwise().squaredNorm().transpose();
-                grad->head(P.p).noalias() -= 0.5 * P.soft * (P.X.transpose() * h.cwiseProduct(dW));
-            }
+    }
+    // x_i'J^{-1}x_i for the rows of X, from the Cholesky factor L of J
+    void soft_leverage(const Mat& L, Vec& h) const {
+        h.resize(P.n);
+        if (P.Xs.on) {
+            Mat V; dense_inverse(L, V, threads());
+            parallel_chunks(P.n, 1024, threads(), [&](Index b, Index e, int) { for (Index i = b; i < e; ++i) { double s = 0; for (Index k = P.Xs.ptr[i]; k < P.Xs.ptr[i + 1]; ++k) { const double* v = V.data() + Index(P.Xs.col[k]) * P.p; double t = 0; for (Index r = P.Xs.ptr[i]; r < P.Xs.ptr[i + 1]; ++r) t += P.Xs.x[r] * v[P.Xs.col[r]]; s += t * P.Xs.x[k]; } h[i] = s; } });
+        } else { const Mat Q = L.triangularView<Eigen::Lower>().solve(P.X.transpose()); h = Q.colwise().squaredNorm().transpose(); }
+    }
+    void xt_add(const Vec& v, double c, Vec& out) const { // the first p elements of out += c X'v
+        if (P.Xs.on) { for (Index i = 0; i < P.n; ++i) P.Xs.add(i, c * v[i], out.data()); } else out.head(P.p).noalias() += c * (P.X.transpose() * v);
+    }
+    double soft_penalty(const Vec& psi, Vec* grad) {
+        double pen = 0; const int o0 = nbeta_outer();
+        if (P.p) {
+            Vec W, dW, e0; fixed_part(e0); soft_weights(e0, W, dW);
+            Mat J; x_crossproduct(W, J); if (!dense_cholesky(J, threads())) return kInf;
+            pen -= P.soft * J.diagonal().array().log().sum();
+            if (grad) { Vec h; soft_leverage(J, h); xt_add(h.cwiseProduct(dW), -0.5 * P.soft, *grad); }
         }
         const auto D = [](double x) { const double a = std::fabs(x); return a <= 1 ? -0.5 * x * x : 0.5 - a; };
         const auto dD = [](double x) { return x > 1 ? -1.0 : x < -1 ? 1.0 : -x; };
@@ -1279,7 +1312,7 @@ public:
             for (Index i = b; i < e; ++i) {
                 double hi = F ? row_inverse(i, r.data(), big ? R0.data() + i * K0 : nullptr) : 0;
                 if (border && p) {
-                    x = P.X.row(i).transpose();
+                    x.setZero(); add_x(i, 1, x.data());
                     for (int f = 0; f < F; ++f) for (int a = 0; a < P.fac[f].K; ++a) x.noalias() -= Tptr(f, i)[a] * KX.row(coef(f, i) + a).transpose();
                     cx.noalias() = Ci * x;
                     hi += x.dot(cx);
@@ -1532,7 +1565,7 @@ public:
             Eigen::Map<Mat> C_(root.data() + j * K * K, K, K); C_.setIdentity();
             if (ok) { center.col(j) = u.segment(j * K, K); Eigen::Map<const Mat>(A.data() + j * K * K, K, K).transpose().template triangularView<Eigen::Upper>().solveInPlace(C_); }
         }
-        Vec base = P.offset; if (P.p) base.noalias() += P.X * beta;
+        Vec base; fixed_part(base);
         Mat XN; Vec lw; nodes(XN, lw);
         parallel_chunks(m0, chunk0(), node_threads(XN.cols()), [&](Index b, Index en, int) {
             Mat U, x, V(K, K); Vec lt, mean(K);
@@ -1551,7 +1584,7 @@ public:
         if (!placed && !place_nodes(psi)) return kInf;
         if (!psi.allFinite() || !set_parameters(psi)) return kInf;
         const int K = K0, D = P.D, R = P.nrow, Kz = P.fac[0].Kz; const Index G2 = Index(Kz) * K;
-        Vec base = P.offset; if (P.p) base.noalias() += P.X * beta;
+        Vec base; fixed_part(base);
         Mat XN; Vec lw; nodes(XN, lw);
         int var[4]; variables(var, true);
         if (grad) { zrow.setZero(P.n); for (int k = 0; k < 3; ++k) if (a[k].size()) arow[k].setZero(P.nobs); }
@@ -1619,7 +1652,7 @@ public:
             Index m = g; lw[g] = 0;
             for (int d = 0; d < K; ++d) { const int id = static_cast<int>(m % nq); m /= nq; XN(d, g) = gh_node[id]; lw[g] += gh_lw[id] + 0.5 * gh_node[id] * gh_node[id]; }
         }
-        Vec base = P.offset; if (P.p) base.noalias() += P.X * beta;
+        Vec base; fixed_part(base);
         bool aux[3]; int naux = 0; for (int k = 0; k < 3; ++k) { aux[k] = a[k].size() > 0; naux += aux[k]; }
         const int order = !grad ? 0 : naux ? 3 : 2;
         if (grad) { zrow.resize(P.n); for (int k = 0; k < 3; ++k) if (aux[k]) arow[k].resize(P.n); }

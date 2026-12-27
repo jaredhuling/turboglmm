@@ -45,6 +45,11 @@ static FamilySpec read_family(const List& f) {
     return s;
 }
 
+static void read_sparse(SEXP x, SparseRows& out) { // class dgCMatrix
+    const Rcpp::S4 X(x); const Rcpp::IntegerVector dim = X.slot("Dim"), cp = X.slot("p"), ri = X.slot("i"); const Rcpp::NumericVector v = X.slot("x");
+    out.set(dim[0], dim[1], cp.begin(), ri.begin(), v.begin());
+}
+
 // The form of a Gaussian model described in gram.h, or null if it is not available or not faster.
 static Engine* new_gram(const List& data) {
     const char* other[] = {"cw", "omega", "correlation", "soft"}; for (const char* k : other) if (data.containsElementNamed(k)) return nullptr;
@@ -53,7 +58,7 @@ static Engine* new_gram(const List& data) {
     if (as<double>(data["beta_prec"]) > 0 || as<double>(data["cov_shape"]) > 0) return nullptr;
     std::unique_ptr<Engine> E(new Engine()); Problem& P = E->P; P.fs = read_family(data["family"]);
     if (P.fs.fam != GAUSSIAN || P.fs.link != IDENTITY || P.fs.zi) return nullptr;
-    const Eigen::Map<Mat> Ad = as<Eigen::Map<Mat>>(data["Xdisp"]), X = as<Eigen::Map<Mat>>(data["X"]);
+    const Eigen::Map<Mat> Ad = as<Eigen::Map<Mat>>(data["Xdisp"]); const bool sparse = Rf_isS4(data["X"]); if (sparse) read_sparse(data["X"], P.Xs);
     if (Ad.cols() > 1 || !Ad.rows() || (Ad.cols() == 1 && (Ad.array() != Ad(0, 0)).any())) return nullptr;
     const Eigen::Map<Vec> y = as<Eigen::Map<Vec>>(data["y"]), wt = as<Eigen::Map<Vec>>(data["wt"]), offset = as<Eigen::Map<Vec>>(data["offset"]);
     std::vector<Engine::GramFactor> fac;
@@ -66,7 +71,9 @@ static Engine* new_gram(const List& data) {
         const List g = terms[t]; CovTerm c; c.type = as<int>(g["type"]); if (c.type == POSITION || c.type == RR) return nullptr;
         c.k = as<int>(g["k"]); c.factor = as<int>(g["factor"]); c.col = as<int>(g["col"]); c.zcol = as<int>(g["zcol"]); c.extra = as<Mat>(g["extra"]); c.start = P.ntheta; P.ntheta += c.npar(); P.terms.push_back(c);
     }
-    P.nobs = y.size(); P.n = 0; P.p = static_cast<int>(X.cols()); P.logdet_x = as<double>(data["logdet_x"]); P.max_gb = allowed_memory(); P.Ad = Ad.topRows(1); P.nthread = effective_threads();
+    P.nobs = y.size(); P.n = 0; P.logdet_x = as<double>(data["logdet_x"]); P.max_gb = allowed_memory(); P.Ad = Ad.topRows(1); P.nthread = effective_threads();
+    if (sparse) { P.p = P.Xs.p; if (!E->gram_build_sparse(P.nobs, fac, P.Xs, y, wt, offset)) return nullptr; P.Xs = SparseRows(); return E.release(); }
+    const Eigen::Map<Mat> X = as<Eigen::Map<Mat>>(data["X"]); P.p = static_cast<int>(X.cols());
     if (!E->gram_build(P.nobs, fac, X, y, wt, offset)) return nullptr;
     return E.release();
 }
@@ -81,12 +88,14 @@ SEXP engine_new_cpp(List data, bool compress = false, bool crossproducts = true)
     std::unique_ptr<Engine> E(new Engine());
     Problem& P = E->P;
     P.y = as<Vec>(data["y"]); P.size = as<Vec>(data["size"]); P.wt = as<Vec>(data["wt"]); P.offset = as<Vec>(data["offset"]);
-    P.X = as<Mat>(data["X"]);
-    P.n = P.nobs = P.y.size(); P.p = static_cast<int>(P.X.cols());
+    if (Rf_isS4(data["X"])) { read_sparse(data["X"], P.Xs); P.p = P.Xs.p;
+    } else { P.X = as<Mat>(data["X"]); P.p = static_cast<int>(P.X.cols()); }
+    P.n = P.nobs = P.y.size();
     P.logdet_x = as<double>(data["logdet_x"]);
     P.fs = read_family(data["family"]); P.max_gb = allowed_memory();
     if (data.containsElementNamed("solver")) P.solver = as<int>(data["solver"]);
     P.Ad = as<Mat>(data["Xdisp"]); P.Az = as<Mat>(data["Xzi"]);
+    if (data.containsElementNamed("disp_known")) P.ad_known = as<Vec>(data["disp_known"]);
     P.beta_prec = as<double>(data["beta_prec"]); P.beta_pen = as<Vec>(data["beta_pen"]);
     P.cov_shape = as<double>(data["cov_shape"]);
     if (data.containsElementNamed("soft")) P.soft = as<double>(data["soft"]);
@@ -144,15 +153,52 @@ List gram_start_cpp(SEXP ptr) {
     for (int f = 0; f < E.F; ++f) {
         const Factor& g = E.P.fac[f]; Vec a(g.m), b(g.m);
         for (Index l = 0; l < g.m; ++l) { const Index c = g.off + l * g.K;
-            a[l] = !f ? E.gVZ(e, l * g.K) : E.gblocks ? E.gVo(e, c) : E.gVV(e, c); b[l] = !f ? E.gzz[l * g.K * g.K] : E.gblocks ? E.gdiag[f][l * g.K * g.K] : E.gVV(c, c); }
+            a[l] = !f ? E.gsparse ? E.gsb[E.gsp[l] * g.K + E.gsp[l + 1] - E.gsp[l] - 1] : E.gVZ(e, l * g.K) : E.gblocks ? E.gVo(e, c) : E.gVV(e, c); b[l] = !f ? E.gzz[l * g.K * g.K] : E.gblocks ? E.gdiag[f][l * g.K * g.K] : E.gVV(c, c); }
         U[f] = a; I[f] = b;
     }
     return List::create(Named("beta") = E.gb0, Named("variance") = E.gVV(e, e) / double(E.gn), Named("U") = U, Named("I") = I);
 }
+// Positions of the columns of X diag(scale) that do not depend linearly on earlier ones, where the scaled columns have unit mean square.
+// The squared pivots of the Cholesky decomposition of their crossproducts, divided by n, are the proportions of each column that the
+// earlier ones do not explain.
+// [[Rcpp::export]]
+Rcpp::IntegerVector independent_columns_cpp(SEXP X, Vec scale) {
+    SparseRows R; read_sparse(X, R); const int p = R.p; const Vec one = Vec::Constant(R.n, 1.0 / double(std::max<Index>(R.n, 1))); Mat A = Mat::Zero(p, p); const double tol = 1e-11;
+    R.crossproduct(one.data(), A, effective_threads()); for (int c = 0; c < p; ++c) for (int r = c; r < p; ++r) A(r, c) *= scale[r] * scale[c];
+    std::vector<int> keep; bool full = true;
+    { Mat L = A; full = p == 0 || dense_cholesky(L, effective_threads()); for (int c = 0; c < p && full; ++c) full = L(c, c) * L(c, c) > tol; }
+    if (full) { for (int c = 0; c < p; ++c) keep.push_back(c + 1); return Rcpp::wrap(keep); }
+    for (int c = 0; c < p; ++c) { // one column at a time, without the dependent ones
+        if (c % 64 == 0) Rcpp::checkUserInterrupt();
+        const double d = A(c, c); if (!(d > tol)) continue;
+        keep.push_back(c + 1); A.col(c).tail(p - c) /= std::sqrt(d); const auto v = A.col(c);
+        parallel_chunks(p - c - 1, 64, p - c > 500 ? effective_threads() : 1, [&](Index b, Index e, int) { for (Index k = c + 1 + b; k < c + 1 + e; ++k) if (v[k] != 0) A.col(k).tail(p - k).noalias() -= v[k] * v.tail(p - k); });
+    }
+    return Rcpp::wrap(keep);
+}
+// Inverse of a symmetric matrix with unit diagonal if its smallest eigenvalue is above `least`, or a matrix without elements.
+// [[Rcpp::export]]
+Mat positive_inverse_cpp(Mat H, double least) {
+    const int nt = effective_threads(); if (!dense_cholesky(H, nt)) return Mat(0, 0);
+    const Index n = H.rows(); if (H.diagonal().array().square().minCoeff() < least) return Mat(0, 0);
+    Vec v(n); for (Index i = 0; i < n; ++i) v[i] = 1 + 0.5 * std::sin(double(i + 1));
+    double x = 0; for (int k = 0; k < 12; ++k) { v.normalize(); Vec y = v; H.triangularView<Eigen::Lower>().solveInPlace(y); H.triangularView<Eigen::Lower>().transpose().solveInPlace(y); x = 1 / v.dot(y); v = y; }
+    if (!(x > least)) return Mat(0, 0);
+    Mat V; dense_inverse(H, V, nt); return V;
+}
+// Solution of the weighted least-squares problem with a sparse design, or an empty vector.
+// [[Rcpp::export]]
+Rcpp::NumericVector weighted_solve_cpp(SEXP X, Vec w, Vec z) {
+    SparseRows R; read_sparse(X, R); const int p = R.p; Mat A = Mat::Zero(p, p); R.crossproduct(w.data(), A, effective_threads()); Vec b = Vec::Zero(p); for (Index i = 0; i < R.n; ++i) R.add(i, w[i] * z[i], b.data());
+    const double ridge = 1e-8 * A.diagonal().mean(); A.diagonal().array() += ridge; if (!dense_cholesky(A, effective_threads())) return Rcpp::NumericVector(0);
+    A.triangularView<Eigen::Lower>().solveInPlace(b); A.triangularView<Eigen::Lower>().transpose().solveInPlace(b); return Rcpp::wrap(b);
+}
 // Linear predictor of a Gaussian model from the rows of its data.
 // [[Rcpp::export]]
 Rcpp::NumericVector gaussian_eta_cpp(List data, Vec beta, Vec u, List Lambda) {
-    const Rcpp::NumericVector offset = data["offset"]; const Eigen::Map<Mat> X = as<Eigen::Map<Mat>>(data["X"]); const Index n = offset.size();
+    const Rcpp::NumericVector offset = data["offset"]; const bool sparse = Rf_isS4(data["X"]); SparseRows Xs; if (sparse) read_sparse(data["X"], Xs);
+    const Rcpp::NumericMatrix Xr = sparse ? Rcpp::NumericMatrix(0, 0) : as<Rcpp::NumericMatrix>(data["X"]);
+    const Eigen::Map<const Mat> X(Xr.begin(), Xr.nrow(), Xr.ncol()); const Index n = offset.size();
     Rcpp::NumericVector out(n); Eigen::Map<Vec> eta(out.begin(), n); eta = Eigen::Map<const Vec>(offset.begin(), n);
     struct Part { const int* lev; const double* Z; Index K; Mat b; }; std::vector<Part> part; const List factors = data["factors"]; Index at = 0;
     for (int f = 0; f < factors.size(); ++f) {
@@ -160,6 +206,7 @@ Rcpp::NumericVector gaussian_eta_cpp(List data, Vec beta, Vec u, List Lambda) {
         part.push_back({lev.begin(), Z.begin(), Z.ncol(), L * Eigen::Map<const Mat>(u.data() + at, K, m)}); at += m * K;
     }
     parallel_chunks(n, 4096, effective_threads(), [&](Index b, Index e, int) {
+        if (sparse) for (Index i = b; i < e; ++i) eta[i] += Xs.dot(i, beta.data());
         if (X.cols()) eta.segment(b, e - b).noalias() += X.middleRows(b, e - b) * beta;
         for (const auto& q : part) for (Index k = 0; k < q.K; ++k) { const double *z = q.Z + n * k, *c = q.b.data() + k; for (Index i = b; i < e; ++i) eta[i] += z[i] * c[q.lev[i] * q.K]; }
     });
@@ -223,9 +270,11 @@ void engine_set_state_cpp(SEXP ptr, Vec u, Vec beta) {
     if (beta.size() == E.P.p) E.beta = beta;
 }
 
+static Mat inverse_of(const Eigen::LLT<Mat>& L, int nt) { if (L.rows() < 200) return L.solve(Mat::Identity(L.rows(), L.rows())); Mat out; dense_inverse(L.matrixLLT(), out, nt); return out; }
 // Everything the methods need at the parameter value psi.
 static List state(Engine& E, const Vec& psi) {
     Vec g; const double f = E.gram ? E.gram_value(psi, &g, true) : E.objective(psi, &g, 1e-20);
+    Mat half; if (E.border && E.P.p && E.KX.rows()) { half = E.KX.transpose(); E.Cllt.matrixL().solveInPlace(half); } // covariance from the fixed effects: half'half
     List Lam(E.F), cv(E.F); std::vector<std::vector<double>> pb(E.pt.size()), pv(E.pt.size()); // by level and position
     for (int k = 0; k < E.F; ++k) {
         const Factor& h = E.P.fac[k];
@@ -234,10 +283,7 @@ static List state(Engine& E, const Vec& psi) {
         const int Kc = h.Kc, Kr = h.Kzc; Rcpp::NumericVector a(Rcpp::Dimension(Kr, Kr, h.m));
         for (Index l = 0; l < h.m; ++l) {
             Mat H; E.level_inverse(k, l, H);
-            if (E.border && E.P.p) {
-                const Mat Kx = E.KX.middleRows((k == 0 ? 0 : E.q0 + h.off) + l * h.K, h.K);
-                H += Kx * E.Cllt.solve(Mat(Kx.transpose()));
-            }
+            if (half.cols()) { const auto x = half.middleCols((k == 0 ? 0 : E.q0 + h.off) + l * h.K, h.K); H.noalias() += x.transpose() * x; }
             if (Kc) Eigen::Map<Mat>(a.begin() + l * Kr * Kr, Kr, Kr) = h.Lambda.topLeftCorner(Kr, Kc) * H.topLeftCorner(Kc, Kc) * h.Lambda.topLeftCorner(Kr, Kc).transpose();
             for (size_t t = 0; t < E.pt.size(); ++t) if (E.pt[t].factor == k) {
                 const auto& q = E.pt[t]; const Mat& L = q.L[q.pat[l]]; const Index n = L.rows(), at = (k == 0 ? 0 : E.q0 + h.off) + l * h.K + q.col;
@@ -251,7 +297,7 @@ static List state(Engine& E, const Vec& psi) {
     if (E.P.fs.multi) { eta.resize(E.P.nobs); for (Index i = 0; i < E.P.nobs; ++i) { eta[i] = E.eta[i * E.P.nrow]; for (int d = 1; d < E.P.D; ++d) aux(i, d - 1) = E.eta[i * E.P.nrow + d]; } }
     return List::create(Named("value") = f, Named("gradient") = g, Named("u") = E.u, Named("beta") = E.beta, Named("eta") = eta, Named("eta_random") = aux,
                         Named("Lambda") = Lam, Named("condvar") = cv,
-                        Named("cov_beta") = E.border && E.P.p ? Mat(E.Cllt.solve(Mat::Identity(E.P.p, E.P.p))) : Mat(0, 0),
+                        Named("cov_beta") = E.border && E.P.p ? inverse_of(E.Cllt, E.threads()) : Mat(0, 0),
                         Named("cuts") = E.cuts, Named("p_mode") = f, Named("whitened") = E.rc.on ? E.s : Vec(), Named("position_sd") = [&] { Vec o(E.pt.size()); for (size_t t = 0; t < E.pt.size(); ++t) o[t] = E.pt[t].sd; return o; }(), Named("position_b") = Rcpp::wrap(pb), Named("position_v") = Rcpp::wrap(pv));
 }
 // [[Rcpp::export]]
@@ -270,7 +316,7 @@ Mat engine_joint_cpp(SEXP ptr, Vec psi) {
     if (E.gram) {
         E.border = true; const Vec g = psi.tail(psi.size() - E.P.p), b = psi.head(E.P.p);
         if (!std::isfinite(E.gram_value(g, nullptr, true))) Rcpp::stop("the model could not be evaluated at its estimates");
-        E.beta = b; return E.P.p ? Mat(E.Cllt.solve(Mat::Identity(E.P.p, E.P.p))) : Mat(0, 0);
+        E.beta = b; return E.P.p ? inverse_of(E.Cllt, E.threads()) : Mat(0, 0);
     }
     E.border = false;
     if (!E.set_parameters(psi) || !std::isfinite(E.find_mode(1e-18))) Rcpp::stop("the model could not be evaluated at its estimates");
@@ -296,8 +342,10 @@ static bool fd_hessian(Engine& E, const Vec& x, const Vec& h, Mat& H) {
         }
         H = 0.5 * (H + H.transpose()).eval(); return true;
     }
-    const Vec u0 = E.u, b0 = E.beta;
-    for (Index j = 0; j < n; ++j) {
+    const Vec u0 = E.u, b0 = E.beta; Mat Hb; Index first = 0;
+    // the block of the fixed effects in closed form; the other columns, which are few, include their rows for the fixed effects
+    if (E.has_beta_hessian() && E.beta_hessian(x, Hb)) { first = E.P.p; H.topLeftCorner(first, first) = Hb; }
+    for (Index j = first; j < n; ++j) {
         Vec gp, gm, y = x;
         double st = h[j]; bool ok = false;
         for (int t = 0; t < 4 && !ok; ++t, st *= 0.1) {
@@ -311,6 +359,7 @@ static bool fd_hessian(Engine& E, const Vec& x, const Vec& h, Mat& H) {
         if (!ok) return false;
         Rcpp::checkUserInterrupt();
     }
+    if (first) H.block(first, 0, n - first, first) = H.block(0, first, first, n - first).transpose();
     H = 0.5 * (H + H.transpose()).eval();
     E.u = u0; if (E.border) E.beta = b0;
     return true;
@@ -318,19 +367,44 @@ static bool fd_hessian(Engine& E, const Vec& x, const Vec& h, Mat& H) {
 
 // Newton's method on a finite-difference Hessian of the exact gradient. Confirms
 // that the optimum is a strict local minimum, polishes it, and returns the Hessian.
-struct Polish { Vec x, g; Mat H; double f = 0, decrement = kInf, mineig = 0; int flat = 0; bool ok = false; };
+struct Polish { Vec x, g; Mat H; double f = 0, decrement = kInf, mineig = 0; int flat = 0, iter = 0; bool ok = false; };
+// Smallest eigenvalue of a positive definite matrix by inverse iteration, from its Cholesky decomposition.
+static double smallest_eigenvalue(const Eigen::LLT<Mat>& llt, Index n) {
+    Vec v(n); for (Index i = 0; i < n; ++i) v[i] = 1 + 0.5 * std::sin(double(i + 1)); // a fixed vector without special structure
+    double x = 0; for (int k = 0; k < 12; ++k) { v.normalize(); const Vec y = llt.solve(v); x = 1 / v.dot(y); v = y; }
+    return x;
+}
 static Polish polish(Engine& E, Vec x, const Vec& start_scale, double tol, int maxit) {
     Polish R; R.x = x;
     const Index n = x.size();
     Vec g; double f = E.objective(x, &g, 1e-16);
     R.f = f; R.g = g;
     if (!std::isfinite(f)) return R;
-    Vec h = start_scale;
+    Vec h = start_scale; const double same = !E.gprofile && E.has_beta_hessian() ? 1e-8 : 1e-2; // the Hessian changes negligibly over a step with a smaller expected decrease
     for (int it = 0; it < maxit; ++it) {
-        if (!fd_hessian(E, x, h, R.H)) return R;
+        R.iter = it + 1; if (!fd_hessian(E, x, h, R.H)) return R;
         Vec sc(n);
         for (Index i = 0; i < n; ++i) sc[i] = R.H(i, i) > 1e-10 ? 1 / std::sqrt(R.H(i, i)) : 1;
         const Mat Hs = sc.asDiagonal() * R.H * sc.asDiagonal();
+        if (n > 60) { // with many parameters, a Cholesky decomposition replaces the eigendecomposition if the Hessian is positive definite
+            const Eigen::LLT<Mat> llt(Hs); R.mineig = llt.info() == Eigen::Success ? smallest_eigenvalue(llt, n) : -1;
+            if (R.mineig > 1e-14) {
+                R.flat = R.mineig < 1e-7; const Vec gs = sc.cwiseProduct(g), d = -llt.solve(gs); const double dec = -0.5 * gs.dot(d); R.decrement = dec;
+                if (dec < tol) { R.x = x; R.g = g; R.f = f; R.ok = true; return R; }
+                double t = 1; bool moved = false;
+                for (int k = 0; k < 16; ++k, t *= 0.4) {
+                    Vec gn; const Vec xn = x + t * sc.cwiseProduct(d); const double fn = E.objective(xn, &gn, 1e-16);
+                    if (!(std::isfinite(fn) && gn.allFinite() && fn < f + 1e-10 * (1 + std::fabs(f)))) continue;
+                    moved = true; const Vec gsn = sc.cwiseProduct(gn); const double decn = 0.5 * gsn.dot(llt.solve(gsn));
+                    x = xn; f = fn; g = gn; R.x = x; R.f = f; R.g = g; R.decrement = decn;
+                    if (dec < same && decn < tol) { R.ok = true; return R; }
+                    break;
+                }
+                if (!moved) { R.ok = dec < 1e-5; return R; }
+                h = (1e-3 * sc).cwiseMin(0.01 * (1 + x.array().abs()).matrix());
+                continue;
+            }
+        }
         Eigen::SelfAdjointEigenSolver<Mat> es(Hs);
         const Vec ev = es.eigenvalues(); const Mat Q = es.eigenvectors();
         R.mineig = n ? ev[0] : 1;
@@ -359,9 +433,9 @@ static Polish polish(Engine& E, Vec x, const Vec& start_scale, double tol, int m
                 moved = true;
                 const Vec gsn = Q.transpose() * sc.cwiseProduct(gn);
                 double decn = 0; for (Index i = 0; i < n; ++i) decn += 0.5 * gsn[i] * gsn[i] / std::max(std::fabs(ev[i]), 1e-7);
-                const bool close = dec < 1e-2 && !saddle;
+                const bool close = dec < same && !saddle;
                 x = xn; f = fn; g = gn; R.x = x; R.f = f; R.g = g; R.decrement = decn;
-                if (close && decn < tol) { R.ok = true; return R; } // the Hessian changes negligibly over this step
+                if (close && decn < tol) { R.ok = true; return R; }
                 break;
             }
         }
@@ -512,36 +586,44 @@ List engine_fit_cpp(SEXP ptr, Vec theta_aux, Vec beta, Vec prec, bool reml, bool
     Vec x1 = theta_aux;
     const auto maxstep = [](const Vec& x, int nb) { Vec s = (1.5 + 0.5 * x.array().abs()).matrix(); s.head(nb).setConstant(5); return s; };
     BfgsResult r;
-    bool stage1_ok = false;
-    if ((reml || p > 0) && !(skip_stage1 && !reml)) {
+    bool stage1_ok = false; const bool closed = !reml && E.P.Xs.on && E.has_beta_hessian();
+    if (closed) { E.beta = beta; stage1_ok = true; }
+    else if ((reml || p > 0) && !(skip_stage1 && !reml)) {
         E.border = p > 0;
         r = bfgs(make_objective(E, 1e-9), x1, H1, maxstep(x1, 0), E.iterative ? 0.01 : reml ? 1e-6 : 1e-3, maxit, report);
         it1 = r.iter; stage1_ok = std::isfinite(r.f) && r.g.size() == m;
         if (stage1_ok) { x1 = r.x; H1 = r.H; E.objective(x1, nullptr, 1e-9); }
         else { E.beta = beta; E.u.setZero(); }
     }
-    Vec x = x1; Mat H = H1;
+    Vec x = x1; Mat H = H1; Polish pl; bool direct = false;
     if (!reml) {
         x.resize(p + m); x << E.beta, x1;
         H = Mat::Zero(p + m, p + m);
         if (p > 0) {
             if (E.P.soft > 0) x.head(p) = beta; // the penalty may be what keeps beta finite
             else if (!stage1_ok) { E.border = true; if (!std::isfinite(E.objective(x1, nullptr, 1e-9))) { E.beta = beta; E.u.setZero(); } x.head(p) = E.beta; }
-            Mat Ci = E.P.soft > 0 ? Mat(4 * Mat::Identity(p, p) / double(E.P.nobs)) : E.Cllt.rows() == p ? Mat(E.Cllt.solve(Mat::Identity(p, p))) : Mat(Mat::Identity(p, p) / double(E.P.nobs));
+            Mat Ci = closed ? Mat(Mat::Identity(p, p) / double(E.P.nobs)) : E.P.soft > 0 ? Mat(4 * Mat::Identity(p, p) / double(E.P.nobs)) : E.Cllt.rows() == p ? Mat(E.Cllt.solve(Mat::Identity(p, p))) : Mat(Mat::Identity(p, p) / double(E.P.nobs));
             if (!Ci.allFinite()) Ci = Mat::Identity(p, p) / double(E.P.nobs);
             H.topLeftCorner(p, p) = Ci;
         }
         H.bottomRightCorner(m, m) = H1;
         E.border = false; if (E.guard > 0) E.guard = 0.1; // looser than in stage 1, whose result must be a valid start
-        r = bfgs(make_objective(E, 1e-9), x, H, maxstep(x, p), E.iterative ? 0.01 : hessian ? 1e-4 : tol, maxit, report);
-        it2 = r.iter;
+        // Newton's method from the start if the Hessian for the fixed effects is available in closed form
+        direct = (hessian || closed) && stage1_ok && E.has_beta_hessian();
+        if (direct) {
+            pl = polish(E, x, diff_scale(H, x), tol, closed ? std::max(newton_maxit, 40) : newton_maxit); it2 = pl.iter; direct = pl.ok && std::isfinite(pl.f);
+            if (direct) { r.f = pl.f; r.x = pl.x; r.g = pl.g; r.H = H; r.ok = true; }
+        }
+        if (!direct) { r = bfgs(make_objective(E, 1e-9), x, H, maxstep(x, p), E.iterative ? 0.01 : hessian && !(E.P.soft > 0 && E.P.Xs.on) ? 1e-4 : tol, maxit, report); it2 = r.iter; }
         if (!std::isfinite(r.f)) return List::create(Named("ok") = false, Named("reason") = "no finite starting value");
         x = r.x; H = r.H;
-        E.objective(x, nullptr, 1e-9);
+        if (!direct) E.objective(x, nullptr, 1e-9);
     }
     if (!std::isfinite(r.f)) return List::create(Named("ok") = false, Named("reason") = "no finite starting value");
-    Polish pl; pl.x = x; pl.f = r.f; pl.g = r.g; pl.decrement = r.decrement; pl.ok = r.ok;
-    if (hessian || E.iterative) {
+    if (!direct) { pl = Polish(); pl.x = x; pl.f = r.f; pl.g = r.g; pl.decrement = r.decrement; pl.ok = r.ok; }
+    if (!direct && hessian && E.P.soft > 0 && E.P.Xs.on && !E.has_beta_hessian()) { // the Hessian of the penalty is expensive; see soft_hessian()
+        const double c = E.P.soft; E.P.soft = 0; if (E.has_beta_hessian()) fd_hessian(E, x, diff_scale(H, x), pl.H); E.P.soft = c; E.objective(x, &pl.g, 1e-16); pl.mineig = 1;
+    } else if (!direct && (hessian || E.iterative)) {
         pl = E.iterative ? polish_estimated(E, x, 30 * diff_scale(H, x), tol, newton_maxit, verbose, mc) : polish(E, x, diff_scale(H, x), tol, newton_maxit);
         if (!std::isfinite(pl.f)) { pl.x = x; pl.f = r.f; pl.g = r.g; pl.decrement = r.decrement; pl.ok = false; }
         if (E.iterative) { // the log likelihood needs more vectors than the estimates, but only once
@@ -556,6 +638,20 @@ List engine_fit_cpp(SEXP ptr, Vec theta_aux, Vec beta, Vec prec, bool reml, bool
                         Named("sparse") = E.sparse, Named("iterative") = E.iterative, Named("probes") = mc.probes, Named("mc_ratio") = mc.ratio, Named("mc_loglik") = mc.loglik, Named("cg_iterations") = double(E.cg_iterations), Named("mc_draws") = E.iterative ? Vec(0.5 * E.probe_ld) : Vec());
 }
 
+struct UseQuadrature {
+    Engine& E;
+    UseQuadrature(Engine& e, const Vec& node, const Vec& lweight) : E(e) { E.placed = false; E.border = false; E.gh_node = node; E.gh_lw = lweight; }
+    ~UseQuadrature() { E.placed = false; E.gh_node.resize(0); E.gh_lw.resize(0); }
+};
+
+// Hessian of minus the log likelihood without the penalty for separation, with the block of the fixed effects in closed form, or an
+// empty list if that is not available.
+// [[Rcpp::export]]
+List engine_hessian_cpp(SEXP ptr, Vec psi, Vec node, Vec lweight, Vec step) {
+    Engine& E = *Rcpp::XPtr<Engine>(ptr); const double c = E.P.soft; E.P.soft = 0; Vec g; Mat H; bool ok;
+    { std::unique_ptr<UseQuadrature> q; E.border = false; if (node.size() > 1) q.reset(new UseQuadrature(E, node, lweight)); ok = E.has_beta_hessian(); if (ok) { E.objective(psi, &g, 1e-16); ok = fd_hessian(E, psi, step, H); } }
+    E.P.soft = c; return ok ? List::create(Named("hessian") = H, Named("gradient") = g) : List::create();
+}
 // Sets the factor of the penalty for separation; returns the previous value.
 // [[Rcpp::export]]
 double engine_soft_cpp(SEXP ptr, double value) { Engine& E = *Rcpp::XPtr<Engine>(ptr); const double old = E.P.soft; E.P.soft = value; return old; }
@@ -564,11 +660,6 @@ double engine_soft_cpp(SEXP ptr, double value) { Engine& E = *Rcpp::XPtr<Engine>
 double engine_soft_value_cpp(SEXP ptr, Vec psi) { Engine& E = *Rcpp::XPtr<Engine>(ptr); if (!(E.P.soft > 0)) return 0; E.border = false; E.set_parameters(psi); return E.soft_penalty(psi, nullptr); }
 
 // Uses adaptive quadrature in the objective for the lifetime of this object.
-struct UseQuadrature {
-    Engine& E;
-    UseQuadrature(Engine& e, const Vec& node, const Vec& lweight) : E(e) { E.placed = false; E.border = false; E.gh_node = node; E.gh_lw = lweight; }
-    ~UseQuadrature() { E.placed = false; E.gh_node.resize(0); E.gh_lw.resize(0); }
-};
 // Value of the objective by quadrature, with its gradient as an attribute if asked for.
 // [[Rcpp::export]]
 Rcpp::NumericVector engine_agq_value_cpp(SEXP ptr, Vec psi, Vec node, Vec lweight, bool gradient = false) {
@@ -608,6 +699,12 @@ List engine_agq_fit_cpp(SEXP ptr, Vec psi, Mat hess, Vec node, Vec lweight, int 
     const Index n = psi.size();
     Vec sc(n); const double top = hess.diagonal().cwiseAbs().maxCoeff();
     for (Index i = 0; i < n; ++i) sc[i] = 1 / std::sqrt(std::max(std::fabs(hess(i, i)), 1e-8 * top));
+    if (E.has_beta_hessian()) { // Newton's method, without the quasi-Newton iterations below
+        const Polish pl = polish(E, psi, 1e-3 * sc, tol, 15);
+        if (pl.ok && std::isfinite(pl.f) && pl.mineig > 0) return List::create(Named("ok") = true, Named("psi") = pl.x, Named("value") = pl.f, Named("gradient") = pl.g, Named("hessian") = pl.H,
+                        Named("decrement") = pl.decrement, Named("mineig") = pl.mineig, Named("flat") = pl.flat, Named("converged") = true,
+                        Named("iterations") = Rcpp::IntegerVector::create(0, pl.iter), Named("evaluations") = E.neval, Named("factorizations") = E.nfactor, Named("sparse") = false);
+    }
     Eigen::SelfAdjointEigenSolver<Mat> es(Mat(sc.asDiagonal() * hess * sc.asDiagonal()));
     const Mat W = sc.asDiagonal() * es.eigenvectors() * es.eigenvalues().cwiseAbs().cwiseMax(1e-4).cwiseSqrt().cwiseInverse().asDiagonal();
     const auto report = [&](int it, double f, const Vec&) { if (verbose) Rcpp::Rcout << "quadrature iteration " << it << "  -2 log L = " << 2 * f << "\n"; Rcpp::checkUserInterrupt(); };
@@ -665,7 +762,7 @@ Mat engine_scores_cpp(SEXP ptr, Vec psi, Vec node, Vec lweight, Rcpp::IntegerVec
     RMat out = RMat::Zero(m, psi.size()); Mat gc = Mat::Zero(nc, m);
     for (Index i = 0; i < E.P.nobs; ++i) {
         const int j = cl[i];
-        if (p) for (Index r = i * E.P.nrow; r < (i + 1) * E.P.nrow; ++r) out.row(j).head(p) += z[r] * E.P.X.row(r);
+        if (p) for (Index r = i * E.P.nrow; r < (i + 1) * E.P.nrow; ++r) E.add_x(r, z[r], out.data() + Index(j) * out.cols());
         if (nc) { const int c = static_cast<int>(E.P.y[i]); if (c <= nc) gc(c - 1, j) += a[0][i]; if (c > 1) gc(c - 2, j) += a[1][i]; continue; }
         if (nd && !E.rc.on) out.row(j).segment(o, nd) += a[0][i] * E.P.Ad.row(i);
         if (E.P.fs.fam == ORDBETA) { double g[2] = {0, 0}; E.cut_gradient(a[1][i], a[2][i], psi.data() + o + nd, g); for (int k = 0; k < ns; ++k) out(j, o + nd + k) += g[k]; continue; }
@@ -715,13 +812,13 @@ Vec engine_correction_cpp(SEXP ptr, Mat psi, Mat eps) {
 // t' H^{-1} t (variance of the known random effects) and K' t (for the
 // covariance with beta). Requires a preceding evaluation with border = true.
 // [[Rcpp::export]]
-List engine_newrow_cpp(SEXP ptr, List Z, List lev) {
+List engine_newrow_cpp(SEXP ptr, List Z, List lev, bool slopes = true) {
     Engine& E = *Rcpp::XPtr<Engine>(ptr);
     if (E.F == 0) Rcpp::stop("no random effects");
     std::vector<Mat> z(E.F); std::vector<Rcpp::IntegerVector> l(E.F);
     for (int f = 0; f < E.F; ++f) { z[f] = as<Mat>(Z[f]) * E.P.fac[f].Lambda; l[f] = as<Rcpp::IntegerVector>(lev[f]); }
     const Index n = z[0].rows(); const int p = E.P.p;
-    Vec v(n); Mat D = Mat::Zero(n, p);
+    Vec v(n); Mat D = Mat::Zero(slopes ? n : 0, p);
     const Index bs = 32;
     for (Index b = 0; b < n; b += bs) {
         const Index k = std::min(bs, n - b);
@@ -732,10 +829,58 @@ List engine_newrow_cpp(SEXP ptr, List Z, List lev) {
         }
         RMat Y = R; E.solve_u(Y);
         v.segment(b, k) = R.cwiseProduct(Y).colwise().sum().transpose();
-        if (E.border && p) D.middleRows(b, k).noalias() = R.transpose() * E.KX;
+        if (slopes && E.border && p) D.middleRows(b, k).noalias() = R.transpose() * E.KX;
         Rcpp::checkUserInterrupt();
     }
     return List::create(Named("var") = v, Named("D") = D);
+}
+
+// Derivatives of the conditional means of the random effects with respect to the fixed effects by quadrature; see mean_slopes().
+// [[Rcpp::export]]
+Mat engine_mean_slopes_cpp(SEXP ptr, Vec psi, Vec node, Vec lweight) { Engine& E = *Rcpp::XPtr<Engine>(ptr); const UseQuadrature q(E, node, lweight); return E.mean_slopes(psi); }
+// d'V d for each new row, where d = (x + G't, r), t is its row of Z Lambda, and G contains the derivatives of the random effects with
+// respect to the fixed effects. With an empty G, these are the derivatives -K at the mode, after an evaluation with border = true.
+// t has few nonzero elements, so that products of V with the rows of G replace the products with d.
+// [[Rcpp::export]]
+Vec row_variance_cpp(SEXP ptr, List Z, List lev, SEXP X, Mat V, Mat rest, Mat G) {
+    Engine& E = *Rcpp::XPtr<Engine>(ptr); const int p = E.P.p, r = static_cast<int>(rest.cols()), nt = E.threads(); SparseRows S; Mat Xd; if (Rf_isS4(X)) read_sparse(X, S); else Xd = as<Mat>(X);
+    const Index n = rest.rows(); if (!G.size()) G = -E.KX;
+    if (G.rows() != E.q || G.cols() != p || V.rows() != p + r) Rcpp::stop("internal error: dimensions in row_variance_cpp()");
+    std::vector<Mat> z(E.F); std::vector<Rcpp::IntegerVector> l(E.F); std::vector<const int*> lp(E.F); std::vector<char> used(E.q, 0);
+    for (int f = 0; f < E.F; ++f) { z[f] = as<Mat>(Z[f]) * E.P.fac[f].Lambda; l[f] = as<Rcpp::IntegerVector>(lev[f]); lp[f] = l[f].begin(); }
+    const auto first = [&](int f, Index i) { return (f == 0 ? Index(0) : E.q0 + E.P.fac[f].off) + Index(lp[f][i]) * E.P.fac[f].K; };
+    for (int f = 0; f < E.F; ++f) for (Index i = 0; i < n; ++i) if (lp[f][i] >= 0) for (int a = 0; a < E.P.fac[f].K; ++a) used[first(f, i) + a] = 1;
+    std::vector<Index> at(E.q, -1), rows; for (Index k = 0; k < E.q; ++k) if (used[k]) { at[k] = rows.size(); rows.push_back(k); }
+    const Index m = rows.size(); Mat Gt(p, m), GV(p + r, m); for (Index k = 0; k < m; ++k) Gt.col(k) = G.row(rows[k]).transpose(); // columns are contiguous
+    parallel_chunks(m, 16, nt, [&](Index b, Index e, int) { GV.middleCols(b, e - b).noalias() = V.leftCols(p) * Gt.middleCols(b, e - b); });
+    Vec out(n);
+    parallel_chunks(n, 256, nt, [&](Index b, Index e, int) {
+        std::vector<std::pair<Index, double>> t; std::vector<std::pair<int, double>> d;
+        for (Index i = b; i < e; ++i) {
+            t.clear(); d.clear(); for (int f = 0; f < E.F; ++f) if (lp[f][i] >= 0) for (int a = 0; a < E.P.fac[f].K; ++a) if (z[f](i, a) != 0) t.emplace_back(at[first(f, i) + a], z[f](i, a));
+            if (S.on) for (Index k = S.ptr[i]; k < S.ptr[i + 1]; ++k) d.emplace_back(S.col[k], S.x[k]); else for (int k = 0; k < p; ++k) d.emplace_back(k, Xd(i, k));
+            for (int k = 0; k < r; ++k) d.emplace_back(p + k, rest(i, k));
+            double v = 0; for (const auto& c : d) { const double* w = V.data() + Index(c.first) * (p + r); double s = 0; for (const auto& q : d) s += w[q.first] * q.second; v += s * c.second; }
+            for (const auto& c : t) { double s = 0; const double* w = GV.data() + c.first * (p + r); for (const auto& q : d) s += w[q.first] * q.second; v += 2 * c.second * s; for (const auto& q : t) v += c.second * q.second * GV.col(c.first).head(p).dot(Gt.col(q.first)); }
+            out[i] = v;
+        }
+    });
+    return out;
+}
+// Inverse of the lower Cholesky factor of a covariance matrix, or an empty matrix.
+// [[Rcpp::export]]
+Mat whitening_cpp(Mat V) {
+    const int nt = effective_threads(); if (!dense_cholesky(V, nt)) return Mat(0, 0);
+    const Index n = V.rows(); Mat W = Mat::Zero(n, n);
+    parallel_chunks(n, 96, nt, [&](Index a, Index b, int) { const Index m = n - a; W.block(a, a, b - a, b - a).setIdentity(); auto R = W.block(a, a, m, b - a); V.block(a, a, m, m).triangularView<Eigen::Lower>().solveInPlace(R); });
+    return W;
+}
+// diag(L V L')
+// [[Rcpp::export]]
+Vec row_quad_cpp(const Eigen::Map<Mat> L, const Eigen::Map<Mat> V) {
+    const Index p = L.cols(); const int nt = effective_threads(); const Mat Lt = L.transpose(); Vec out(L.rows());
+    parallel_chunks(L.rows(), 32, nt, [&](Index a, Index b, int) { const Mat W = V * Lt.middleCols(a, b - a); for (Index i = a; i < b; ++i) out[i] = W.col(i - a).dot(Lt.col(i)); }); (void) p;
+    return out;
 }
 
 // Densities and derivatives of a family, for tests and for simulation checks.
@@ -785,3 +930,13 @@ Vec nearest_cpp(Mat x) {
 // Runs when the library is loaded. Compiled routines can then be called only by their registered R objects, not by strings.
 // [[Rcpp::init]]
 void turboglmm_force_symbols(DllInfo* dll) { R_forceSymbols(dll, TRUE); }
+
+// Hessian for the fixed effects at psi in closed form and by differences, for the tests.
+// [[Rcpp::export]]
+List engine_beta_hessian_cpp(SEXP ptr, Vec psi, Vec node, Vec lweight, double step = 1e-4) {
+    Engine& E = *Rcpp::XPtr<Engine>(ptr); const UseQuadrature q(E, node, lweight); if (node.size() == 1) E.gh_node.resize(0);
+    if (!E.has_beta_hessian()) return List::create();
+    Mat H; if (!E.beta_hessian(psi, H)) Rcpp::stop("the Hessian could not be computed");
+    const int p = E.P.p; Mat D(p, p); Vec g1, g2; for (int j = 0; j < p; ++j) { Vec y = psi; y[j] += step; E.objective(y, &g1, 1e-18); y[j] = psi[j] - step; E.objective(y, &g2, 1e-18); D.col(j) = (g1 - g2).head(p) / (2 * step); }
+    return List::create(Named("exact") = H, Named("difference") = D);
+}
