@@ -54,6 +54,11 @@ reference:
   - confint.turboglmm
   - cluster_robust
   - bootstrap
+- title: Planning a study
+  desc: Power, smallest detectable effect, and sample size by simulation from the planned analysis.
+  contents:
+  - plan_study
+  - power
 - title: Assessment of a fit
   contents:
   - check_fit

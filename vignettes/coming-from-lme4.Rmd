@@ -114,7 +114,7 @@ For linear models, the defaults correspond to `lmerTest::lmer()`, and `ddf = "ke
 * Covariates need not be centered or scaled to achieve convergence, since this is done internally.
 * A term such as `(1 + f || id)` with a factor `f` yields independent coefficients. In version 1.1 of lme4 the coefficients of a factor remain correlated.
 
-* In `dispformula`, glmmTMB interprets `~ 0` as a residual variance of zero. This is not available in turboglmm, which reports an error, because the residual variance is always estimated.
+* In `dispformula`, glmmTMB interprets `~ 0` as a residual variance of zero. In turboglmm, `~ 0` alone results in an error. Residual variances that are known, as in a meta-analysis, can be specified as `dispformula = ~ 0 + offset(log(v))`, where `v` contains the variances. The corresponding offset in glmmTMB is `log(v) / 2`, because its dispersion model refers to the standard deviation.
 * For the ordered beta distribution, `predict(fit)` and `fitted(fit)` return the mean of the response, which includes the values 0 and 1. The corresponding prediction of glmmTMB is the mean of the beta part. The estimates of the two packages are the same.
 * The lognormal distribution of turboglmm assumes a constant variance of the logarithm of the response, as in a linear model for `log(y)`. In glmmTMB the standard deviation of the response itself is constant, so the two are different models.
 

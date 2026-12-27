@@ -360,6 +360,13 @@ List engine_fit_cpp(SEXP ptr, Vec theta_aux, Vec beta, Vec prec, bool reml, bool
         if (verbose) Rcpp::Rcout << (E.border ? "stage 1" : "stage 2") << "  iteration " << it << "  -2 log L = " << 2 * f << "\n";
         Rcpp::checkUserInterrupt();
     };
+    if (m == 0 && (reml || p == 0)) { // nothing to optimize, as with known residual variances and no random effects
+        E.border = p > 0; const Vec x(0); const double f = E.objective(x, nullptr, 1e-20);
+        return List::create(Named("ok") = std::isfinite(f), Named("reason") = "no finite likelihood", Named("psi") = x, Named("value") = f, Named("gradient") = x, Named("hessian") = Mat(0, 0),
+                            Named("decrement") = 0.0, Named("mineig") = 1.0, Named("flat") = false, Named("converged") = true, Named("iterations") = Rcpp::IntegerVector::create(0, 0),
+                            Named("evaluations") = E.neval, Named("factorizations") = E.nfactor, Named("sparse") = E.sparse, Named("iterative") = false, Named("probes") = 0, Named("mc_ratio") = 0.0,
+                            Named("mc_loglik") = 0.0, Named("cg_iterations") = 0.0);
+    }
     int it1 = 0, it2 = 0;
     Mat H1 = Mat::Zero(m, m); H1.diagonal() = prec;
     Vec x1 = theta_aux;

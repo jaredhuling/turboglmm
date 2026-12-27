@@ -104,7 +104,7 @@ ddf_choices <- c("auto", "satterthwaite", "kenward-roger", "between-within", "as
 coef_df <- function(object, L, ddf = "auto") {
     ddf <- match.arg(ddf, c(ddf_choices, "clusters")); if (ddf == "auto") ddf <- default_ddf(object)
     if (ddf == "kenward-roger") { check_kr(object); return(apply(L, 1L, function(l) kr_f(object, matrix(l, 1L))[["df"]])) }
-    switch(ddf, clusters = rep(object$robust$m - 1, nrow(L)), satterthwaite = if (length(object$Sigma) || !is.null(object$spec$correlation)) satterthwaite_df(object, L) else rep(object$nused - length(object$internal$beta), nrow(L)), # exact without random effects
+    switch(ddf, clusters = rep(object$robust$m - 1, nrow(L)), satterthwaite = if (length(object$Sigma) || !is.null(object$spec$correlation)) satterthwaite_df(object, L) else rep(if (length(object$aux$disp)) object$nused - length(object$internal$beta) else Inf, nrow(L)), # exact without random effects
            "between-within" = between_within_df(object, L), asymptotic = rep(Inf, nrow(L)))
 }
 

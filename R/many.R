@@ -54,7 +54,7 @@ turboglmm_many <- function(formula, data, responses, family = stats::gaussian(),
             if (is.null(shared) || !complete[j]) call_fit(Y[[j]])
             else {
                 y <- Y[[j]][rows]; M <- shared$M; frame <- shared$frame; frame[[1L]] <- y
-                M$resp <- make_response(y, stats::model.weights(frame), family); check_support(M$resp, family$family, !is.null(shared$spec$ziformula))
+                M$resp <- known_dispersion(make_response(y, stats::model.weights(frame), family), M$dp); check_support(M$resp, family$family, !is.null(shared$spec$ziformula))
                 for (v in c("y", "size", "wt")) M$data[[v]] <- M$resp[[v]][M$perm]
                 fit_model(M, shared$spec, frame, shared$call, shared$formula, shared$REML, shared$nAGQ, NULL, shared$control)
             }

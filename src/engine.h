@@ -872,7 +872,7 @@ public:
         }
         if (pt.size() && !position_parameters(th)) return false;
         o += P.ntheta;
-        if (rc.on && !whiten(th + rc.start, P.Ad * psi.segment(o, nd()))) return false;
+        if (rc.on && !whiten(th + rc.start, nd() ? Vec(P.Ad * psi.segment(o, nd())) : Vec(Vec::Zero(P.n)))) return false;
         set_lambda();
         const auto fill = [&](int slot, const Vec& v) {
             a[slot] = v; if (!P.fs.multi) { la[slot].resize(P.n); sa[slot].resize(P.n); wa[slot].resize(P.n); }
@@ -888,7 +888,7 @@ public:
             fill(0, up); fill(1, dn);
             return cuts.allFinite();
         }
-        if (nd()) { fill(0, rc.on ? Vec(Vec::Zero(P.n)) : Vec(P.Ad * psi.segment(o, nd()))); o += nd(); }
+        if (P.fs.disp) { fill(0, rc.on || nd() == 0 ? Vec(Vec::Zero(P.n)) : Vec(P.Ad * psi.segment(o, nd()))); o += nd(); }
         if (P.fs.fam == ORDBETA) { // the upper cutpoint is the lower one plus exp(.) if both exist
             const double c1 = (P.fs.bounds & 1) ? psi[o] : 0, c2 = P.fs.bounds == 3 ? c1 + std::exp(psi[o + 1]) : P.fs.bounds == 2 ? psi[o] : 0;
             fill(1, Vec::Constant(P.nobs, c1)); fill(2, Vec::Constant(P.nobs, c2));

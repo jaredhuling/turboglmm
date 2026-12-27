@@ -40,11 +40,11 @@ inflation. Offsets are not available in this formula.}
 \item{dispformula}{One-sided formula for the logarithm of the dispersion parameter,
 which is the residual variance for the Gaussian family. Random effects are
 available for all families with a dispersion parameter except the Tweedie family.
-Offsets are not available in this formula.}
+An offset specifies known values, as in \code{~ 0 + offset(log(v))}; see the section on known residual variances.}
 
 \item{weights}{Prior weights. As in \code{\link[stats:glm]{stats::glm()}}, these are numbers of trials
 for a binomial proportion and divide the dispersion for the Gaussian, Gamma,
-inverse Gaussian, t, and Tweedie families. For the other families they are
+inverse Gaussian, t, lognormal, and Tweedie families. For the other families they are
 frequency weights. Rows with a weight of zero do not affect the estimates and are not counted by \code{nobs()},
 but they have fitted values.
 Sampling weights of a survey require \code{\link[=svyglmm]{svyglmm()}}.}
@@ -245,6 +245,18 @@ structures factorize a matrix for each group, so the time increases with the cub
 
 For other families, a random effect such as \code{exp(time | id)} in the main formula describes
 correlation over time. In a Gaussian model, such a term adds to the independent residuals, whereas \code{correlation} replaces them.
+}
+
+\section{Known residual variances}{
+
+In a meta-analysis, each observation is an estimate from one study, and its sampling variance is known. With the
+variances in a variable \code{v}, the argument \code{dispformula = ~ 0 + offset(log(v))} fixes the residual variances at these values. In
+glmmTMB, the dispersion formula of a Gaussian model describes the logarithm of the standard deviation (as of version 1.1.15), so that the same model has
+the offset \code{log(v) / 2} there. In such a model, a grouping factor can have a level for each observation, so that \code{y ~ 1 + (1 | study)}
+is the random-effects model for one estimate per study. With \code{~ 1 + offset(log(v))}, the residual variances are proportional
+to \code{v}, and the factor is estimated. This is the same model as with \code{weights = 1 / v}.
+
+Offsets in \code{dispformula} are available for the families whose dispersion is divided by the prior weights: Gaussian, Gamma, inverse Gaussian, t, lognormal, and Tweedie.
 }
 
 \section{Relation to other packages}{

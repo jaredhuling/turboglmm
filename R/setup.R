@@ -238,6 +238,14 @@ make_response <- function(y, w, family) {
     if (any(!is.finite(y))) stop("the response has non-finite values", call. = FALSE)
     list(y = as.numeric(y), size = as.numeric(size), wt = w, ncat = ncat, levels = lev)
 }
+# Known dispersions v from offset(log(v)). The dispersion of an observation is phi / wt for these families, so an
+# offset is the same as a division of the prior weight by v, also in the constant of the likelihood.
+weighted_families <- c("gaussian", "Gamma", "inverse.gaussian", "t", "lognormal", "tweedie")
+known_dispersion <- function(resp, dp) {
+    if (is.null(dp$offset)) return(resp)
+    if (any(!is.finite(dp$offset))) stop("the offset in 'dispformula' has values that are not finite; with offset(log(v)), the variances v must be positive", call. = FALSE)
+    resp$wt <- resp$wt * exp(-as.numeric(dp$offset)); resp
+}
 # Rows that contribute to the likelihood. As in glm(), only these count as observations.
 used_rows <- function(resp) resp$wt > 0 & resp$size > 0
 # Which bounds occur in an ordered beta response: 1 for 0, 2 for 1, 3 for both.
@@ -437,10 +445,10 @@ start_values <- function(resp, offset, E, family) {
     if (name == "ordbeta") pos <- y > 0 & y < 1
     r2 <- if (is.null(mu)) NULL else (y / (if (base == "prob") pmax(resp$size, 1e-300) else 1) - mu)[pos]^2; m <- mu[pos]
     if (d$family$disp) {
-        v <- switch(name, gaussian = mean(r2 * resp$wt[pos]), t = 0.5 * mean(r2), Gamma = mean(r2 / m^2), inverse.gaussian = mean(r2 / m^3), lognormal = log1p(mean(r2 / m^2)),
+        v <- switch(name, gaussian = mean(r2 * resp$wt[pos]), t = 0.5 * mean(r2 * resp$wt[pos]), Gamma = mean(r2 / m^2), inverse.gaussian = mean(r2 / m^3), lognormal = log1p(mean(r2 / m^2)),
                     beta = , ordbeta = max(1, mean(m * (1 - m)) / mean(r2) - 1), betabinomial = 5, tweedie = mean(r2 / m^1.5),
                     nbinom1 = , truncated_nbinom1 = max(0.2, mean(r2 / m) - 1), max(0.5, min(50, sum(m^2) / max(sum(r2 - m), 1e-3 * sum(m^2)))))
-        v <- min(max(v, 1e-10), 1e10)
+        v <- min(max(v, 1e-10), 1e10); if (!ncol(E$od$X)) v <- 1 # known dispersions
         if (name %in% c("gaussian", "t", "Gamma", "inverse.gaussian", "lognormal", "tweedie")) v <- 0.6 * v
         pscale <- v
         a <- numeric(ncol(E$od$X)); a <- as.numeric(crossprod(E$od$X, rep(log(v), n))) / n

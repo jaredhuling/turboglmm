@@ -12,6 +12,9 @@
   se.fit = FALSE,
   allow.new.levels = FALSE,
   marginal = FALSE,
+  interval = c("none", "confidence", "prediction"),
+  level = 0.95,
+  weights = NULL,
   ...
 )
 }
@@ -39,11 +42,45 @@ effects, which yields the expected response for a randomly selected new group wi
 In contrast, \code{re.form = NA} yields the mean for a group whose random effects are zero. The two are
 equal for the identity link and differ for nonlinear links. Standard errors include the uncertainty of the variance parameters.}
 
+\item{interval}{\code{"confidence"} for limits of the mean, or \code{"prediction"} for limits of a new observation, as in \code{\link[stats:predict.lm]{stats::predict.lm()}}.}
+
+\item{level}{Level of the intervals.}
+
+\item{weights}{For prediction intervals, the prior weights of the new observations, as in \code{\link[=turboglmm]{turboglmm()}}. For a binomial response these are the
+numbers of trials. The default is 1 for \code{newdata} and otherwise the weights used in the fit.}
+
 \item{...}{Not used.}
 }
 \value{
-A vector or matrix, or a list with components \code{fit} and \code{se.fit}.
+A vector or matrix, or a list with components \code{fit} and \code{se.fit}. With \code{interval}, \code{fit} is a matrix with the columns \code{fit}, \code{lwr}, and \code{upr}.
 }
 \description{
 Predictions from a mixed model
+}
+\section{Prediction intervals}{
+
+A prediction interval contains a future observation with probability \code{level}. By default the observation belongs to a group in the data, whose random effects are predicted.
+With \code{marginal = TRUE} it belongs to a new group, and the interval also contains the variation between groups. In a meta-analysis, for example, this is the
+interval for the estimate of a new study. Levels that were not in the data can also be combined with observed levels of other grouping factors, with \code{allow.new.levels = TRUE}.
+
+For Gaussian models with the identity link, the interval is the prediction plus or minus a quantile of the t distribution times the square root of the sum of the squared standard error, the
+residual variance, and, for new groups, the variance of the random effects. The degrees of freedom are obtained from the estimated precision of this sum, as in Satterthwaite's method. Without random effects the
+result is that of \code{\link[stats:predict.lm]{stats::predict.lm()}}.
+
+For other models, the limits are quantiles of the distribution of the response, averaged over the uncertainty of the linear predictor, which is taken as normal. The uncertainty of
+the dispersion and the variances is not included, so that the coverage can be below the nominal level when there are few groups. For counts and proportions, the limits
+are possible values of the response, and the coverage is usually above the nominal level because the distribution is discrete.
+
+Prediction intervals are not available for ordinal responses, for binary responses with one trial, and for models with random effects in \code{ziformula} or \code{dispformula}.
+}
+
+\examples{
+set.seed(1)
+d <- data.frame(school = gl(20, 10), x = rnorm(200))
+d$score <- 50 + 3 * d$x + rnorm(20, 0, 4)[d$school] + rnorm(200, 0, 6)
+fit <- turboglmm(score ~ x + (1 | school), data = d)
+new <- data.frame(school = c("1", "2"), x = 0)
+predict(fit, new, interval = "confidence")                  # mean of each school
+predict(fit, new, interval = "prediction")                  # one more student in each school
+predict(fit, new, interval = "prediction", marginal = TRUE) # a student in a new school
 }

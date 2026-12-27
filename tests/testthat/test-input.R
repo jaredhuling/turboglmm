@@ -24,13 +24,12 @@ test_that("a large but well-determined variance is not treated as separation", {
     set.seed(5); d <- data.frame(id = factor(rep(1:400, each = 4)), x = rnorm(1600)); d$y <- rbinom(1600, 1, plogis(0.5 * d$x + 15 * rnorm(400)[d$id])); expect_silent(f <- turboglmm(y ~ x + (1 | id), d, binomial, nAGQ = 1)); expect_false(isTRUE(f$spec$prior$soft)); expect_gt(exp(f$varpar), 8)
 })
 test_that("arguments without an effect are reported", {
-    f <- turboglmm(z ~ x + (1 | id), im); expect_error(predict(f, interval = "prediction"), "no argument 'interval'"); expect_warning(predict(f, tpye = "link"), "ignored: tpye"); expect_silent(predict(f, type = "link"))
-    expect_error(turboglmm(z ~ x + (1 | id), im, dispformula = ~ 0), "always estimated"); expect_silent(turboglmm(z ~ x + (1 | id), im, dispformula = ~ 0 + g))
+    f <- turboglmm(z ~ x + (1 | id), im); expect_warning(predict(f, tpye = "link"), "ignored: tpye"); expect_silent(predict(f, type = "link"))
+    expect_error(turboglmm(z ~ x + (1 | id), im, dispformula = ~ 0), "needs known values"); expect_silent(turboglmm(z ~ x + (1 | id), im, dispformula = ~ 0 + g))
 })
 test_that("offsets outside the main formula are an error", { # they were once ignored without a message
     d <- transform(im, v = 0.5 + abs(x), k = rpois(length(x), 1))
-    expect_error(turboglmm(z ~ x + (1 | id), d, dispformula = ~ 1 + offset(log(v))), "offset() in 'dispformula'", fixed = TRUE)
-    expect_error(turboglmm(z ~ x + (1 | id), d, dispformula = ~ 0 + offset(log(v))), "offset() in 'dispformula'", fixed = TRUE)
+    expect_error(turboglmm(k ~ x + (1 | id), d, nbinom2(), dispformula = ~ 1 + offset(log(v))), "offset() in 'dispformula' is not available for the nbinom2 family", fixed = TRUE)
     expect_error(turboglmm(k ~ x + (1 | id), d, poisson, ziformula = ~ 1 + offset(v)), "offset() in 'ziformula'", fixed = TRUE)
     expect_error(turboglmm(k ~ x + (1 | id), d, poisson, ziformula = ~ offset(v) + (1 | id)), "offset() in 'ziformula'", fixed = TRUE)
 })

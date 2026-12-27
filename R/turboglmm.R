@@ -140,6 +140,15 @@
 #'
 #' For other families, a random effect such as `exp(time | id)` in the main formula describes
 #' correlation over time. In a Gaussian model, such a term adds to the independent residuals, whereas `correlation` replaces them.
+#' @section Known residual variances:
+#' In a meta-analysis, each observation is an estimate from one study, and its sampling variance is known. With the
+#' variances in a variable `v`, the argument `dispformula = ~ 0 + offset(log(v))` fixes the residual variances at these values. In
+#' glmmTMB, the dispersion formula of a Gaussian model describes the logarithm of the standard deviation (as of version 1.1.15), so that the same model has
+#' the offset `log(v) / 2` there. In such a model, a grouping factor can have a level for each observation, so that `y ~ 1 + (1 | study)`
+#' is the random-effects model for one estimate per study. With `~ 1 + offset(log(v))`, the residual variances are proportional
+#' to `v`, and the factor is estimated. This is the same model as with `weights = 1 / v`.
+#'
+#' Offsets in `dispformula` are available for the families whose dispersion is divided by the prior weights: Gaussian, Gamma, inverse Gaussian, t, lognormal, and Tweedie.
 #' @section Relation to other packages:
 #' The Laplace approximation can use either the observed or the expected
 #' information of the random effects. This package and glmmTMB use the observed
@@ -158,10 +167,10 @@
 #' @param dispformula One-sided formula for the logarithm of the dispersion parameter,
 #'   which is the residual variance for the Gaussian family. Random effects are
 #'   available for all families with a dispersion parameter except the Tweedie family.
-#'   Offsets are not available in this formula.
+#'   An offset specifies known values, as in `~ 0 + offset(log(v))`; see the section on known residual variances.
 #' @param weights Prior weights. As in [stats::glm()], these are numbers of trials
 #'   for a binomial proportion and divide the dispersion for the Gaussian, Gamma,
-#'   inverse Gaussian, t, and Tweedie families. For the other families they are
+#'   inverse Gaussian, t, lognormal, and Tweedie families. For the other families they are
 #'   frequency weights. Rows with a weight of zero do not affect the estimates and are not counted by `nobs()`,
 #'   but they have fitted values.
 #'   Sampling weights of a survey require [svyglmm()].
@@ -213,16 +222,18 @@ turboglmm <- function(formula, data = NULL, family = stats::gaussian(), ziformul
     if (is.null(data)) data <- environment(formula)
     if (!is.null(ziformula) && identical(deparse1(ziformula[[length(ziformula)]]), "0")) ziformula <- NULL
     zf <- parse_part(ziformula, "zi"); df <- parse_part(dispformula, "disp")
-    for (nm in c("dispformula", "ziformula")) if ("offset" %in% all.names(get(nm)))
-        stop(sprintf("offset() in '%s' is not available; offsets can be used only in the main formula", nm),
-             if (nm == "dispformula") ". For a Gaussian model with known relative precisions, use 'weights', which divide the residual variance", call. = FALSE)
+    if ("offset" %in% all.names(ziformula)) stop("offset() in 'ziformula' is not available; offsets can be used only in the main formula and in 'dispformula'", call. = FALSE)
+    if (known <- "offset" %in% all.names(dispformula)) {
+        if (!family$family %in% weighted_families) stop(sprintf("offset() in 'dispformula' is not available for the %s family; it is available for %s", family$family, paste(weighted_families, collapse = ", ")), call. = FALSE)
+        if (!length(all.vars(dispformula))) stop("the offset in 'dispformula' must be the logarithm of a variable, for example offset(log(v))", call. = FALSE)
+    }
     if (length(df$bars) && family$family == "tweedie") stop("random effects in 'dispformula' are not available for the tweedie family", call. = FALSE)
     if (!is.null(ziformula) && (family$family %in% c("gaussian", "t", "cumulative", "tweedie")))
         stop(sprintf("zero inflation is not available for the %s family", family$family), call. = FALSE)
     if ((length(all.vars(dispformula)) || length(df$bars)) && !isTRUE(family_table[[family$family]]$disp))
         stop(sprintf("the %s family has no dispersion parameter, so 'dispformula' cannot be used", family$family), call. = FALSE)
-    if (isTRUE(family_table[[family$family]]$disp) && !length(df$bars) && !length(all.vars(dispformula)) && attr(stats::terms(dispformula), "intercept") == 0L)
-        stop("'dispformula = ~ 0' is not available: the dispersion parameter is always estimated. For a Gaussian model whose residuals follow ar1() or another structure, use the argument 'correlation'", call. = FALSE)
+    if (isTRUE(family_table[[family$family]]$disp) && !known && !length(df$bars) && !length(all.vars(dispformula)) && attr(stats::terms(dispformula), "intercept") == 0L)
+        stop("'dispformula = ~ 0' needs known values of the dispersion, for example ~ 0 + offset(log(v)) with the variances v of the observations. For a Gaussian model whose residuals follow ar1() or another structure, use the argument 'correlation'", call. = FALSE)
     rescor <- parse_correlation(correlation)
     if (!is.null(rescor) && (family$family != "gaussian" || family$link != "identity")) stop("'correlation' is available only for Gaussian models with the identity link; for other models use a random effect in the main formula such as exp(time | id)", call. = FALSE)
     if (!is.null(rescor) && length(df$bars)) stop("'correlation' cannot be combined with random effects in 'dispformula'", call. = FALSE)
@@ -287,7 +298,7 @@ build_model <- function(spec, frame) {
     check_support(resp, spec$family$family, !is.null(spec$ziformula))
     if (spec$family$family %in% c("gaussian", "t") && n > 1L && all(resp$y == resp$y[1L]) && all(off == off[1L])) stop("the response has the same value in all rows used", call. = FALSE)
     zi <- if (is.null(spec$ziformula)) NULL else sub_design(spec$zi_fixed, frame)
-    dp <- sub_design(spec$disp_fixed, frame)
+    dp <- sub_design(spec$disp_fixed, frame); resp <- known_dispersion(resp, dp)
     terms <- make_terms(spec$bars, frame, spec$cov); smooths <- NULL
     if (length(spec$smooths)) {
         sm <- build_smooths(spec$smooths, frame, environment(spec$fixed)); smooths <- sm$parts; terms <- c(terms, sm$terms)
@@ -296,7 +307,7 @@ build_model <- function(spec, frame) {
     if (!is.null(spec$correlation) && any(vapply(terms, is_position, TRUE))) stop("random effects at positions, such as exp(time | id), cannot be combined with 'correlation'", call. = FALSE)
     for (t in terms) if (!t$known && !is_smooth(t) && !is_position(t)) {
         if (nlevels(t$f) < 2L) stop(sprintf("the grouping factor '%s' has only one level", t$name), call. = FALSE)
-        if (term_part(t) == "cond" && nlevels(t$f) * t$k >= n && spec$family$family %in% c("gaussian", "t", "Gamma", "inverse.gaussian", "lognormal") && nlevels(t$f) >= n)
+        if (term_part(t) == "cond" && ncol(dp$X) && nlevels(t$f) * t$k >= n && spec$family$family %in% c("gaussian", "t", "Gamma", "inverse.gaussian", "lognormal") && nlevels(t$f) >= n)
             stop(sprintf("the grouping factor '%s' has a level for every observation, so its variance cannot be separated from the residual variance", t$name), call. = FALSE)
     }
     E <- engine_data(resp, off, fx$X, dp$X, if (is.null(zi)) NULL else zi$X, terms, spec$family, spec$prior,
