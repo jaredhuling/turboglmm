@@ -24,6 +24,13 @@ test_that("vectorized and generic code agree for the common models", {
     expect_equal(a, b, tolerance = 1e-12)
     f$code <- 2L; f$link_code <- 1L; eta <- pmin(eta, 20)
     expect_equal(turboglmm:::family_eval_cpp(f, y, z + 1, z + 2, eta, z, z, z, TRUE), turboglmm:::family_eval_cpp(f, y, z + 1, z + 2, eta, z, z, z, FALSE), tolerance = 1e-12)
+    # families with a dispersion parameter: values and derivatives, for each row on its own
+    eta <- c(rnorm(600, 0, 2), -8, 8, 0); w <- rep(c(0.5, 1, 3), length.out = n)
+    for (a0 in c(-8, -1, 0.7, 4, 12, 25)) for (k in 1:3) {
+        f$code <- c(5L, 3L, 9L)[k]; f$link_code <- c(1L, 1L, 0L)[k]; f$disp <- TRUE; f$shape <- k == 3L; if (k == 2L && a0 > 4) next
+        y <- switch(k, rpois(n, exp(pmin(eta + 1, 6))), exp(eta + rnorm(n) * exp(min(a0, 0) / 2)), eta + rnorm(n) * exp(min(a0, 4) / 2))
+        for (a1 in if (k == 3L) c(-1, 1.5, 6, 25) else 0) { r <- lapply(c(TRUE, FALSE), function(fast) turboglmm:::family_eval_cpp(f, y, z + 1, w, eta, z + a0, z + a1, z, fast)); expect_equal(r[[1L]], r[[2L]], tolerance = 1e-10) }
+    }
 })
 
 test_that("models can be simulated and refitted for every family", {

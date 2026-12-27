@@ -398,18 +398,103 @@ inline double fast_poisson(const EvalIn& in, Index k, const EvalOut& o, int orde
     return ll;
 }
 
+// The same for other common models with a dispersion parameter. Gamma functions that depend only on the parameters are
+// computed again only when these change from one row to the next. The derivatives follow from the densities in log_density().
+typedef Eigen::Array<double, Eigen::Dynamic, 1, 0, 256, 1> Block;
+typedef Eigen::Map<const Eigen::ArrayXd> InMap;
+typedef Eigen::Map<Eigen::ArrayXd> OutMap;
+
+// Gamma with log link: l = nu (1 + q - e) + H(log(nu)), nu = wt / phi, e = y / m, q = log(e).
+inline bool can_fast_gamma(const EvalIn& in, Index k) { // for a very small variance the generic code is more accurate
+    InMap y(in.y, k), a0(in.a[0], k), wt(in.wt, k);
+    return y.minCoeff() > 0 && a0.minCoeff() > -9 && wt.minCoeff() > 0 && wt.maxCoeff() < 1e3;
+}
+inline double fast_gamma(const EvalIn& in, Index k, const EvalOut& o, int order, bool pseudo) {
+    InMap y(in.y, k), a0(in.a[0], k), wt(in.wt, k), eta(in.eta, k);
+    Block nu = (-a0).exp(), v(k), h(k), h1(k); if (pseudo) v = wt; else { nu *= wt; v.setOnes(); }
+    const Block q = y.log() - eta, e = q.exp(), r = nu * (1 + q - e);
+    for (Index i = 0; i < k; ++i) {
+        if (i && nu[i] == nu[i - 1]) { h[i] = h[i - 1]; h1[i] = h1[i - 1]; continue; }
+        const Jet2 t = stirling_rest(Jet2{{std::log(nu[i]), 1, 0}}); h[i] = t.v[0]; h1[i] = t.v[1];
+    }
+    const double ll = (v * (r + h)).sum();
+    if (order == 0) return ll;
+    const Block w = v * nu * e;
+    OutMap(o.s, k) = v * nu * (e - 1); OutMap(o.w, k) = w;
+    if (order == 3) {
+        OutMap(o.dw, k) = -w;
+        if (o.la[0]) { OutMap(o.la[0], k) = -v * (r + h1); OutMap(o.sa[0], k) = v * nu * (1 - e); OutMap(o.wa[0], k) = -w; }
+    }
+    return ll;
+}
+// Negative binomial with log link and variance m + m^2 / theta: with p = m / (m + theta),
+// l = -theta log(1 + m / theta) + y log(p) + lgamma(theta + y) - lgamma(theta).
+inline double fast_nb2(const EvalIn& in, Index k, const EvalOut& o, int order) {
+    InMap y(in.y, k), a0(in.a[0], k), wt(in.wt, k), eta(in.eta, k);
+    const Block x = eta - a0, th = a0.exp(), u = (-x.abs()).exp(), c = u / (1 + u), lr = x.max(0.0) + u.log1p();
+    Block g(k), g1(k); double t0[64], t1[64], at = std::numeric_limits<double>::quiet_NaN(); bool have[64];
+    for (Index i = 0; i < k; ++i) { // gamma functions, stored for small counts
+        if (th[i] != at) { at = th[i]; std::fill(have, have + 64, false); }
+        const int j = y[i] < 64 ? static_cast<int>(y[i]) : 64; const bool store = j < 64 && j == y[i];
+        if (store && have[j]) { g[i] = t0[j]; g1[i] = t1[j]; continue; }
+        const Jet2 t = lgamma_diff(Jet2{{at, 1, 0}}, y[i]); g[i] = t.v[0]; g1[i] = t.v[1];
+        if (store) { have[j] = true; t0[j] = g[i]; t1[j] = g1[i]; }
+    }
+    const double ll = (wt * (g - th * lr + y * (x - lr))).sum();
+    if (order == 0) return ll;
+    const Block p = (x > 0).select(1 - c, c), pq = c * (1 - c), n = y + th;
+    OutMap(o.s, k) = wt * (y - n * p); OutMap(o.w, k) = wt * n * pq;
+    if (order == 3) {
+        OutMap(o.dw, k) = wt * n * pq * (1 - 2 * p);
+        if (o.la[0]) {
+            OutMap(o.la[0], k) = wt * (n * p - y - th * lr + th * g1); OutMap(o.sa[0], k) = wt * (n * pq - th * p);
+            OutMap(o.wa[0], k) = wt * pq * (th - n * (1 - 2 * p));
+        }
+    }
+    return ll;
+}
+// t distribution with identity link: with c = wt / (phi nu) and u = c (y - eta)^2,
+// l = -((1 + nu) log(1 + u) + log(phi)) / 2 + a function of nu.
+inline double fast_student(const EvalIn& in, Index k, const EvalOut& o, int order, bool pseudo) {
+    InMap y(in.y, k), a0(in.a[0], k), a1(in.a[1], k), wt(in.wt, k), eta(in.eta, k);
+    Block c = (-a0 - a1).exp(), v(k), h(k), h1(k); if (pseudo) v = wt; else { c *= wt; v = (wt > 0).select(Block::Ones(k), 0.0); }
+    const Block nu = a1.exp(), r = y - eta, u = c * r * r, L = u.log1p();
+    for (Index i = 0; i < k; ++i) {
+        if (i && a1[i] == a1[i - 1]) { h[i] = h[i - 1]; h1[i] = h1[i - 1]; continue; }
+        const Jet2 t = lgamma_half_rest(Jet2{{a1[i], 1, 0}}); h[i] = t.v[0]; h1[i] = t.v[1];
+    }
+    const double ll = (v * (h - 0.5 * ((1 + nu) * L + a0))).sum();
+    if (order == 0) return ll;
+    const Block d = 1 / (1 + u), b = v * c * d, m = (1 + nu) * b, w = m * (1 - u) * d;
+    OutMap(o.s, k) = m * r; OutMap(o.w, k) = w;
+    if (order == 3) {
+        OutMap(o.dw, k) = 2 * m * c * r * (3 - u) * d * d;
+        const Block f = (1 + nu) * u * d, sa = -m * r * d, wa = m * (3 * u - 1) * d * d;
+        if (o.la[0]) { OutMap(o.la[0], k) = 0.5 * v * (f - 1); OutMap(o.sa[0], k) = sa; OutMap(o.wa[0], k) = wa; }
+        if (o.la[1]) { OutMap(o.la[1], k) = v * (h1 - 0.5 * (nu * L - f)); OutMap(o.sa[1], k) = sa + nu * b * r; OutMap(o.wa[1], k) = wa + nu * b * (1 - u) * d; }
+    }
+    return ll;
+}
+
 // order: 0 value, 2 Newton quantities, 3 everything needed for the gradient.
 inline double evaluate(const FamilySpec& fs, EvalIn in, Index k, EvalOut out, int order, bool allow_fast = true) {
-    if (allow_fast && !fs.zi && ((fs.fam == BINOMIAL && fs.link == LOGIT) || (fs.fam == POISSON && fs.link == LOG))) {
+    const bool log_link = fs.link == LOG, vectorized = (fs.fam == BINOMIAL && fs.link == LOGIT) || (fs.fam == POISSON && log_link) || (fs.fam == NB2 && log_link) ||
+        (fs.fam == GAMMA && log_link && can_fast_gamma(in, k)) || (fs.fam == STUDENT && fs.link == IDENTITY);
+    if (allow_fast && !fs.zi && k > 0 && vectorized) {
         double ll = 0;
         for (Index r = 0; r < k; r += 256) {
             const Index m = std::min<Index>(256, k - r);
-            EvalIn i2 = in; EvalOut o2 = out;
+            EvalIn i2 = in; EvalOut o2 = out; const auto skip = [r](double*& x) { if (x) x += r; };
             i2.y += r; i2.size += r; i2.wt += r; i2.eta += r;
-            if (o2.s) o2.s += r;
-            if (o2.w) o2.w += r;
-            if (o2.dw) o2.dw += r;
-            ll += fs.fam == BINOMIAL ? fast_logit(i2, m, o2, order) : fast_poisson(i2, m, o2, order);
+            for (int j = 0; j < 3; ++j) { if (i2.a[j]) i2.a[j] += r; skip(o2.la[j]); skip(o2.sa[j]); skip(o2.wa[j]); }
+            skip(o2.s); skip(o2.w); skip(o2.dw);
+            switch (fs.fam) {
+            case BINOMIAL: ll += fast_logit(i2, m, o2, order); break;
+            case POISSON:  ll += fast_poisson(i2, m, o2, order); break;
+            case NB2:      ll += fast_nb2(i2, m, o2, order); break;
+            case GAMMA:    ll += fast_gamma(i2, m, o2, order, fs.pseudo); break;
+            default:       ll += fast_student(i2, m, o2, order, fs.pseudo);
+            }
         }
         return ll;
     }
