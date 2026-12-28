@@ -171,3 +171,7 @@ Kündig, P. and Sigrist, F. (2026). Scalable Krylov subspace methods for general
 Sterzinger, P. and Kosmidis, I. (2023). Maximum softly-penalized likelihood for mixed effects logistic regression. *Statistics and Computing*, 33(2), 53.
 
 Ubaru, S., Chen, J., and Saad, Y. (2017). Fast estimation of tr(f(A)) via stochastic Lanczos quadrature. *SIAM Journal on Matrix Analysis and Applications*, 38(4), 1075-1099.
+
+## Development
+
+Developed by Jared Huling. Development was assisted by Claude, primarily Opus 5.6.

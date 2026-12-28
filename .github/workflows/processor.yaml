@@ -1,0 +1,41 @@
+# Computing time on an Intel or AMD processor, started by hand:
+#   gh workflow run processor.yaml
+# Compares the usual build of the package, a build for the processor of the computer, and MixedModels.jl.
+name: Processor comparison
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          use-public-rspm: true
+      - uses: r-lib/actions/setup-r-dependencies@v2
+        with:
+          dependencies: '"hard"'
+          extra-packages: any::lme4
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: '1'
+      - name: Build twice
+        run: |
+          mkdir -p "$RUNNER_TEMP/usual" "$RUNNER_TEMP/native" "$RUNNER_TEMP/data"
+          R CMD INSTALL --preclean --library="$RUNNER_TEMP/usual" .
+          printf 'CXX17FLAGS = -g -O2 -march=native\n' > "$RUNNER_TEMP/native.mk"
+          R_MAKEVARS_USER="$RUNNER_TEMP/native.mk" R CMD INSTALL --preclean --library="$RUNNER_TEMP/native" . | tee "$RUNNER_TEMP/native.log"
+          grep -q -- '-march=native' "$RUNNER_TEMP/native.log"
+          julia -e 'using Pkg; Pkg.activate(joinpath(ENV["RUNNER_TEMP"], "jl")); Pkg.add(["MixedModels", "CSV", "DataFrames"])'
+      - name: Compare
+        run: |
+          lscpu | grep -E 'Model name|avx' | cut -c1-400
+          export OPENBLAS_NUM_THREADS=1
+          for i in 1 2; do
+            R_LIBS="$RUNNER_TEMP/usual" Rscript bench/study/processor.R "turboglmm usual build" "$RUNNER_TEMP/data"
+            R_LIBS="$RUNNER_TEMP/native" Rscript bench/study/processor.R "turboglmm native build"
+            julia --project="$RUNNER_TEMP/jl" bench/study/processor.jl "$RUNNER_TEMP/data"
+          done

@@ -30,6 +30,8 @@ satterthwaite_df <- function(object, L) {
 #'   likelihood ratio test. For standard deviations and correlations these intervals are preferable to Wald intervals when there are few groups or a
 #'   variance is near zero, in which case the lower limit can be zero. `"boot"` uses percentiles of a parametric
 #'   bootstrap, which requires much more time but does not assume that the estimates are normally distributed.
+#'   If a variance is estimated as zero or a correlation as one, standard errors do not describe the uncertainty
+#'   of the parameters in that covariance matrix. Their Wald intervals are therefore returned as `NA`, with a message.
 #' @param component `"cond"` for fixed effects, `"varpar"` for standard deviations and
 #'   correlations of the random effects, `"all"` for both.
 #' @param nsim Number of bootstrap samples.
@@ -76,8 +78,19 @@ confint.turboglmm <- function(object, parm, level = 0.95, method = c("wald", "pr
         q1 <- stats::qt(a[2L], coef_df(object, diag(length(beta)), ddf))
         cbind(beta - q1 * se, beta + q1 * se)
     }
-    m2 <- if (length(vp)) { se <- sqrt(diag(object$vcov_varpar)); se[se == 0] <- NA; m <- back(cbind(vp - q * se, vp + q * se)); rownames(m) <- names(vp); m }
+    m2 <- if (length(vp) && component != "cond") {
+        se <- sqrt(diag(object$vcov_varpar)); se[se == 0] <- NA; b <- singular_varpar(object); se[b] <- NA
+        if (any(b & (!is.character(parm) | names(vp) %in% parm))) message("No Wald intervals are given for parameters of covariance matrices that are estimated as singular.",
+            if (is.null(object$survey) && !is_iterative(object)) " The method \"profile\" is suitable for them.")
+        m <- back(cbind(vp - q * se, vp + q * se)); rownames(m) <- names(vp); m
+    }
     pick(switch(component, cond = m1, varpar = m2, rbind(m1, m2)))
+}
+
+# TRUE for the elements of object$varpar that belong to a singular covariance matrix.
+singular_varpar <- function(object) {
+    M <- engine_of(object)$model; n <- vapply(M$terms, function(t) length(natural_names(list(terms = list(t)))), 1L)
+    c(rep(as.logical(object$singular), n), rep(singular_correlation(object), length(object$varpar) - sum(n)))
 }
 
 # Refits with one coefficient held fixed through the offset.

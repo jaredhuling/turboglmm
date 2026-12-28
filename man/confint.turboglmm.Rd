@@ -26,7 +26,9 @@
 deviations and on the inverse hyperbolic tangent scale for correlations. \code{"profile"} inverts the
 likelihood ratio test. For standard deviations and correlations these intervals are preferable to Wald intervals when there are few groups or a
 variance is near zero, in which case the lower limit can be zero. \code{"boot"} uses percentiles of a parametric
-bootstrap, which requires much more time but does not assume that the estimates are normally distributed.}
+bootstrap, which requires much more time but does not assume that the estimates are normally distributed.
+If a variance is estimated as zero or a correlation as one, standard errors do not describe the uncertainty
+of the parameters in that covariance matrix. Their Wald intervals are therefore returned as \code{NA}, with a message.}
 
 \item{component}{\code{"cond"} for fixed effects, \code{"varpar"} for standard deviations and
 correlations of the random effects, \code{"all"} for both.}

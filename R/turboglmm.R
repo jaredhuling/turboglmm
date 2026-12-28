@@ -755,7 +755,17 @@ turboglmm_control <- function(tol = 1e-8, maxit = 200L, restarts = 3L, hessian =
 #' article, and `logLik()` returns the log likelihood without the penalty at the penalized
 #' estimates. The functions [anova()] and [drop1()] refit the models without the penalty,
 #' because likelihood ratio tests remain well defined under separation.
-#' @references Sterzinger, P. and Kosmidis, I. (2023). Maximum softly-penalized likelihood for mixed
+#'
+#' With `avoid_singular = 1`, the penalty for a random intercept is the logarithm of its standard
+#' deviation. This is the default recommended by Chung et al. (2013) for linear models with a random
+#' intercept, and corresponds to a gamma prior for the standard deviation with shape 2 and a rate that
+#' approaches zero. In their notation, `avoid_singular` equals the shape minus one. If the unpenalized
+#' estimate is zero, the penalized estimate is approximately one standard error above zero.
+#' @references Chung, Y., Rabe-Hesketh, S., Dorie, V., Gelman, A., and Liu, J. (2013). A nondegenerate
+#'   penalized likelihood estimator for variance parameters in multilevel models. *Psychometrika*,
+#'   78(4), 685-709.
+#'
+#'   Sterzinger, P. and Kosmidis, I. (2023). Maximum softly-penalized likelihood for mixed
 #'   effects logistic regression. *Statistics and Computing*, 33(2), 53.
 #' @param soft If `TRUE`, the penalty described under Details is used. It is available for
 #'   binary and binomial responses.

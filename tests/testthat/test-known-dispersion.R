@@ -6,7 +6,7 @@ all_of <- function(f) c(fixef(f), f$varpar, logLik(f), sqrt(diag(vcov(f))))
 same_fit <- function(f, g, tol = 1e-4) expect_equal(all_of(f), all_of(g), tolerance = tol, ignore_attr = TRUE)
 tmb_fit <- function(...) suppressWarnings(glmmTMB::glmmTMB(...))
 same_tmb <- function(f, g, loglik = TRUE) { expect_equal(unname(fixef(f)), unname(glmmTMB::fixef(g)$cond), tolerance = 1e-4); expect_equal(unname(sqrt(diag(vcov(f)))), unname(sqrt(diag(vcov(g)$cond))), tolerance = 1e-4)
-    if (loglik) { expect_equal(as.numeric(logLik(f)), as.numeric(logLik(g)), tolerance = 1e-6); expect_equal(attr(logLik(f), "df"), attr(logLik(g), "df")) } }
+    if (loglik) { expect_equal(as.numeric(logLik(f)), -g$fit$objective, tolerance = 1e-6); expect_equal(attr(logLik(f), "df"), attr(logLik(g), "df")) } } # logLik(g) is NA if the Hessian of glmmTMB is not positive definite
 
 test_that("binomial and count responses need not be whole numbers", {
     for (k in list(list(p ~ x, binomial, stats::binomial), list(m ~ x, poisson, stats::poisson))) { expect_warning(f <- turboglmm(k[[1]], nd, k[[2]]), "not a whole number"); g <- suppressWarnings(glm(k[[1]], k[[3]], nd))

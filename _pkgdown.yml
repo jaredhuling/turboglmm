@@ -3,6 +3,13 @@ template:
   bootstrap: 5
   math-rendering: katex
 
+footer:
+  structure:
+    left: [developed_by, assistance]
+    right: built_with
+  components:
+    assistance: "Development was assisted by Claude, primarily Opus 5.6."
+
 navbar:
   structure:
     left: [intro, reference, articles, news]
