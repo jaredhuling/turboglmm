@@ -134,7 +134,14 @@ between_within_df <- function(object, L) {
     inner <- rowSums(between) == 0
     # In a Cox model, the baseline hazards of the strata take the place of the intercept if the strata do not vary within the groups. Coefficients that are estimated within the groups have normal tests, because neither the number
     # of rows, which can be divided without a change of the likelihood, nor the number of events is a sample size for them.
-    base <- if (!is_cox(object)) 0L else { s <- cox_strata(object$spec$strata, object$frame, environment(object$formula))[use]; g <- droplevels(terms[[1L]]$f[use]); if (all(rowSums(table(g, s) > 0) == 1L)) nlevels(droplevels(s)) else 1L }; d <- rep(if (base) Inf else max(1, n - sum(m) - sum(inner)), p)
-    for (f in seq_along(m)) d <- ifelse(between[, f], pmin(d, max(1, m[f] - base - sum(between[, f]))), d)
+    base <- if (!is_cox(object)) 0L else { s <- cox_strata(object$spec$strata, object$frame, environment(object$formula))[use]; g <- droplevels(terms[[1L]]$f[use]); if (all(rowSums(table(g, s) > 0) == 1L)) nlevels(droplevels(s)) else 1L }
+    # With one row for each level, as in counts for whole groups or a random intercept for each observation, a factor does not reduce the rows
+    # that remain for the coefficients, and all of them are constant within its levels.
+    # If few groups have several rows, a covariate that varies within them is also estimated from the differences between groups: its degrees
+    # of freedom are at least the number of groups minus the number of coefficients.
+    single <- m == n; rest <- n - sum(m[!single]); outer <- rowSums(between[, !single, drop = FALSE]) > 0
+    d <- ifelse(outer, Inf, if (base) Inf else max(1, rest - sum(!outer), min(m) - p))
+    for (f in which(!single)) d <- ifelse(between[, f], pmin(d, max(1, m[f] - base - sum(between[, f]))), d)
+    if (base && any(single)) d <- pmin(d, max(1, n - base - p))
     apply(abs(L) > 1e-12, 1L, function(use) if (any(use)) min(d[use]) else Inf)
 }

@@ -64,3 +64,14 @@ test_that("a forked process uses one thread", {
     r <- parallel::mclapply(1:2, function(i) { turboglmm_threads(2); c(turboglmm_threads()$threads, fixef(turboglmm(c ~ x + (1 | id), d, poisson, control = turboglmm_control(threads = 2)))) }, mc.cores = 2)
     expect_equal(r[[1]][[1]], 1); expect_equal(r[[1]][-1], fixef(turboglmm(c ~ x + (1 | id), d, poisson)))
 })
+test_that("between-within degrees of freedom allow for groups with one row", {
+    set.seed(3); d <- data.frame(id = factor(1:30), trt = rep(0:1, 15), n = 10); d$y <- rbinom(30, 10, plogis(rnorm(30)))
+    f <- turboglmm(cbind(y, n - y) ~ trt + (1 | id), d, binomial); expect_equal(unname(coef(summary(f))[, "df"]), c(28, 28))
+    quiet <- function(e) suppressMessages(suppressWarnings(e))
+    # a random intercept for each observation does not change the degrees of freedom of the other coefficients
+    e <- expand.grid(time = 1:4, id = factor(1:12)); e$obs <- factor(1:48); e$trt <- as.numeric(as.integer(e$id) > 6); e$x <- rnorm(48); e$y <- rpois(48, exp(1 + rnorm(12, 0, 0.5)[e$id] + rnorm(48, 0, 0.5)))
+    df <- function(f) unname(coef(summary(f))[, "df"]); a <- quiet(turboglmm(y ~ trt + x + (1 | id), e, poisson)); b <- quiet(turboglmm(y ~ trt + x + (1 | id) + (1 | obs), e, poisson))
+    expect_equal(df(a), c(10, 10, 35)); expect_equal(df(b), df(a))
+    # few groups with several rows
+    s <- data.frame(id = factor(c(1:28, 1, 2)), x = rnorm(30)); s$y <- rpois(30, exp(1 + rnorm(28, 0, 0.5)[s$id])); expect_equal(df(quiet(turboglmm(y ~ x + (1 | id), s, poisson)))[2], 26)
+})
