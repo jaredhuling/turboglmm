@@ -120,68 +120,6 @@ print.turboglmm_influence <- function(x, n = 5L, digits = 3L, ...) {
     print(data.frame(nobs = x$nobs[o], Cook = signif(x$cooks.distance[o], digits), round(s, 2L), check.names = FALSE)); invisible(x)
 }
 
-#' Diagnostic plots
-#'
-#' For a fitted model, the plots show (1) quantile residuals against fitted values with a smooth trend, (2) a normal
-#' quantile plot of these residuals, and (3) normal quantile plots of the predicted random effects with 95%
-#' intervals. For the result of [influence()], the plot shows Cook's distance for each group.
-#'
-#' Quantile residuals approximately follow a standard normal distribution for each family if the model is correct,
-#' so the first two plots can be read in the same way for binary, count, and continuous responses. The trend in the first plot should be near zero.
-#' The residuals are conditional on the predicted random effects, which reduces their variance when groups are small.
-#' For ordinal models, the first plot uses the linear predictor. The random part of the residuals for discrete responses is generated with a fixed seed.
-#' @param x A fitted model or the result of `influence()`.
-#' @param which Numbers of the plots to draw.
-#' @param n Number of groups to label.
-#' @param ... Graphical parameters passed to [graphics::points()] for a model, or to [graphics::plot.default()] for the result of `influence()`.
-#' @return `x`, invisibly.
-#' @examples
-#' set.seed(3)
-#' d <- data.frame(id = factor(rep(1:30, each = 8)), x = rnorm(240))
-#' d$y <- rpois(240, exp(0.3 * d$x + 0.5 * rnorm(30)[d$id]))
-#' plot(turboglmm(y ~ x + (1 | id), d, poisson))
-#' @export
-plot.turboglmm <- function(x, which = 1:3, ...) {
-    blue <- "#2a78d6"; gray <- "gray60"; ink <- "gray20"; ordinal <- x$family$family == "cumulative"
-    if (any(which %in% 1:2) && !ordinal && (is_count(x$family$family) || is_binomial(x$family$family)) && !is_whole(row_info(x))) {
-        message("the residuals are not shown, because quantile residuals need whole numbers in the response"); which <- setdiff(which, 1:2) }
-    r <- if (any(which %in% 1:2)) with_seed(1L, as.numeric(stats::na.omit(residuals.turboglmm(x, "quantile"))))
-    terms <- if (3L %in% which) do.call(c, lapply(which(!x$smooth), function(i) lapply(seq_len(ncol(x$ranef[[i]])), function(k) c(i, k))))
-    zero <- vapply(terms, function(t) x$Sigma[[t[1L]]][min(t[2L], nrow(x$Sigma[[t[1L]]])), min(t[2L], nrow(x$Sigma[[t[1L]]]))] < 1e-8 * max(1, mean(x$linear.predictors^2)), TRUE)
-    if (any(zero)) { message("not shown, because the estimated variance is zero: ", paste(unique(names(x$ranef)[vapply(terms[zero], `[`, 1L, 1L)]), collapse = ", ")); terms <- terms[!zero] }
-    k <- sum(which %in% 1:2) + length(terms); if (!k) stop("there is nothing to plot", call. = FALSE)
-    if (k > 1L && identical(graphics::par("mfrow"), c(1L, 1L))) { op <- graphics::par(mfrow = if (k <= 2L) c(1L, k) else if (k <= 4L) c(2L, 2L) else grDevices::n2mfrow(k), mar = c(4.2, 4.2, 2.6, 1)); on.exit(graphics::par(op)) }
-    pts <- function(a, b, ...) do.call(graphics::points, utils::modifyList(list(a, b, pch = 16, cex = 0.7, col = grDevices::adjustcolor(blue, if (length(a) > 500L) 0.35 else 0.7)), list(...)))
-    frame <- function(a, b, main, xlab, ylab) graphics::plot(a, b, type = "n", main = main, xlab = xlab, ylab = ylab, bty = "l", las = 1, cex.main = 1, font.main = 1)
-    if (1L %in% which) {
-        f <- if (ordinal) x$linear.predictors else as.numeric(stats::na.omit(fitted.turboglmm(x)))
-        frame(f, r, "Residuals and fitted values", if (ordinal) "Linear predictor" else "Fitted value", "Quantile residual")
-        graphics::abline(h = 0, col = gray); pts(f, r, ...); graphics::lines(stats::lowess(f, r), col = ink, lwd = 2)
-    }
-    if (2L %in% which) {
-        q <- stats::qnorm(stats::ppoints(length(r)))[rank(r, ties.method = "first")]
-        frame(q, r, "Distribution of the residuals", "Normal quantile", "Quantile residual"); graphics::abline(0, 1, col = gray); pts(q, r, ...)
-    }
-    for (t in terms) {
-        b <- x$ranef[[t[1L]]][, t[2L]]; v <- x$condvar[[t[1L]]]; s <- if (is.null(v)) rep(0, length(b)) else sqrt(pmax(if (length(dim(v)) == 3L) v[t[2L], t[2L], ] else as.numeric(v), 0)); s[!is.finite(s)] <- 0
-        q <- stats::qnorm(stats::ppoints(length(b)))[rank(b, ties.method = "first")]; lo <- b - 1.96 * s; hi <- b + 1.96 * s
-        frame(c(q, q), c(lo, hi), paste0("Random effects: ", names(x$ranef)[t[1L]], ", ", colnames(x$ranef[[t[1L]]])[t[2L]]), "Normal quantile", "Predicted value")
-        graphics::segments(q, lo, q, hi, col = grDevices::adjustcolor(gray, 0.6)); if (length(b) > 2L && stats::sd(b) > 0) graphics::abline(mean(b), stats::sd(b), col = gray); pts(q, b, ...)
-    }
-    invisible(x)
-}
-#' @rdname plot.turboglmm
-#' @export
-plot.turboglmm_influence <- function(x, n = 3L, ...) {
-    d <- x$cooks.distance; m <- length(d); top <- utils::head(order(-d, na.last = NA), n)
-    a <- utils::modifyList(list(x = seq_len(m), y = d, type = "n", xlab = x$group, ylab = "Cook's distance", main = "Change of the fixed effects without each group", xaxt = "n",
-                                ylim = c(0, 1.08 * max(d, na.rm = TRUE)), bty = "l", las = 1, cex.main = 1, font.main = 1), list(...))
-    do.call(graphics::plot, a); at <- if (m <= 20L) seq_len(m) else unique(round(pretty(seq_len(m)))); at <- at[at >= 1 & at <= m]
-    graphics::axis(1, at, names(d)[at]); graphics::segments(seq_len(m), 0, seq_len(m), d, col = "gray60"); graphics::points(seq_len(m), d, pch = 16, col = "#2a78d6")
-    if (m > 20L && length(top)) graphics::text(top, d[top], names(d)[top], pos = 3, cex = 0.8, col = "gray20")
-    invisible(x)
-}
-
 # ---- car ------------------------------------------------------------------------
 
 # Type II tests adjust each term for all others except those that contain it. With R the

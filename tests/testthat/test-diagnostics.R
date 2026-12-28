@@ -35,6 +35,6 @@ test_that("models without fixed effects keep their variance parameters", {
 })
 test_that("the plots can be drawn", {
     grDevices::pdf(NULL); on.exit(grDevices::dev.off())
-    expect_silent(plot(turboglmm(z ~ x + (1 | id), dg, binomial))); expect_silent(plot(influence(turboglmm(y ~ x + (1 | id), dg))))
-    o <- dg; o$k <- cut(o$y, c(-Inf, -1, 1, Inf)); expect_silent(plot(turboglmm(k ~ x + (1 | id), o, cumulative)))
+    expect_silent(print(plot(turboglmm(z ~ x + (1 | id), dg, binomial)))); expect_silent(print(plot(influence(turboglmm(y ~ x + (1 | id), dg)))))
+    o <- dg; o$k <- cut(o$y, c(-Inf, -1, 1, Inf)); expect_silent(print(plot(turboglmm(k ~ x + (1 | id), o, cumulative))))
 })

@@ -637,19 +637,3 @@ print.turboglmm_power <- function(x, digits = 3L, ...) {
     if (!is.null(d$false.positive) && any(bad <- d$fp.low > alpha)) say(sprintf("Note: the planned test rejects a true null hypothesis more often than %g%% of the time in %s, so the power is overstated.", 100 * alpha, if (nrow(d) > 1L) "some of these designs" else "this design"))
     invisible(x)
 }
-
-#' @rdname power
-#' @param x Result of `power()` for several designs.
-#' @param xlab,ylab,ylim Labels and limits of the axes.
-#' @export
-plot.turboglmm_power <- function(x, xlab = NULL, ylab = "Power", ylim = c(0, 1), ...) {
-    v <- attr(x, "varied"); if (!length(v)) stop("a power curve needs power() with several values of 'groups', 'per_group', or 'icc'", call. = FALSE)
-    d <- as.data.frame(x); class(d) <- "data.frame"; lab <- c(groups = "Number of groups", per_group = "Observations in each group", icc = "Intraclass correlation"); by <- setdiff(v, v[1L])
-    if (length(by) > 1L) stop("plot() is available for at most two varying quantities", call. = FALSE)
-    key <- if (length(by)) factor(d[[by]]) else factor(rep("all", nrow(d))); col <- c("#0072B2", "#D55E00", "#009E73", "#CC79A7", "#E69F00", "#56B4E9", "#000000"); col <- rep_len(col, nlevels(key)); pch <- rep_len(c(16, 17, 15, 18, 8, 4, 1), nlevels(key))
-    graphics::plot(range(d[[v[1L]]]), ylim, type = "n", xlab = if (is.null(xlab)) lab[[v[1L]]] else xlab, ylab = ylab, las = 1, bty = "l", ...); graphics::abline(h = c(attr(x, "alpha"), 0.8), col = "grey80", lty = 2)
-    for (i in seq_len(nlevels(key))) { e <- d[key == levels(key)[i], ]; e <- e[order(e[[v[1L]]]), ]; a <- e[[v[1L]]]; graphics::segments(a, e$conf.low, a, e$conf.high, col = col[i]); graphics::lines(a, e$power, type = "b", pch = pch[i], col = col[i], lwd = 2)
-        if (!is.null(e$false.positive)) graphics::lines(a, e$false.positive, type = "b", pch = pch[i], col = col[i], lty = 3, cex = 0.7) }
-    if (length(by)) graphics::legend("bottom", inset = c(0, 1.01), xpd = TRUE, horiz = TRUE, legend = levels(key), col = col, pch = pch, lwd = 2, bty = "n", title = lab[[by]], cex = 0.9)
-    invisible(x)
-}

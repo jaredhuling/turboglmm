@@ -24,6 +24,9 @@
 #' If the left-hand side of `exp()`, `gau()`, `mat()`, or `ar1()` contains numeric variables, as in `exp(time | id)`, these are
 #' positions in time or space; see the section on processes below.
 #'
+#' Smooth terms of the package mgcv can also be included. The term `s(x)` is a common curve, and `s(x, id, bs = "fs")` is a random curve
+#' for each level of `id`; see [smooth_terms()].
+#'
 #' The argument `cov` specifies a known covariance matrix between the levels of
 #' a grouping factor, such as a phylogenetic or kinship matrix.
 #'
@@ -274,6 +277,7 @@ turboglmm <- function(formula, data = NULL, family = stats::gaussian(), ziformul
     if (!is.null(rescor) && length(df$bars)) stop("'correlation' cannot be combined with random effects in 'dispformula'", call. = FALSE)
     sm <- extract_smooths(formula) # first, because splitting off the random effects would drop s()
     pf <- parse_formula(sm$fixed)
+    if (length(sm$smooths)) { gs <- split_group_smooths(sm$smooths, data, environment(formula)); sm$smooths <- if (length(gs$smooths)) gs$smooths; pf$bars <- c(pf$bars, gs$bars) }
     if (!is.null(cov) && (is.null(names(cov)) || !all(names(cov) %in% vapply(c(pf$bars, zf$bars, df$bars), `[[`, "", "name"))))
         stop("'cov' must be a list named by grouping factors of the model", call. = FALSE)
 
@@ -994,6 +998,7 @@ make_fit <- function(M, spec, frame, call, formula, REML, nAGQ, r, ptr, control,
         loglik = ll, npar = npar, nobs = length(eta), nused = if (isTRUE(M$all_used)) length(eta) else sum(used_rows(M$resp)), REML = REML, nAGQ = nAGQ,
         groups = stats::setNames(vapply(M$terms, function(t) length(t$levels), 1L), names(S))[!vapply(M$terms, is_smooth, TRUE)],
         smooth = vapply(M$terms, is_smooth, TRUE),
+        curve = vapply(M$terms, function(t) is_curve(t) && t$type == "homdiag", TRUE),
         types = vapply(M$terms, `[[`, "", "type"), term_names = lapply(M$terms, function(t) if (t$known) "(Intercept)" else t$names),
         fit = list(converged = isTRUE(r$converged), remaining = r$decrement, min_curvature = r$mineig, flat = r$flat, iterations = r$iterations,
                    evaluations = r$evaluations, factorizations = r$factorizations, starts = tries, sparse = r$sparse, iterative = isTRUE(r$iterative), probes = r$probes, mc_ratio = r$mc_ratio, mc_loglik = r$mc_loglik, mc_draws = r$mc_draws),
@@ -1054,6 +1059,8 @@ raw_ranef <- function(M, st) {
             bm <- bi[, idx, drop = FALSE] %*% t(t$A); dimnames(bm) <- list(levels(t$f), t$names)
             m <- fc$m; k <- t$k; sub <- cv[idx, idx, , drop = FALSE]
             if (k == 1L) vv <- sub * t$A[1L]^2
+            else if (all(t$A[row(t$A) != col(t$A)] == 0)) vv <- sub * rep(as.numeric(tcrossprod(diag(t$A))), m)
+            else if (k > 12L) { vv <- array(0, c(k, k, m)); for (g in seq_len(m)) vv[, , g] <- t$A %*% sub[, , g] %*% t(t$A) } # the Kronecker product has k^4 elements
             else { AA <- t$A %x% t$A; vv <- array(AA %*% matrix(sub, k * k, m), c(k, k, m)) }
         }
         dimnames(vv) <- list(colnames(bm), colnames(bm), rownames(bm))

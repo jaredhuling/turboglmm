@@ -36,8 +36,8 @@ make_position_term <- function(b, P, g) {
     ul <- Q[new, 1L]; U <- Q[new, -1L, drop = FALSE]; size <- tabulate(ul, nlevels(g)); first <- cumsum(c(1L, size))[seq_along(size)]
     if (max(size) < 2L) stop(sprintf("each level of '%s' has only one position in %s, so the correlation cannot be estimated; use (1 | %s)", b$name, lab, b$name), call. = FALSE)
     if (max(size) > 20000L) stop(sprintf("%s has %d positions in one group. The computation needs matrices with this number of rows and columns, and at most 20,000 are supported", lab, max(size)), call. = FALSE)
-    need <- 8 * (4 * n * max(size) + 8 * max(size)^2) / 1e9; have <- memory_gb_cpp()
-    if (is.finite(have) && have > 0 && need > 0.5 * have) stop(sprintf("%s has %d positions in one group and needs about %.0f GB of memory, more than half of the %.0f GB of this computer", lab, max(size), need, have), call. = FALSE)
+    need <- 8 * (4 * n * max(size) + 8 * max(size)^2) / 1e9; have <- memory_gb_cpp() # 70% of the installed memory
+    if (is.finite(have) && have > 0 && need > 0.5 * have) stop(sprintf("%s has %d positions in one group and needs about %.0f GB of memory, more than a third of the memory of this computer", lab, max(size), need), call. = FALSE)
     scale <- if (b$type == "ar1") 1 else { # half of a typical distance within a level
         big <- which(size > 1L); big <- big[unique(round(seq(1, length(big), length.out = 50)))]
         stats::median(unlist(lapply(big, function(j) { r <- first[j] + unique(round(seq(1, size[j], length.out = 100))) - 1L; as.numeric(stats::dist(U[r, , drop = FALSE])) }))) / 2 }

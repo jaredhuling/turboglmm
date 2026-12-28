@@ -24,8 +24,9 @@ Depends:
     R (>= 4.1.0)
 Imports:
     fastglm (>= 0.1.4),
-    graphics,
+    ggplot2 (>= 3.4.0),
     grDevices,
+    grid,
     Matrix (>= 1.4-0),
     methods,
     nlme,

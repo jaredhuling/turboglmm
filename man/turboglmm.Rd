@@ -115,6 +115,9 @@ reduced-rank random effects}
 If the left-hand side of \code{exp()}, \code{gau()}, \code{mat()}, or \code{ar1()} contains numeric variables, as in \code{exp(time | id)}, these are
 positions in time or space; see the section on processes below.
 
+Smooth terms of the package mgcv can also be included. The term \code{s(x)} is a common curve, and \code{s(x, id, bs = "fs")} is a random curve
+for each level of \code{id}; see \code{\link[=smooth_terms]{smooth_terms()}}.
+
 The argument \code{cov} specifies a known covariance matrix between the levels of
 a grouping factor, such as a phylogenetic or kinship matrix.
 }

@@ -46,6 +46,8 @@ Several tasks that require other packages with lme4 are included.
 | Robust standard errors | clubSandwich, merDeriv | `cluster_robust()` |
 | Effects on the scale of the response | marginaleffects | `average_effects()` |
 | Influence of groups | `influence()`, influence.ME | `influence()`, with the result shown by `plot()` |
+| Plots of residuals and random effects | `plot()`, `lattice::qqmath(ranef())` | `plot()`, which returns *ggplot2* objects |
+| Fitted curves of single groups | plots written by the user | `plot_groups()` |
 | Type II and III tests | `car::Anova()` | the same function, with F tests by default |
 | Convergence problems | `allFit()` | several sets of starting values are tried when needed; `check_fit()` |
 

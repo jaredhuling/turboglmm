@@ -40,7 +40,8 @@
 
 \item{component}{Part of the model.}
 
-\item{condVar}{If \code{TRUE}, the conditional covariance matrices of the random effects are attached.}
+\item{condVar}{If \code{TRUE}, the conditional covariance matrices of the random effects are attached. For restricted maximum likelihood they include the
+uncertainty of the fixed effects, so they are larger than those of lme4.}
 
 \item{sigma, ...}{Further arguments for the generic functions.}
 

@@ -43,3 +43,14 @@ test_that("starting values for large groups use a bounded number of rows", { # 2
     for (z in list(c(300, 500), c(201, 700))) { g <- rep(seq_len(z[1]), each = z[2]); x <- rnorm(length(g)); d <- data.frame(g = factor(g), x, y = 0.3 * x + rnorm(z[1], sd = 0.5)[g] + rnorm(length(g)))
         f <- turboglmm(y ~ x + (1 | g), d); expect_true(f$fit$converged); expect_lt(abs(fixef(f)[["x"]] - 0.3), 0.02) }
 })
+
+test_that("formulas without fixed effects keep the response and the intercept", {
+    fixed <- function(f) deparse1(turboglmm:::parse_formula(f)$fixed)
+    expect_equal(fixed(log(y) ~ (1 | g)), "log(y) ~ 1"); expect_equal(fixed(cbind(a, b) ~ (1 | g) + (1 | h)), "cbind(a, b) ~ 1"); expect_equal(fixed(a / b ~ cs(1 + x | g)), "a/b ~ 1"); expect_equal(fixed(exp(y) ~ (1 | g)), "exp(y) ~ 1"); expect_equal(fixed(y ~ (1 | g)), "y ~ 1")
+    has <- function(f) attr(terms(turboglmm:::parse_formula(f)$fixed), "intercept") == 1L
+    expect_false(has(y ~ (1 | g) - 1)); expect_false(has(y ~ (1 | g) + (1 | h) - 1)); expect_false(has(y ~ (1 | g) - 1 + x)); expect_false(has(y ~ (1 | g) + x - 1)); expect_false(has(y ~ 0 + (1 | g))); expect_true(has(y ~ (1 | g) + x)); expect_true(has(log(y) ~ x * z + (1 | g) - x))
+    set.seed(8101); d <- data.frame(g = factor(rep(1:12, each = 5)), x = rnorm(60)); d$y <- exp(rnorm(60) + rnorm(12)[d$g]); d$n <- 6L; d$k <- rbinom(60, 6, plogis(rnorm(12)[d$g]))
+    f <- turboglmm(log(y) ~ (1 | g), d); expect_named(fixef(f), "(Intercept)"); expect_equal(logLik(f), logLik(turboglmm(log(y) ~ 1 + (1 | g), d))); expect_equal(fixef(f), lme4::fixef(lme4::lmer(log(y) ~ (1 | g), d)), tolerance = 1e-5)
+    b <- turboglmm(cbind(k, n - k) ~ (1 | g), d, binomial); expect_equal(logLik(b), logLik(turboglmm(cbind(k, n - k) ~ 1 + (1 | g), d, binomial))); expect_length(fixef(turboglmm(y ~ (1 | g) - 1, d)), 0L)
+    expect_equal(logLik(turboglmm(log(y) ~ x + (1 | g), d, REML = FALSE)) > logLik(update(f, REML = FALSE)), TRUE)
+})

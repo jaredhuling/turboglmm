@@ -239,8 +239,8 @@ test_random <- function(object, method = c("mixture", "bootstrap"), nsim = 999L,
     M <- engine_of(object)$model; ctl <- object$control; ctl$separation <- "warn"; rows <- list()
     for (i in use) {
         b <- bars[[i]]; tt <- stats::terms(stats::as.formula(call("~", b$lhs))); lab <- attr(tt, "term.labels"); int <- attr(tt, "intercept") == 1L
-        process <- which(vapply(M$terms, is_position, TRUE) & vapply(M$terms, function(t) identical(t$type, b$type) && identical(t$label, b$label) && identical(t$name, b$name), TRUE))
-        if (length(process)) { lab <- character(); int <- FALSE } # the whole process is removed
+        curve <- FALSE; process <- which(vapply(M$terms, is_position, TRUE) & vapply(M$terms, function(t) identical(t$type, b$type) && identical(t$label, b$label) && identical(t$name, b$name), TRUE))
+        if (length(process) || (curve <- identical(b$type, "curve"))) { lab <- character(); int <- FALSE } # the whole process or the curves of all levels are removed
         factors <- if (identical(b$type, "rr")) M$terms[[which(vapply(M$terms, function(t) is_reduced(t) && identical(t$label, b$label) && identical(t$name, b$name) && term_part(t) == "cond", TRUE))[1L]]]
         if (length(factors)) { lab <- character(); int <- FALSE } # the rank is reduced by one
         for (l in if (length(lab)) lab else "") {
@@ -255,7 +255,7 @@ test_random <- function(object, method = c("mixture", "bootstrap"), nsim = 999L,
                  else if (length(factors)) NA_real_
                  else if (simple) mean(c(if (np == 1L) as.numeric(x <= 0) else stats::pchisq(x, np - 1L, lower.tail = FALSE), stats::pchisq(x, np, lower.tail = FALSE)))
                  else stats::pchisq(x, np, lower.tail = FALSE)
-            rows[[if (length(process)) position_label(M$terms[[process[1L]]]) else if (length(factors)) sprintf("rr(%s, d = %d)", sub("^rr\\((.*)\\)$", "\\1", paste(b$label, "|", b$name)), b$rank) else sprintf("%s | %s", if (nzchar(l)) l else "1", b$name)]] <- data.frame(statistic = x, npar = np, reference = if (method == "bootstrap") "bootstrap" else if (length(factors)) "none; use bootstrap" else if (simple) sprintf("mixture %d:%d", np - 1L, np) else sprintf("chi-squared %d (conservative)", np), p.value = p)
+            rows[[if (length(process)) position_label(M$terms[[process[1L]]]) else if (curve) b$label else if (length(factors)) sprintf("rr(%s, d = %d)", sub("^rr\\((.*)\\)$", "\\1", paste(b$label, "|", b$name)), b$rank) else sprintf("%s | %s", if (nzchar(l)) l else "1", b$name)]] <- data.frame(statistic = x, npar = np, reference = if (method == "bootstrap") "bootstrap" else if (length(factors)) "none; use bootstrap" else if (simple) sprintf("mixture %d:%d", np - 1L, np) else sprintf("chi-squared %d (conservative)", np), p.value = p)
         }
     }
     nm <- names(rows); tab <- do.call(rbind, unname(rows)); rownames(tab) <- nm

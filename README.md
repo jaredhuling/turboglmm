@@ -100,9 +100,14 @@ average_effects(fit, "period", compare = "ratio")
 #> 95% confidence intervals; standard errors are for the logarithm
 ```
 
+
+``` r
+plot(risk) + ggplot2::labs(x = "Period", y = "Probability of disease")
+```
+
 <img src="man/figures/README-figure-1.png" alt="Estimated probability of disease in each of the four periods, with 95% confidence intervals. The probability is highest in the first period and decreases over time."  />
 
-The estimated probability of disease decreases from 22% in the first period to 6% in the fourth. The ratio of these probabilities is 0.27, with a 95% confidence interval from 0.12 to 0.58. The bars in the figure are 95% confidence intervals.
+The estimated probability of disease decreases from 22% in the first period to 6% in the fourth. The ratio of these probabilities is 0.27, with a 95% confidence interval from 0.12 to 0.58. The vertical lines in the figure are 95% confidence intervals. Plots are *ggplot2* objects, and labels, themes, and layers can be added to them.
 
 The function `check_fit()` reports in words whether the fit converged and whether features of the data affect its interpretation.
 
@@ -126,7 +131,7 @@ The following vignettes provide further guidance.
 
 | Vignette | Content |
 |:--|:--|
-| `vignette("turboglmm")` | Introduction: tests with few groups, effects on the probability scale, crossed random effects, smooth terms |
+| `vignette("turboglmm")` | Introduction: tests with few groups, effects on the probability scale, crossed random effects, smooth terms and curves for each group |
 | `vignette("coming-from-lme4")` | Corresponding calls in *lme4* and *glmmTMB*, and the reasons that results can differ |
 | `vignette("treatment-effects")` | Treatment effects, with balancing weights for treatments that were not randomized |
 | `vignette("survey-weights")` | Mixed models for survey data: the weighted likelihood, its assumptions, and when it is not accurate |
@@ -145,7 +150,7 @@ The following vignettes provide further guidance.
 | Many correlated coefficients | Reduced-rank covariance matrices such as `rr(0 + species \| site, d = 2)`, for the joint analysis of many species, items, or outcomes, with loadings and scores from `latent_factors()` |
 | Correlated residuals | For Gaussian models, `correlation` with autoregressive, exponential, squared-exponential, Matérn, compound symmetric, Toeplitz, and unstructured correlation, for repeated measures, irregular times, and spatial coordinates |
 | Excess zeros and unequal dispersion | Separate models for the zero-inflation probability (`ziformula`) and the dispersion (`dispformula`), each with fixed and random effects |
-| Nonlinear covariate effects | The smooth terms `s()` and `t2()` of *mgcv* |
+| Nonlinear covariate effects | The smooth terms `s()` and `t2()` of *mgcv*, including one random curve for each group, as in `s(x) + s(x, id, bs = "fs")`, with thousands of groups |
 | Estimation | Maximum likelihood or REML, which is the default for Gaussian models, with the Laplace approximation, adaptive Gauss-Hermite quadrature for one grouping factor, or a second-order correction for crossed factors (`correct_laplace()`) |
 | Tests of terms and contrasts | `test_effects()`: Wald tests with small-sample degrees of freedom (Satterthwaite or Kenward-Roger for Gaussian models, between-within for others), likelihood ratio, score, and parametric bootstrap tests, and a sign-flip score test that does not require the variances and correlations to be correct |
 | Effect sizes | `average_effects()`: risk differences, risk ratios, odds ratios, and slopes for a population, with standard errors |

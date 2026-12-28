@@ -2,6 +2,12 @@
 
 This is the first development version. The README lists the available models and the defaults that differ from those of lme4 and glmmTMB.
 
+* Models without fixed effects and with a transformed response, such as `log(y) ~ (1 | id)`, are fitted correctly. Previously, the untransformed response was included as a covariate without a message, so that `log(y) ~ y + (1 | id)` was fitted. Formulas with an explicit intercept, as in `log(y) ~ 1 + (1 | id)`, and formulas with covariates were not affected. The intercept is also removed in `y ~ (1 | id) - 1`, where it had been kept.
+* All plots are ggplot2 objects, so that labels, themes, and layers can be added to them. The new function `plot_groups()` shows the fitted curves of single groups with their observations, and `smooth_estimates()`, `average_predictions()`, and `average_effects()` have `plot()` methods. The existing plots of a fitted model, of `influence()`, and of `power()` previously used base graphics, and graphical parameters such as `pch` are now given as arguments of `ggplot2::geom_point()`.
+* Smooth terms with one curve for each group, `s(x, id, bs = "fs")` in the notation of mgcv, are fitted as random effects of the group. The model is the same as in `mgcv::gam(method = "REML")`, and thousands of groups are possible. Previously, all columns were stored, so that a few hundred groups could exhaust the memory. `smooth_terms()`, `smooth_estimates()`, and `test_random()` include these curves. The random effects `s(id, bs = "re")` are treated as `(1 | id)`.
+* The argument `by` with a factor in `s(x, id, bs = "fs", by = g)` was not used correctly, so that another model was fitted without a message. The arguments `sp` and `id` of `s()` were ignored without a message and now give an error.
+* `influence()` uses the groups of the random effects by default if the model also has smooth terms. Previously it stopped with an error.
+* Fits with several hundred random coefficients for each group, such as `rr()` for many species, need much less memory.
 * Functions with the name of a covariance structure can be used in the fixed effects, as in `y ~ exp(x) + (1 | id)`. Previously, terms that contain `exp()`, `diag()`, or another of these names, such as `I(exp(x))`, were omitted from the model without a message.
 * Binomial and count responses that are not whole numbers give a warning instead of an error, as in `glm()`.
 * `refit_response()` has the argument `newweights`, so that a model can be fitted again with other weights. The method for `lme4::refit()` has the same argument.

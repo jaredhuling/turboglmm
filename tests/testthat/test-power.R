@@ -91,7 +91,7 @@ test_that("plans accept data frames, fitted models, unequal sizes, and all famil
     o <- trial(family = cumulative, coefficients = c(trt = 1.5), sd = 0.5, extra = list(thresholds = c(-1, 0, 1))); expect_gt(power(o, nsim = 40, seed = 3)$power, 0.5)
     for (t in c("difference", "ratio", "oddsratio")) { q <- trial(family = binomial, means = c(0.3, 0.15), sd = 0.3, test = t); expect_s3_class(power(q, nsim = 20, seed = 3), "turboglmm_power") }
     v <- d; v$v <- 2; k <- plan_study(score ~ trt + (1 | patient), data = v, treatment = "trt", means = c(0, 1), sd = 1, dispformula = ~ 0 + offset(log(v))); expect_gt(power(k, nsim = 40, seed = 3)$power, 0.2) # known residual variances
-    x <- power(trial(means = c(0, 0.5), icc = 0.05, total_sd = 1), groups = c(10, 20), per_group = c(5, 10), nsim = 20, seed = 1); expect_equal(nrow(x), 4L); expect_output(print(x[, c("groups", "power")]), "groups power"); pdf(NULL); expect_silent(plot(x)); dev.off(); expect_error(plot(power(u, nsim = 20, seed = 1)), "several values")
+    x <- power(trial(means = c(0, 0.5), icc = 0.05, total_sd = 1), groups = c(10, 20), per_group = c(5, 10), nsim = 20, seed = 1); expect_equal(nrow(x), 4L); expect_output(print(x[, c("groups", "power")]), "groups power"); pdf(NULL); expect_silent(print(plot(x))); dev.off(); expect_error(plot(power(u, nsim = 20, seed = 1)), "several values")
 })
 
 test_that("mistakes in a plan are reported", {

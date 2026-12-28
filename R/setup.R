@@ -6,13 +6,21 @@ term_rank <- function(t) if (identical(t$type, "rr")) t$rank else t$k
 
 # ---- formula handling -------------------------------------------------------
 
+# Writes the intercept before a term that is subtracted from random effects only, as in (1 | g) - 1. Otherwise splitForm() returns
+# the subtracted term as a fixed effect.
+explicit_intercept <- function(e) {
+    if (!is.call(e) || length(e) != 3L || !identical(e[[1L]], as.name("+")) && !identical(e[[1L]], as.name("-"))) return(e)
+    e[[2L]] <- explicit_intercept(e[[2L]])
+    if (identical(e[[1L]], as.name("-")) && identical(reformulas::splitForm(stats::as.formula(call("~", e[[2L]])), specials = re_specials)$fixedFormula[[2L]], 1)) e[[2L]] <- call("+", 1, e[[2L]])
+    e
+}
 # Splits the formula into its fixed part and a list of random-effects terms.
 parse_formula <- function(formula) {
     if (!inherits(formula, "formula")) stop("'formula' must be a formula", call. = FALSE)
     if (length(formula) != 3L) stop("'formula' needs a response on the left-hand side", call. = FALSE)
-    sp <- reformulas::splitForm(mark_constant(formula), specials = re_specials)
-    fixed <- mark_constant(sp$fixedFormula, back = TRUE)
-    if (length(fixed) == 2L) fixed <- stats::as.formula(call("~", formula[[2L]], fixed[[2L]]))
+    # Only the right-hand side is divided: without fixed effects, splitForm() returns the response in place of a formula.
+    sp <- reformulas::splitForm(mark_constant(stats::as.formula(call("~", explicit_intercept(formula[[3L]])))), specials = re_specials)
+    fixed <- stats::as.formula(call("~", formula[[2L]], mark_constant(sp$fixedFormula, back = TRUE)[[2L]]))
     environment(fixed) <- environment(formula)
     bars <- lapply(seq_along(sp$reTrmFormulas), function(i) {
         b <- mark_constant(sp$reTrmFormulas[[i]], back = TRUE)
@@ -134,6 +142,7 @@ orthogonalize <- function(X, use = NULL) {
 }
 
 term_matrix <- function(bar, data, tt = NULL, xlev = NULL) {
+    if (is_curve(bar)) return(list(Z = curve_design(bar, data)))
     if (is.null(tt)) { tt <- stats::terms(stats::as.formula(call("~", bar$lhs))); environment(tt) <- bar$env }
     if (length(attr(tt, "term.labels"))) {
         mf <- stats::model.frame(tt, data, na.action = stats::na.pass, xlev = xlev)
@@ -146,13 +155,14 @@ unname_rows <- function(Z) { rownames(Z) <- NULL; attr(Z, "assign") <- attr(Z, "
 # Builds the random-effects terms: raw designs, the transformation A between the
 # raw and the internal scale (b = A b_internal), and grouping factors.
 make_terms <- function(bars, data, cov = NULL) {
+    bars <- unlist(lapply(bars, function(b) if (identical(b$type, "curve")) curve_terms(b, data) else list(b)), recursive = FALSE)
     out <- vector("list", length(bars))
     for (i in seq_along(bars)) {
         b <- bars[[i]]
         g <- group_factor(b$group, data)
         if (!is.null(P <- coordinates_of(b, data))) { out[[i]] <- make_position_term(b, P, g); next }
         if (!length(all.vars(b$group))) stop(sprintf("the random effects in (%s | %s) have a constant as their group; this is available for processes in time or space, for example exp(x + y | 1)", b$label, deparse1(b$group)), call. = FALSE)
-        m <- term_matrix(b, data)
+        if (is_curve(b)) { m <- list(Z = b$Z); b$Z <- NULL } else m <- term_matrix(b, data)
         Z <- m$Z; k <- ncol(Z); type <- b$type
         if (k == 0L) stop(sprintf("the random-effects term (%s | %s) has no coefficients", b$label, b$name), call. = FALSE)
         extra <- matrix(0, 0L, 0L)

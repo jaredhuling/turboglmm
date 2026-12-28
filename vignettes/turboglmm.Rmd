@@ -13,7 +13,9 @@ library(turboglmm)
 turboglmm_threads(1)
 ```
 
-Observations that share a patient, a school, or an experimental subject tend to be more similar than observations that do not. Generalized linear mixed models account for this dependence by including random effects, which are unobserved quantities that vary across groups and are assumed to be normally distributed. This vignette fits such models with *turboglmm* and explains the choices that affect the resulting inferences: how the likelihood is approximated, which reference distribution is used for tests, whether predictions refer to a typical group or to a population of groups, and how a model can be assessed when the data contain limited information.
+The package *turboglmm* fits linear and generalized linear mixed models by maximum likelihood or restricted maximum likelihood. Models are specified with the formula syntax of *lme4*, and the response can be continuous, binary, a count, a proportion, or ordinal. The random effects can be nested or crossed, and separate models for excess zeros and for the dispersion are available, as in *glmmTMB*. The computations are designed for large data sets, and the covariates do not need to be rescaled before fitting. For a fitted model, the package provides tests that account for a small number of groups, average effects on the scale of the response, such as risk differences, and checks of the fit.
+
+This vignette introduces the main functions with simulated and real data, beginning with a random intercept model for a binary outcome. It also explains the default settings that affect the results, such as the approximation of the likelihood and the reference distribution of the tests.
 
 ## Random intercept model for a binary outcome
 
@@ -137,12 +139,33 @@ g <- data.frame(x = runif(400), id = factor(rep(1:40, 10)))
 g$y <- sin(2 * pi * g$x) + rnorm(40, sd = 0.4)[g$id] + rnorm(400, sd = 0.4)
 curve_fit <- turboglmm(y ~ s(x) + (1 | id), g)
 smooth_terms(curve_fit)
-e <- smooth_estimates(curve_fit)
-plot(e$value, e$estimate, type = "l", xlab = "x", ylab = "s(x)", ylim = range(e$lower, e$upper))
-lines(e$value, e$lower, lty = 2); lines(e$value, e$upper, lty = 2)
+plot(smooth_estimates(curve_fit))
 ```
 
-The estimated curve resembles the sine function used in the simulation, and the dashed lines are pointwise 95% intervals. The effective degrees of freedom, 7.3 here, summarize the complexity of the curve; a straight line has one.
+The estimated curve resembles the sine function used in the simulation, and the shaded area shows pointwise 95% intervals. The effective degrees of freedom, 7.3 here, summarize the complexity of the curve; a straight line has one.
+
+### One curve for each group
+
+The random intercept shifts the curve of a group up or down, and it does not change its shape. In studies of growth or of repeated measurements over time, the shape often differs between subjects as well. The data set `ChickWeight` contains the weights of 50 chicks on four diets, measured up to 12 times during three weeks. The following model has a curve for each diet and, in addition, a random curve for each chick, which is specified by `bs = "fs"` as in *mgcv*. We compare it with a model in which the chicks differ in their intercepts and slopes.
+
+```{r, eval = requireNamespace("mgcv", quietly = TRUE)}
+w <- as.data.frame(ChickWeight)
+lines_fit <- turboglmm(log(weight) ~ Diet + s(Time, by = Diet, k = 8) + (1 + Time | Chick), w)
+curves_fit <- turboglmm(log(weight) ~ Diet + s(Time, by = Diet, k = 8) +
+                          s(Time, Chick, bs = "fs", k = 5), w)
+AIC(lines_fit, curves_fit)
+```
+
+Both models have the same fixed effects, so their restricted likelihoods can be compared, and the AIC of the model with one curve for each chick is much lower. The function `plot_groups()` shows the reason for three of the chicks. The solid line is the estimated curve of the chick, and the dashed line is the curve of its diet, for which the random effects are zero.
+
+```{r, eval = requireNamespace("mgcv", quietly = TRUE), fig.width = 7, fig.height = 3.2, fig.alt = "Log weight of three chicks over 21 days with the estimated curve of each chick and of its diet"}
+plot_groups(curves_fit, "Time", groups = c("1", "24", "45")) +
+  ggplot2::labs(x = "Day", y = "Log weight")
+```
+
+The plots of the package are *ggplot2* objects, so labels, themes, and layers can be added to them, as with `labs()` here.
+
+Chick 24 stopped growing after about one week, which a straight line for the deviation from its diet cannot describe. The curves of the chicks are random effects, so they are shrunk toward the curve of the diet when a chick has few measurements, and the uncertainty of the comparison between diets accounts for the variation between chicks. The number of groups can be large, because only the coefficients of a row's own group enter the computation for that row. The help page `?smooth_terms` describes further options, for example deviations whose variance differs between treatments.
 
 ## Random effects for zero inflation and dispersion
 

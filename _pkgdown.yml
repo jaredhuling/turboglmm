@@ -71,6 +71,7 @@ reference:
   contents:
   - check_fit
   - plot.turboglmm
+  - plot_groups
   - residuals.turboglmm
   - influence.turboglmm
   - check_laplace

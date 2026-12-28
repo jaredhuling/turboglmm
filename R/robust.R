@@ -72,7 +72,8 @@ cluster_ids <- function(object, cluster, independent = TRUE) {
         else if (!length(M$terms)) stop("'cluster' is needed for a model without random effects", call. = FALSE)
         else {
         if (independent && any(vapply(M$terms, `[[`, TRUE, "known"))) stop("with a known covariance matrix between levels, levels are not independent; give 'cluster'", call. = FALSE)
-        i <- which.min(vapply(M$terms, function(t) nlevels(t$f), 1L)); f <- M$terms[[i]]$f; label <- M$terms[[i]]$name }
+        own <- which(!vapply(M$terms, is_smooth, TRUE)); if (!length(own)) stop("a grouping variable is needed for a model whose only random effects are smooth terms, for example ~ id", call. = FALSE)
+        i <- own[which.min(vapply(M$terms[own], function(t) nlevels(t$f), 1L))]; f <- M$terms[[i]]$f; label <- M$terms[[i]]$name }
     } else if (inherits(cluster, "formula")) {
         label <- deparse1(cluster[[length(cluster)]]); env <- environment(object$formula); data <- eval(object$call$data, env)
         v <- all.vars(cluster); fr <- object$frame

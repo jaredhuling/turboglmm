@@ -65,7 +65,7 @@
 #' @param marginal If `TRUE`, the predictions are averaged over the distribution of the random effects.
 #' @param level Confidence level.
 #' @return A data frame of class `turboglmm_average` with the estimates, standard errors, and confidence limits, and for `average_effects()` also p-values
-#'   for the hypothesis of no effect. The standard errors of ratios are those of their logarithms.
+#'   for the hypothesis of no effect. The standard errors of ratios are those of their logarithms. The `plot()` method returns a ggplot2 object.
 #' @seealso [test_effects()] for tests of terms and contrasts, [predict.turboglmm()] for predictions for single observations.
 #' @examples
 #' set.seed(1)
@@ -77,6 +77,7 @@
 #' average_effects(fit, "treated")
 #' average_effects(fit, "treated", compare = "ratio")
 #' average_effects(fit, "age")
+#' plot(average_predictions(fit, "age", values = seq(30, 70, 10)))
 #' @export
 average_effects <- function(object, variable, values = NULL, compare = c("difference", "ratio", "oddsratio"), by = NULL, newdata = NULL, balancing_weights = NULL, average_weights = NULL,
                             average_over = c("observations", "clusters"), marginal = TRUE, level = 0.95, se = c("auto", "jackknife", "robust"), cluster = NULL, cores = 1L, cluster_means = TRUE, ...) {
@@ -150,7 +151,7 @@ average_table <- function(object, variable, values, compare, by, newdata, weight
     ci <- if (compare == "none") mean_limits(object$family$family, est, se, q) else list(back(est - q * se), back(est + q * se))
     out$estimate <- back(est); out$std.error <- se; out$conf.low <- ci[[1L]]; out$conf.high <- ci[[2L]]
     if (compare != "none") { out$statistic <- est / se; out$df <- df; out$p.value <- 2 * stats::pt(-abs(est / se), df) }
-    structure(out, compare = compare, marginal = marginal, level = level, slope = slope, variable = variable, class = c("turboglmm_average", "data.frame"))
+    structure(out, compare = compare, marginal = marginal, level = level, slope = slope, variable = variable, numeric = is.numeric(values), class = c("turboglmm_average", "data.frame"))
 }
 # Confidence limits of means: on the logit scale for probabilities and proportions and on the log scale for
 # positive means, by the delta method, so that they are possible values. An estimate that is not inside this range

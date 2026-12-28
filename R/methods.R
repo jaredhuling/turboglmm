@@ -25,7 +25,8 @@ nlme::VarCorr
 #' grouping factor, for example `zi~site` and `disp~site`.
 #' @param object,x A fitted model.
 #' @param component Part of the model.
-#' @param condVar If `TRUE`, the conditional covariance matrices of the random effects are attached.
+#' @param condVar If `TRUE`, the conditional covariance matrices of the random effects are attached. For restricted maximum likelihood they include the
+#'   uncertainty of the fixed effects, so they are larger than those of lme4.
 #' @param sigma,... Further arguments for the generic functions.
 #' @return The extracted quantity.
 #' @name turboglmm-methods
@@ -75,6 +76,7 @@ as.data.frame.ranef.turboglmm <- function(x, ...) do.call(rbind, lapply(seq_alon
 #' @export
 VarCorr.turboglmm <- function(x, sigma = 1, ...) {
     Sigma <- x$Sigma; for (i in which(x$smooth)) Sigma[[i]] <- matrix(Sigma[[i]][1L], 1L, 1L, dimnames = list("(smooth)", "(smooth)"))
+    for (i in which(x$curve)) { nm <- sub("\\.1$", "", rownames(Sigma[[i]])[1L]); Sigma[[i]] <- matrix(Sigma[[i]][1L], 1L, 1L, dimnames = list(nm, nm)) } # one variance for all of them
     out <- lapply(Sigma, function(S) { s <- sqrt(diag(S)); structure(S * sigma^2, stddev = s * sigma, correlation = S / tcrossprod(ifelse(s > 0, s, 1))) })
     structure(out, sc = if (x$family$family == "gaussian" && length(x$aux$disp)) sigma(x) else NA, types = x$types, class = "VarCorr.turboglmm")
 }
@@ -460,7 +462,7 @@ newrow_variance <- function(object, Xb, Z, lev, theta = TRUE, known = FALSE) {
         else {
             Zs[[f]][, cols] <- Z[[i]] %*% t$A
             # terms with the same grouping variable share levels
-            ls[[f]] <- ifelse(new, -1L, lev[[i]] - 1L)
+            ls[[f]] <- ifelse(new, -1L, ifelse(lev[[i]] > 0L, lev[[i]] - 1L, ls[[f]])) # 0 leaves out this term only
             if (any(out0 <- !new & lev[[i]] == 0L)) Zs[[f]][out0, cols] <- 0
             if (any(new)) extra[new] <- extra[new] + rowSums((Z[[i]][new, , drop = FALSE] %*% object$Sigma[[i]]) * Z[[i]][new, , drop = FALSE])
         }

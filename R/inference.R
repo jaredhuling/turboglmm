@@ -369,6 +369,7 @@ check_fit <- function(object) {
     if (any(object$singular)) for (i in which(object$singular)) {
         k <- nrow(object$Sigma[[i]])
         if (object$smooth[i]) { add("smooth terms", "note", sprintf("%s has a variance of zero: the estimated curve is the simplest one that the basis allows, usually a straight line.", names(object$Sigma)[i])); next }
+        if (isTRUE(object$curve[i])) { add("smooth terms", "note", sprintf("The penalized part of %s has a variance of zero: the curves of the levels of '%s' differ only in the part that is not penalized, usually their level and slope.", engine_of(object)$model$terms[[i]]$curve$label, names(object$Sigma)[i])); next }
         add("variance components", "note", if (k == 1L) sprintf("The variance of (%s) is estimated as zero. The estimates are valid, and the term can be removed without changing the fit.", names(object$Sigma)[i])
             else if (is_reduced(engine_of(object)$model$terms[[i]])) sprintf("The estimated covariance matrix for '%s' has a lower rank than the specified d = %d. The estimates of the fixed effects are valid, and a smaller d gives nearly the same fit.", names(object$Sigma)[i], engine_of(object)$model$terms[[i]]$rank)
             else sprintf("The covariance matrix for '%s' has less than full rank: some combination of its %d coefficients has zero variance. The estimates of the fixed effects are valid. A simpler structure such as (x || %s) or cs() may describe the data as well.", names(object$Sigma)[i], k, names(object$Sigma)[i]))
