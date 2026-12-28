@@ -89,7 +89,7 @@ confint.turboglmm <- function(object, parm, level = 0.95, method = c("wald", "pr
 
 # TRUE for the elements of object$varpar that belong to a singular covariance matrix.
 singular_varpar <- function(object) {
-    M <- engine_of(object)$model; n <- vapply(M$terms, function(t) length(natural_names(list(terms = list(t)))), 1L)
+    M <- model_of(object)$model; n <- vapply(M$terms, function(t) length(natural_names(list(terms = list(t)))), 1L)
     c(rep(as.logical(object$singular), n), rep(singular_correlation(object), length(object$varpar) - sum(n)))
 }
 
@@ -187,6 +187,7 @@ anova.turboglmm <- function(object, ...) {
         message("models refitted by maximum likelihood (REML = FALSE) so that their likelihoods are comparable")
         mods <- lapply(mods, refit_ml, quiet = TRUE)
     }
+    if (any(vapply(mods, is_cox, TRUE))) { comparable_cox(mods); points <- 1L } else # the number of nodes of a Cox model has a negligible effect; see cox_estimate()
     points <- as.integer(unlist(lapply(mods, function(m) if (length(engine_of(m)$model$factors)) m$nAGQ))) # exact without random effects
     if (length(unique(points)) > 1L) {
         # compare all models under the same approximation
@@ -213,8 +214,8 @@ anova.turboglmm <- function(object, ...) {
 # sum-to-zero contrasts, X = X_sum M, so that main effects are averaged over the
 # levels of factors they interact with, whatever contrasts the fit used.
 term_contrasts <- function(object) {
-    M <- engine_of(object)$model; tt <- M$fx$terms; X <- M$fx$X; ok <- !is.na(object$coefficients)
-    keep <- if (object$family$family == "cumulative") colnames(X) != "(Intercept)" else rep(TRUE, ncol(X))
+    M <- model_of(object)$model; tt <- M$fx$terms; X <- M$fx$X; ok <- !is.na(object$coefficients)
+    keep <- if (object$family$family %in% c("cumulative", "cox")) colnames(X) != "(Intercept)" else rep(TRUE, ncol(X))
     lab <- attr(tt, "term.labels"); asg <- attr(X, "assign")
     fac <- names(M$fx$contrasts); if (is_sparse(X) && all(attr(tt, "order") <= 1L)) fac <- NULL # without interactions, the tests do not depend on the contrasts
     if (length(fac) && all(ok)) {
@@ -262,6 +263,7 @@ drop1.turboglmm <- function(object, scope, test = c("Chisq", "none"), ...) {
     if (missing(scope)) scope <- stats::drop.scope(object$spec$fixed) else if (!is.character(scope)) scope <- attr(stats::terms(stats::update.formula(object$spec$fixed, scope)), "term.labels")
     fits <- lapply(scope, function(s) {
         sp <- object$spec; sp$fixed <- stats::update.formula(sp$fixed, stats::as.formula(paste("~ . -", s))); environment(sp$fixed) <- environment(object$spec$fixed)
+        if (is_cox(object)) return(fit_cox(sp, object$frame, object$call, sp$fixed, object$nAGQ, object$control))
         fit_model(build_model(sp, object$frame), sp, object$frame, object$call, sp$fixed, FALSE, object$nAGQ, object, object$control)
     })
     all <- c(list(object), fits); ll <- vapply(all, `[[`, 0, "loglik"); np <- vapply(all, `[[`, 1, "npar")
@@ -360,6 +362,7 @@ print.turboglmm_laplace <- function(x, digits = 3L, ...) {
 #'   (`"ok"`, `"note"`, or `"problem"`), and `detail`.
 #' @export
 check_fit <- function(object) {
+    if (is_cox(object)) return(check_cox(object))
     out <- list(); add <- function(check, status, detail) out[[length(out) + 1L]] <<- data.frame(check = check, status = status, detail = detail)
     f <- object$fit; name <- object$family$family
     if (f$converged) add("convergence", "ok", sprintf("The predicted remaining improvement in the log likelihood is %.1e.", max(f$remaining, 0)))
@@ -451,7 +454,7 @@ tidy.turboglmm <- function(x, effects = c("fixed", "ran_pars"), conf.int = FALSE
     if ("fixed" %in% effects) {
         tb <- summary.turboglmm(x, ddf = ddf)$coefficients
         for (k in names(tb)) { m <- tb[[k]]; nc <- ncol(m)
-            d <- data.frame(effect = "fixed", component = k, group = NA_character_, term = rownames(m), estimate = m[, 1L], std.error = m[, 2L], statistic = m[, nc - 1L], p.value = m[, nc])
+            d <- data.frame(effect = "fixed", component = k, group = NA_character_, term = rownames(m), estimate = m[, 1L], std.error = m[, "Std. Error"], statistic = m[, nc - 1L], p.value = m[, nc])
             if (conf.int) { q <- stats::qnorm((1 + conf.level) / 2); d$conf.low <- d$estimate - q * d$std.error; d$conf.high <- d$estimate + q * d$std.error
                 if (k == "cond") { ci <- confint.turboglmm(x, level = conf.level, ddf = ddf); d[match(rownames(ci), d$term), c("conf.low", "conf.high")] <- ci } }
             out[[length(out) + 1L]] <- d }
@@ -459,7 +462,7 @@ tidy.turboglmm <- function(x, effects = c("fixed", "ran_pars"), conf.int = FALSE
     if ("ran_pars" %in% effects && length(x$Sigma)) {
         v <- as.data.frame(VarCorr.turboglmm(x, 1)); s <- is.na(v$var2)
         d <- data.frame(effect = "ran_pars", component = "cond", group = v$grp, term = ifelse(s, paste0("sd__", ifelse(is.na(v$var1), "Observation", v$var1)), paste0("cor__", v$var1, ".", v$var2)), estimate = v$sdcor, std.error = NA_real_, statistic = NA_real_, p.value = NA_real_)
-        for (t in Filter(is_position, engine_of(x)$model$terms)) { k <- if (t$type == "ar1") "cor" else "range"; z <- x$varpar[[paste0(k, "(", t$names, "|", t$name, ")")]]
+        for (t in Filter(is_position, model_of(x)$model$terms)) { k <- if (t$type == "ar1") "cor" else "range"; z <- x$varpar[[paste0(k, "(", t$names, "|", t$name, ")")]]
             d <- rbind(d, data.frame(effect = "ran_pars", component = "cond", group = t$name, term = paste0(k, "__", t$names), estimate = if (k == "cor") tanh(z) else exp(z), std.error = NA_real_, statistic = NA_real_, p.value = NA_real_)) }
         if (conf.int) d$conf.low <- d$conf.high <- NA_real_
         out[[length(out) + 1L]] <- d

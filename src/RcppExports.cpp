@@ -12,6 +12,53 @@ Rcpp::Rostream<true>&  Rcpp::Rcout = Rcpp::Rcpp_cout_get();
 Rcpp::Rostream<false>& Rcpp::Rcerr = Rcpp::Rcpp_cerr_get();
 #endif
 
+// cox_fit_cpp
+List cox_fit_cpp(List data, List rule, Eigen::VectorXd beta, Eigen::VectorXd theta, Eigen::VectorXd alpha, int maxit);
+RcppExport SEXP _turboglmm_cox_fit_cpp(SEXP dataSEXP, SEXP ruleSEXP, SEXP betaSEXP, SEXP thetaSEXP, SEXP alphaSEXP, SEXP maxitSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< List >::type data(dataSEXP);
+    Rcpp::traits::input_parameter< List >::type rule(ruleSEXP);
+    Rcpp::traits::input_parameter< Eigen::VectorXd >::type beta(betaSEXP);
+    Rcpp::traits::input_parameter< Eigen::VectorXd >::type theta(thetaSEXP);
+    Rcpp::traits::input_parameter< Eigen::VectorXd >::type alpha(alphaSEXP);
+    Rcpp::traits::input_parameter< int >::type maxit(maxitSEXP);
+    rcpp_result_gen = Rcpp::wrap(cox_fit_cpp(data, rule, beta, theta, alpha, maxit));
+    return rcpp_result_gen;
+END_RCPP
+}
+// cox_derivatives_cpp
+List cox_derivatives_cpp(List data, List rule, Eigen::VectorXd beta, Eigen::VectorXd theta, Eigen::VectorXd alpha, bool blocks);
+RcppExport SEXP _turboglmm_cox_derivatives_cpp(SEXP dataSEXP, SEXP ruleSEXP, SEXP betaSEXP, SEXP thetaSEXP, SEXP alphaSEXP, SEXP blocksSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< List >::type data(dataSEXP);
+    Rcpp::traits::input_parameter< List >::type rule(ruleSEXP);
+    Rcpp::traits::input_parameter< Eigen::VectorXd >::type beta(betaSEXP);
+    Rcpp::traits::input_parameter< Eigen::VectorXd >::type theta(thetaSEXP);
+    Rcpp::traits::input_parameter< Eigen::VectorXd >::type alpha(alphaSEXP);
+    Rcpp::traits::input_parameter< bool >::type blocks(blocksSEXP);
+    rcpp_result_gen = Rcpp::wrap(cox_derivatives_cpp(data, rule, beta, theta, alpha, blocks));
+    return rcpp_result_gen;
+END_RCPP
+}
+// cox_moments_cpp
+List cox_moments_cpp(List data, List rule, Eigen::VectorXd beta, Eigen::VectorXd theta, Eigen::VectorXd alpha);
+RcppExport SEXP _turboglmm_cox_moments_cpp(SEXP dataSEXP, SEXP ruleSEXP, SEXP betaSEXP, SEXP thetaSEXP, SEXP alphaSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< List >::type data(dataSEXP);
+    Rcpp::traits::input_parameter< List >::type rule(ruleSEXP);
+    Rcpp::traits::input_parameter< Eigen::VectorXd >::type beta(betaSEXP);
+    Rcpp::traits::input_parameter< Eigen::VectorXd >::type theta(thetaSEXP);
+    Rcpp::traits::input_parameter< Eigen::VectorXd >::type alpha(alphaSEXP);
+    rcpp_result_gen = Rcpp::wrap(cox_moments_cpp(data, rule, beta, theta, alpha));
+    return rcpp_result_gen;
+END_RCPP
+}
 // set_threads_cpp
 int set_threads_cpp(int n);
 RcppExport SEXP _turboglmm_set_threads_cpp(SEXP nSEXP) {
@@ -582,6 +629,9 @@ END_RCPP
 }
 
 static const R_CallMethodDef CallEntries[] = {
+    {"_turboglmm_cox_fit_cpp", (DL_FUNC) &_turboglmm_cox_fit_cpp, 6},
+    {"_turboglmm_cox_derivatives_cpp", (DL_FUNC) &_turboglmm_cox_derivatives_cpp, 6},
+    {"_turboglmm_cox_moments_cpp", (DL_FUNC) &_turboglmm_cox_moments_cpp, 5},
     {"_turboglmm_set_threads_cpp", (DL_FUNC) &_turboglmm_set_threads_cpp, 1},
     {"_turboglmm_one_thread_cpp", (DL_FUNC) &_turboglmm_one_thread_cpp, 0},
     {"_turboglmm_openmp_info_cpp", (DL_FUNC) &_turboglmm_openmp_info_cpp, 0},

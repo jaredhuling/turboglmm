@@ -98,7 +98,7 @@ default_ddf <- function(object) {
     if (!is.null(object$robust)) return("clusters")
     if (!object$control$hessian || (!length(object$Sigma) && !(object$REML && exact_gaussian(object)) && is.null(object$spec$correlation))) return("asymptotic")
     if (exact_gaussian(object)) return("satterthwaite")
-    plain <- vapply(engine_of(object)$model$terms, function(t) nlevels(t$f) > 1L && !t$known && !is_smooth(t) && term_part(t) == "cond", TRUE)
+    plain <- vapply(model_of(object)$model$terms, function(t) nlevels(t$f) > 1L && !t$known && !is_smooth(t) && term_part(t) == "cond", TRUE)
     if (any(plain)) "between-within" else "asymptotic"
 }
 ddf_choices <- c("auto", "satterthwaite", "kenward-roger", "between-within", "asymptotic")
@@ -115,7 +115,7 @@ coef_df <- function(object, L, ddf = "auto") {
 # coefficients, the smallest value over the grouping factors; otherwise they are the
 # number of observations minus the numbers of levels and of the remaining coefficients.
 between_within_df <- function(object, L) {
-    M <- engine_of(object)$model; ok <- !is.na(object$coefficients); use <- used_rows(M$resp); X <- M$fx$X[use, names(object$coefficients)[ok], drop = FALSE]
+    M <- model_of(object)$model; ok <- !is.na(object$coefficients); use <- used_rows(M$resp); X <- M$fx$X[use, names(object$coefficients)[ok], drop = FALSE]
     n <- nrow(X); p <- ncol(X); sparse <- is_sparse(X); if (!sparse) scale <- pmax(apply(abs(X), 2L, max), 1e-300)
     terms <- Filter(function(t) nlevels(t$f) > 1L && !t$known && !is_smooth(t) && term_part(t) == "cond", M$terms); if (!length(terms)) return(rep(Inf, nrow(L))); keys <- vapply(terms, `[[`, "", "name")
     between <- vapply(unique(keys), function(k) {
@@ -130,7 +130,9 @@ between_within_df <- function(object, L) {
     }, logical(p))
     between <- matrix(between, p); m <- vapply(unique(keys), function(k) nlevels(droplevels(terms[[match(k, keys)]]$f[use])), 1L)
     inner <- rowSums(between) == 0
-    d <- rep(max(1, n - sum(m) - sum(inner)), p)
-    for (f in seq_along(m)) d <- ifelse(between[, f], pmin(d, max(1, m[f] - sum(between[, f]))), d)
+    # In a Cox model, the baseline hazards of the strata take the place of the intercept if the strata do not vary within the groups. Coefficients that are estimated within the groups have normal tests, because neither the number
+    # of rows, which can be divided without a change of the likelihood, nor the number of events is a sample size for them.
+    base <- if (!is_cox(object)) 0L else { s <- cox_strata(object$spec$strata, object$frame, environment(object$formula))[use]; g <- droplevels(terms[[1L]]$f[use]); if (all(rowSums(table(g, s) > 0) == 1L)) nlevels(droplevels(s)) else 1L }; d <- rep(if (base) Inf else max(1, n - sum(m) - sum(inner)), p)
+    for (f in seq_along(m)) d <- ifelse(between[, f], pmin(d, max(1, m[f] - base - sum(between[, f]))), d)
     apply(abs(L) > 1e-12, 1L, function(use) if (any(use)) min(d[use]) else Inf)
 }

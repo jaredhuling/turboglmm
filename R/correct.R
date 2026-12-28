@@ -34,6 +34,7 @@
 #' @export
 correct_laplace <- function(object, draws = 200L, maxit = 20L) {
     stopifnot(inherits(object, "turboglmm"))
+    if (is_cox(object)) no_cox("correct_laplace()")
     if (isTRUE(object$corrected)) return(object)
     no_iterative(object, "correct_laplace()"); no_survey(object, "correct_laplace()")
     if (several_predictors(object)) stop("correct_laplace() is available only for random effects in the main formula", call. = FALSE)

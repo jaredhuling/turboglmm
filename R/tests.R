@@ -96,7 +96,7 @@ hypotheses_of <- function(object, terms, contrast, null, joint) {
         one <- function(i) list(L = L[i, , drop = FALSE], null = null[i], text = paste(vapply(i, function(k) clean(row_text(L[k, ], null[k])), ""), collapse = ", "))
         return(if (joint || nrow(L) == 1L) stats::setNames(list(one(seq_len(nrow(L)))), if (nrow(L) == 1L) lab else "contrasts") else stats::setNames(lapply(seq_len(nrow(L)), one), lab))
     }
-    M <- engine_of(object)$model; lab <- attr(M$fx$terms, "term.labels"); asg <- attr(M$fx$X, "assign")[match(nm, colnames(M$fx$X))]
+    M <- model_of(object)$model; lab <- attr(M$fx$terms, "term.labels"); asg <- attr(M$fx$X, "assign")[match(nm, colnames(M$fx$X))]
     if (is.null(terms)) terms <- lab[seq_along(lab) %in% asg]
     if (!length(terms)) stop("the model has no terms to test", call. = FALSE)
     k <- match(gsub(" ", "", terms), gsub(" ", "", lab)); if (anyNA(k)) stop("no such term: ", paste(terms[is.na(k)], collapse = ", "), "; the terms are ", paste(lab, collapse = ", "), call. = FALSE)

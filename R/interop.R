@@ -113,6 +113,7 @@ getME.turboglmm <- function(object, name, ...) { # lme4::isSingular() uses "thet
 }
 #' @exportS3Method lme4::isSingular
 isSingular.turboglmm <- function(x, tol = 1e-4, ...) { # a generic function in lme4 2.1; in version 1.1 it calls getME()
+    if (is_cox(x)) return(any(x$singular))
     v <- getME.turboglmm(x, c("theta", "lower")); any(v$theta[v$lower == 0] < tol)
 }
 #' @exportS3Method lme4::ngrps

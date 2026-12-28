@@ -183,6 +183,24 @@
 #'
 #' Ordinary matrices are used for [svyglmm()], models with `correlation`, `rr()`, or terms for positions such as `exp()`, models with random effects in
 #' `ziformula` or `dispformula`, and the argument `beta_sd` of [turboglmm_prior()].
+#' @section Cox models:
+#' A response `Surv(time, status)` or `Surv(start, stop, status)` from the survival package specifies a Cox proportional hazards model with
+#' random effects, as in `Surv(time, status) ~ treatment + (1 | clinic)`. The baseline hazard is not specified, and `strata()` terms
+#' give each stratum its own baseline hazard. A coefficient is the logarithm of a hazard ratio between two persons of the same group, because the random
+#' effects are part of the hazard. The model has at present one grouping factor with at most three random coefficients, and
+#' the random effects are normally distributed.
+#'
+#' The baseline hazard has a jump at each event time. The jumps, the coefficients, and the variances are estimated together by maximum
+#' likelihood, and the integral over the random effects of each group is computed by adaptive quadrature with at least five points.
+#' The package coxme uses a Laplace approximation of the partial likelihood instead, which is less accurate for groups
+#' with few events, such as litters or pairs of eyes. The estimates of the two packages therefore differ for such data. Without random effects, the estimates, the
+#' standard errors, and the log likelihood are those of `survival::coxph()`.
+#'
+#' Several rows for one person, for example with covariates that change over time, need the argument `id`. Dividing the time of a person into
+#' rows does not change the fit. If persons are first observed after time zero, the likelihood depends on when
+#' the random effect starts to act, and `entry` must be specified. In `summary()`, tests of covariates that vary within groups use the normal
+#' distribution, and tests of covariates that are constant within groups use a t distribution based on the number of groups. BIC uses the
+#' number of events. Predictions, residuals, and simulation-based functions are not available for Cox models yet and stop with a message.
 #' @section Relation to other packages:
 #' The Laplace approximation can use either the observed or the expected
 #' information of the random effects. This package and glmmTMB use the observed
@@ -234,6 +252,10 @@
 #'   example `~ ar1(time | id)`. See the section on correlated residuals. The default, `NULL`, specifies independent residuals.
 #' @param prior Optional penalties from [turboglmm_prior()].
 #' @param start Optional fitted model whose estimates are used as starting values.
+#' @param id Variable in `data` that identifies the persons of a Cox model with several rows for each person. See the section on Cox models.
+#' @param entry For Cox models with random effects in which persons are first observed after time zero. The value `"from_entry"` specifies that the random effects
+#'   act only after entry, such as those of a clinic to which patients are referred. It is also correct if persons could enter regardless of
+#'   earlier events. Effects that act from time zero on persons who had to be free of the event until entry are not available yet.
 #' @param control Settings from [turboglmm_control()].
 #' @return An object of class `turboglmm`.
 #' @examples
@@ -247,11 +269,22 @@
 #' d$time <- round(runif(320, 0, 10), 1)
 #' fit <- turboglmm(y ~ x + exp(time | id), data = d, family = poisson)
 #' predict(fit, data.frame(id = 1, time = c(2.5, 12), x = 0), se.fit = TRUE)
+#'
+#' # a Cox model for the time to a tumor in rats, with a random effect for each litter
+#' if (requireNamespace("survival", quietly = TRUE)) {
+#'   female <- subset(survival::rats, sex == "f")
+#'   turboglmm(survival::Surv(time, status) ~ rx + (1 | litter), data = female)
+#' }
 #' @export
 turboglmm <- function(formula, data = NULL, family = stats::gaussian(), ziformula = NULL, dispformula = ~ 1,
                      weights, offset, subset, na.action, contrasts = NULL, REML = NULL, nAGQ = "auto",
-                     cov = NULL, correlation = NULL, prior = NULL, start = NULL, control = turboglmm_control()) {
+                     cov = NULL, correlation = NULL, prior = NULL, start = NULL, id = NULL, entry = NULL, control = turboglmm_control()) {
     cl <- match.call()
+    if (!is.null(surv <- survival_formula(formula, data))) { # Surv() specifies a Cox model
+        for (a in setdiff(names(cl)[-1L], c("formula", "data", "weights", "offset", "subset", "na.action", "contrasts", "nAGQ", "id", "entry", "control", ""))) if (a != "REML" || !identical(REML, FALSE)) no_cox(sprintf("the argument '%s'", a))
+        if (is.null(data)) data <- environment(surv); return(turboglmm_cox(cl, surv, data, contrasts, nAGQ, entry, control, parent.frame()))
+    }
+    if (!is.null(cl[["id"]]) || !is.null(entry)) stop("'id' and 'entry' are arguments for Cox models, whose response is Surv(time, status) or Surv(start, stop, status)", call. = FALSE)
     if (!is.null(theta <- fixed_theta(family))) { # MASS::negative.binomial(theta)
         if (!missing(dispformula)) stop("the family fixes the dispersion parameter, so 'dispformula' cannot be used; use family = nbinom2()", call. = FALSE)
         dispformula <- stats::as.formula(call("~", call("+", 0, call("offset", call("log", theta)))), env = baseenv())
@@ -588,6 +621,7 @@ soft_scale <- function(M) 2 * sqrt(ncol(M$ox$B) / sum(M$resp$size * M$resp$wt))
 # likelihood has a finite supremum under separation, so likelihood ratio tests use
 # fits without the penalty.
 refit_ml <- function(object, quiet = FALSE) {
+    if (is_cox(object)) return(object)
     soft <- isTRUE(object$spec$prior$soft)
     if (!object$REML && !soft) return(object)
     if (!quiet) message("model refitted by maximum likelihood", if (object$REML) " (REML = FALSE)" else " without the penalty")
@@ -757,16 +791,17 @@ warm_start <- function(start, s, M) {
 #'   exactly. `"iterative"` avoids this factorization and introduces a small Monte Carlo error; see Details. The default,
 #'   `"auto"`, uses the direct solver unless it is predicted to require more than about one minute of
 #'   computing time on one thread or more than 70% of the installed memory.
+#' @param ties Treatment of tied event times in Cox models, by the method of Efron (the default, as in `survival::coxph()`) or Breslow.
 #' @param threads Number of threads for this fit. With `NULL`, the setting of
 #'   [turboglmm_threads()] is used.
 #' @param verbose If `TRUE`, the progress of the optimization is printed.
 #' @return A list of settings.
 #' @export
 turboglmm_control <- function(tol = 1e-8, maxit = 200L, restarts = 3L, hessian = TRUE, separation = c("penalize", "warn"),
-                              solver = c("auto", "direct", "iterative"), threads = NULL, verbose = FALSE) {
+                              solver = c("auto", "direct", "iterative"), ties = c("efron", "breslow"), threads = NULL, verbose = FALSE) {
     stopifnot(is.numeric(tol), tol > 0, maxit >= 1, restarts >= 0)
-    separation <- match.arg(separation); solver <- match.arg(solver)
-    list(tol = tol, maxit = as.integer(maxit), restarts = as.integer(restarts), hessian = isTRUE(hessian), separation = separation, solver = solver, threads = threads, verbose = isTRUE(verbose))
+    separation <- match.arg(separation); solver <- match.arg(solver); ties <- match.arg(ties)
+    list(tol = tol, maxit = as.integer(maxit), restarts = as.integer(restarts), hessian = isTRUE(hessian), separation = separation, solver = solver, ties = ties, threads = threads, verbose = isTRUE(verbose))
 }
 
 #' Penalties for difficult data sets
@@ -1079,8 +1114,10 @@ no_iterative <- function(object, what) if (is_iterative(object)) stop(what, " is
 # than the likelihood.
 moments <- function(ptr, psi, M, nAGQ) { gh <- gauss_hermite(max(nAGQ, c(25L, 15L, 11L)[M$factors[[1L]]$K])); engine_moments_cpp(ptr, psi, gh$node, log(gh$weight)) }
 
+is_cox <- function(object) object$family$family == "cox"
 # The compiled model object, rebuilt when the fit came from a saved file.
 engine_of <- function(object) {
+    if (is_cox(object)) stop("this function is not available for Cox models", call. = FALSE)
     e <- model_of(object)
     alive <- !is.null(e$ptr) && !identical(e$ptr, methods::new("externalptr"))
     if (!alive) { e$model <- sort_model(e$model); e$model$data$solver <- solver_code(object$control); e$ptr <- engine_new_cpp(e$model$data); if (is_iterative(object)) engine_iterative_cpp(e$ptr, object$fit$probes) }
@@ -1088,7 +1125,7 @@ engine_of <- function(object) {
 }
 model_of <- function(object) {
     e <- object$cache
-    if (is.null(e$model)) { e$model <- build_model(object$spec, object$frame); if (!is.null(object$internal$rotation)) e$model <- rotate_terms(e$model, object$internal$rotation) }
+    if (is.null(e$model)) { e$model <- if (is_cox(object)) cox_build(object$spec, object$frame) else build_model(object$spec, object$frame); if (!is.null(object$internal$rotation)) e$model <- rotate_terms(e$model, object$internal$rotation) }
     e
 }
 

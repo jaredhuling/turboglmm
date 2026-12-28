@@ -21,6 +21,8 @@ turboglmm(
   correlation = NULL,
   prior = NULL,
   start = NULL,
+  id = NULL,
+  entry = NULL,
   control = turboglmm_control()
 )
 }
@@ -82,6 +84,12 @@ example \code{~ ar1(time | id)}. See the section on correlated residuals. The de
 \item{prior}{Optional penalties from \code{\link[=turboglmm_prior]{turboglmm_prior()}}.}
 
 \item{start}{Optional fitted model whose estimates are used as starting values.}
+
+\item{id}{Variable in \code{data} that identifies the persons of a Cox model with several rows for each person. See the section on Cox models.}
+
+\item{entry}{For Cox models with random effects in which persons are first observed after time zero. The value \code{"from_entry"} specifies that the random effects
+act only after entry, such as those of a clinic to which patients are referred. It is also correct if persons could enter regardless of
+earlier events. Effects that act from time zero on persons who had to be free of the event until entry are not available yet.}
 
 \item{control}{Settings from \code{\link[=turboglmm_control]{turboglmm_control()}}.}
 }
@@ -299,6 +307,27 @@ Ordinary matrices are used for \code{\link[=svyglmm]{svyglmm()}}, models with \c
 \code{ziformula} or \code{dispformula}, and the argument \code{beta_sd} of \code{\link[=turboglmm_prior]{turboglmm_prior()}}.
 }
 
+\section{Cox models}{
+
+A response \code{Surv(time, status)} or \code{Surv(start, stop, status)} from the survival package specifies a Cox proportional hazards model with
+random effects, as in \code{Surv(time, status) ~ treatment + (1 | clinic)}. The baseline hazard is not specified, and \code{strata()} terms
+give each stratum its own baseline hazard. A coefficient is the logarithm of a hazard ratio between two persons of the same group, because the random
+effects are part of the hazard. The model has at present one grouping factor with at most three random coefficients, and
+the random effects are normally distributed.
+
+The baseline hazard has a jump at each event time. The jumps, the coefficients, and the variances are estimated together by maximum
+likelihood, and the integral over the random effects of each group is computed by adaptive quadrature with at least five points.
+The package coxme uses a Laplace approximation of the partial likelihood instead, which is less accurate for groups
+with few events, such as litters or pairs of eyes. The estimates of the two packages therefore differ for such data. Without random effects, the estimates, the
+standard errors, and the log likelihood are those of \code{survival::coxph()}.
+
+Several rows for one person, for example with covariates that change over time, need the argument \code{id}. Dividing the time of a person into
+rows does not change the fit. If persons are first observed after time zero, the likelihood depends on when
+the random effect starts to act, and \code{entry} must be specified. In \code{summary()}, tests of covariates that vary within groups use the normal
+distribution, and tests of covariates that are constant within groups use a t distribution based on the number of groups. BIC uses the
+number of events. Predictions, residuals, and simulation-based functions are not available for Cox models yet and stop with a message.
+}
+
 \section{Relation to other packages}{
 
 The Laplace approximation can use either the observed or the expected
@@ -320,4 +349,10 @@ summary(fit)
 d$time <- round(runif(320, 0, 10), 1)
 fit <- turboglmm(y ~ x + exp(time | id), data = d, family = poisson)
 predict(fit, data.frame(id = 1, time = c(2.5, 12), x = 0), se.fit = TRUE)
+
+# a Cox model for the time to a tumor in rats, with a random effect for each litter
+if (requireNamespace("survival", quietly = TRUE)) {
+  female <- subset(survival::rats, sex == "f")
+  turboglmm(survival::Surv(time, status) ~ rx + (1 | litter), data = female)
+}
 }

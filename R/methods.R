@@ -43,7 +43,7 @@ fixef.turboglmm <- function(object, component = c("cond", "disp", "zi", "shape",
 #' @export
 coef.turboglmm <- function(object, ...) {
     out <- list()
-    for (i in which(!object$smooth & object$component == "cond" & !vapply(engine_of(object)$model$terms, is_position, TRUE))) {
+    for (i in which(!object$smooth & object$component == "cond" & !vapply(model_of(object)$model$terms, is_position, TRUE))) {
         b <- object$ranef[[i]]; g <- names(object$ranef)[i]
         if (is.null(out[[g]])) {
             m <- matrix(object$coefficients, nrow(b), length(object$coefficients), byrow = TRUE, dimnames = list(rownames(b), names(object$coefficients)))
@@ -123,13 +123,13 @@ vcov.turboglmm <- function(object, component = c("cond", "disp", "zi", "threshol
 }
 #' @rdname turboglmm-methods
 #' @export
-logLik.turboglmm <- function(object, ...) structure(object$loglik, df = object$npar, nobs = object$nused, class = "logLik")
+logLik.turboglmm <- function(object, ...) structure(object$loglik, df = object$npar, nobs = if (is_cox(object)) object$cox$events else object$nused, class = "logLik")
 #' @export
 nobs.turboglmm <- function(object, ...) object$nused
 #' @export
 deviance.turboglmm <- function(object, ...) -2 * object$loglik
 #' @export
-df.residual.turboglmm <- function(object, ...) object$nused - object$npar
+df.residual.turboglmm <- function(object, ...) (if (is_cox(object)) object$cox$events else object$nused) - object$npar
 #' @export
 family.turboglmm <- function(object, ...) object$family
 #' @export
@@ -139,12 +139,13 @@ terms.turboglmm <- function(x, ...) stats::terms(x$spec$fixed)
 #' @export
 model.frame.turboglmm <- function(formula, ...) formula$frame
 #' @export
-model.matrix.turboglmm <- function(object, ...) engine_of(object)$model$fx$X
+model.matrix.turboglmm <- function(object, ...) { X <- model_of(object)$model$fx$X; if (is_cox(object)) X[, colnames(X) != "(Intercept)", drop = FALSE] else X }
 #' @export
 weights.turboglmm <- function(object, ...) { w <- stats::model.weights(object$frame); if (is.null(w)) rep(1, object$nobs) else w }
 #' @rdname turboglmm-methods
 #' @export
 sigma.turboglmm <- function(object, ...) {
+    if (is_cox(object)) return(NA_real_)
     k <- known_phi(object); if (length(k)) return(if (length(object$aux$disp) || any(object$component == "disp") || length(k) > 1L) NA_real_ else k)
     if (!length(object$aux$disp)) return(1) # also with known residual variances
     if (length(object$aux$disp) > 1L || any(object$component == "disp")) return(NA_real_)
@@ -606,6 +607,7 @@ print.turboglmm <- function(x, digits = max(3L, getOption("digits") - 3L), ...) 
 }
 # The layout follows lme4 and glmmTMB.
 print_header <- function(x, tests = NULL) {
+    if (is_cox(x)) return(print_cox_header(x, tests))
     linear <- exact_gaussian(x); mixed <- length(x$Sigma) > 0L
     meth <- paste0(if (linear) (if (mixed) "Linear mixed model" else "Linear model") else if (mixed) "Generalized linear mixed model" else "Generalized linear model", " fit by ",
                    if (!is.null(x$survey)) "weighted maximum likelihood" else if (x$REML && (mixed || linear)) "REML" else "maximum likelihood",
@@ -625,8 +627,8 @@ print_header <- function(x, tests = NULL) {
 }
 print_random <- function(x, digits) {
     if (length(x$Sigma)) { cat("\nRandom effects:\n"); print(VarCorr(x), digits = digits) }
-    for (t in Filter(is_reduced, engine_of(x)$model$terms)) cat("Rank of the covariance matrix for ", t$name, ": ", min(t$rank, t$k), " (", t$k, " effects)\n", sep = "")
-    for (i in which(vapply(engine_of(x)$model$terms, is_position, TRUE))) { t <- engine_of(x)$model$terms[[i]]
+    for (t in Filter(is_reduced, model_of(x)$model$terms)) cat("Rank of the covariance matrix for ", t$name, ": ", min(t$rank, t$k), " (", t$k, " effects)\n", sep = "")
+    for (i in which(vapply(model_of(x)$model$terms, is_position, TRUE))) { t <- model_of(x)$model$terms[[i]]
         z <- x$varpar[[paste0(if (t$type == "ar1") "cor(" else "range(", t$names, "|", t$name, ")")]]; cat(if (t$type == "ar1") "Correlation at distance 1" else "Range", " of ", t$names, " in ", t$name, ": ", format(if (t$type == "ar1") tanh(z) else exp(z), digits = digits), "\n", sep = "") }
     if (!is.null(s <- x$spec$correlation)) {
         cat("\nCorrelation of the residuals: ", s$label, "\n", sep = ""); R <- residual_correlation(x); sd <- sigma.turboglmm(x); show <- 1:min(NROW(R), 8L)
@@ -634,7 +636,7 @@ print_random <- function(x, digits) {
         else if (length(R) > 1L) print(R[show], digits = digits) else cat(if (names(R) == "range") "Range: " else "Correlation: ", format(R[[1L]], digits = digits), "\n", sep = "")
         if (length(R) != 1L && NROW(R) > 8L) cat("(the first 8 are shown; see residual_correlation())\n")
     }
-    g <- x$groups; g <- g[!duplicated(names(g))]
+    g <- x$groups; g <- g[!duplicated(names(g))]; if (is_cox(x)) return(print_cox_numbers(x, g))
     cat(if (!length(x$Sigma)) "\n", "Number of obs: ", x$nused, if (length(g)) paste0(", groups:  ", paste(names(g), g, sep = ", ", collapse = "; ")), "\n", sep = "")
 }
 print_aux <- function(x, digits) {
@@ -703,15 +705,16 @@ summary.turboglmm <- function(object, ddf = c("auto", "satterthwaite", "kenward-
     tab <- function(est, comp, df = NULL) {
         if (!length(est)) return(NULL)
         se <- rep(NA_real_, length(est)); ok <- !is.na(est); se[ok] <- sqrt(diag(if (comp == "cond") vcov_ddf(object, ddf) else vcov.turboglmm(object, comp)))
-        z <- est / se
-        if (is.null(df)) cbind(Estimate = est, "Std. Error" = se, "z value" = z, "Pr(>|z|)" = 2 * stats::pnorm(-abs(z)))
-        else cbind(Estimate = est, "Std. Error" = se, df = df, "t value" = z, "Pr(>|t|)" = 2 * stats::pt(-abs(z), df))
+        z <- est / se; if (is_cox(object)) est <- cbind(Estimate = est, "Hazard Ratio" = exp(est))
+        if (!is.matrix(est)) est <- cbind(Estimate = est)
+        if (is.null(df)) cbind(est, "Std. Error" = se, "z value" = z, "Pr(>|z|)" = 2 * stats::pnorm(-abs(z)))
+        else cbind(est, "Std. Error" = se, df = df, "t value" = z, "Pr(>|t|)" = 2 * stats::pt(-abs(z), df))
     }
     df <- if (ddf != "asymptotic" && length(object$coefficients)) {
         ok <- !is.na(object$coefficients); d <- rep(NA_real_, length(ok)); d[ok] <- coef_df(object, diag(sum(ok)), ddf); d }
     out <- list(cond = tab(object$coefficients, "cond", df), zi = tab(object$aux$zi, "zi"),
                 disp = if (length(object$aux$disp) > 1L) tab(object$aux$disp, "disp"), threshold = tab(object$aux$cuts, "threshold"))
-    r <- if (object$family$family != "cumulative") tryCatch(as.numeric(residuals.turboglmm(object, "pearson")), error = function(e) NULL)
+    r <- if (!object$family$family %in% c("cumulative", "cox")) tryCatch(as.numeric(residuals.turboglmm(object, "pearson")), error = function(e) NULL)
     structure(list(object = object, coefficients = out[!vapply(out, is.null, TRUE)], ddf = ddf, residuals = r), class = "summary.turboglmm")
 }
 #' @export
@@ -722,11 +725,11 @@ print.summary.turboglmm <- function(x, digits = max(3L, getOption("digits") - 3L
     print_header(o, if (length(o$coefficients) && (length(o$Sigma) || !is.null(o$spec$correlation))) switch(x$ddf, satterthwaite = "t-tests use Satterthwaite's method", "kenward-roger" = "t-tests and standard errors use the method of Kenward and Roger", "between-within" = "t-tests use between-within degrees of freedom", clusters = if (is.null(o$survey)) "t-tests use cluster-robust standard errors" else "t-tests use design-based standard errors"))
     if (!is.null(x$residuals)) { cat("\nScaled residuals:\n"); print(structure(zapsmall(stats::quantile(x$residuals, na.rm = TRUE), digits + 1L), names = c("Min", "1Q", "Median", "3Q", "Max")), digits = digits) }
     print_random(o, digits)
-    ttl <- c(cond = "Fixed effects", zi = "Zero-inflation model (logit scale)", disp = "Dispersion model (log scale)", threshold = if (o$family$family == "ordbeta") "Cutpoints for 0 (lower) and 1 (upper)" else "Thresholds")
+    ttl <- c(cond = if (is_cox(o)) "Fixed effects (log hazard ratios within groups)" else "Fixed effects", zi = "Zero-inflation model (logit scale)", disp = "Dispersion model (log scale)", threshold = if (o$family$family == "ordbeta") "Cutpoints for 0 (lower) and 1 (upper)" else "Thresholds")
     for (k in names(x$coefficients)) {
         cat("\n", ttl[[k]], ":\n", sep = ""); tab <- x$coefficients[[k]]; shown <- min(nrow(tab), max.coef); left <- nrow(tab) - shown; if (left < 5L) { shown <- shown + left; left <- 0L }
         if (k == "threshold") print(x$coefficients[[k]][, 1:2, drop = FALSE], digits = digits)
-        else stats::printCoefmat(tab[seq_len(shown), , drop = FALSE], digits = digits, signif.stars = signif.stars, has.Pvalue = TRUE, P.values = TRUE, cs.ind = 1:2, tst.ind = ncol(tab) - 1L)
+        else stats::printCoefmat(tab[seq_len(shown), , drop = FALSE], digits = digits, signif.stars = signif.stars, has.Pvalue = TRUE, P.values = TRUE, cs.ind = if (is_cox(o)) c(1L, 3L) else 1:2, tst.ind = ncol(tab) - 1L)
         if (left > 0L) cat(sprintf("The first %d of %d coefficients are shown; use coef(summary(object)) for all of them, or print(x, max.coef = Inf)\n", shown, nrow(tab)))
     }
     print_aux(o, digits)

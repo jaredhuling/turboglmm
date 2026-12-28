@@ -11,6 +11,7 @@ turboglmm_control(
   hessian = TRUE,
   separation = c("penalize", "warn"),
   solver = c("auto", "direct", "iterative"),
+  ties = c("efron", "breslow"),
   threads = NULL,
   verbose = FALSE
 )
@@ -39,6 +40,8 @@ connects the levels of the smaller grouping factors, and the approximate likelih
 exactly. \code{"iterative"} avoids this factorization and introduces a small Monte Carlo error; see Details. The default,
 \code{"auto"}, uses the direct solver unless it is predicted to require more than about one minute of
 computing time on one thread or more than 70\% of the installed memory.}
+
+\item{ties}{Treatment of tied event times in Cox models, by the method of Efron (the default, as in \code{survival::coxph()}) or Breslow.}
 
 \item{threads}{Number of threads for this fit. With \code{NULL}, the setting of
 \code{\link[=turboglmm_threads]{turboglmm_threads()}} is used.}

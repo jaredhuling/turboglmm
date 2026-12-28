@@ -66,7 +66,7 @@ set_loadings <- function(M, s, L) {
 
 # Ranks of the reduced-rank terms of a model, by term.
 reduced_ranks <- function(object) {
-    r <- Filter(function(t) is_reduced(t) && t$rank < t$k, engine_of(object)$model$terms)
+    r <- Filter(function(t) is_reduced(t) && t$rank < t$k, model_of(object)$model$terms)
     if (length(r)) { v <- vapply(r, function(t) as.integer(t$rank), 1L); names(v) <- vapply(r, function(t) paste(term_part(t), t$label, t$name, sep = "|"), ""); v[order(names(v))] } else integer()
 }
 

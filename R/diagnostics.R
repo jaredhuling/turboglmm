@@ -129,8 +129,8 @@ print.turboglmm_influence <- function(x, n = 5L, digits = 3L, ...) {
 #' @exportS3Method car::Anova
 Anova.turboglmm <- function(mod, type = c("II", "III", 2, 3), test.statistic = c("F", "Chisq"), ddf = "auto", ...) {
     type <- switch(match.arg(as.character(type[1L]), c("II", "III", "2", "3")), "2" = "II", "3" = "III", II = "II", "III"); test.statistic <- match.arg(test.statistic)
-    M <- engine_of(mod)$model; tt <- M$fx$terms; b <- mod$coefficients; ok <- !is.na(b); V <- vcov.turboglmm(mod); lab <- attr(tt, "term.labels"); fac <- attr(tt, "factors") > 0
-    asg <- attr(M$fx$X, "assign"); if (mod$family$family == "cumulative") asg <- asg[colnames(M$fx$X) != "(Intercept)"]; asg <- asg[ok]; b <- b[ok]; I <- diag(length(b))
+    M <- model_of(mod)$model; tt <- M$fx$terms; b <- mod$coefficients; ok <- !is.na(b); V <- vcov.turboglmm(mod); lab <- attr(tt, "term.labels"); fac <- attr(tt, "factors") > 0
+    asg <- attr(M$fx$X, "assign"); if (mod$family$family %in% c("cumulative", "cox")) asg <- asg[colnames(M$fx$X) != "(Intercept)"]; asg <- asg[ok]; b <- b[ok]; I <- diag(length(b))
     k <- if (type == "III" && any(asg == 0L)) 0L else integer(); k <- c(k, seq_along(lab)); k <- k[k %in% asg]; if (!length(k)) stop("the model has no terms to test", call. = FALSE)
     rows <- lapply(k, function(j) {
         i <- which(asg == j); L <- I[i, , drop = FALSE]

@@ -420,7 +420,7 @@ power <- function(object, ...) { if (missing(object)) return(stats::power(...));
 #' @export
 power.default <- function(object, ...) if (is.numeric(object)) stats::power(object, ...) else stop("power() needs a plan from plan_study()", call. = FALSE)
 #' @export
-power.turboglmm <- function(object, ...) stop("power() needs a plan. Use plan_study() with this model and with the effect of interest in 'means' or 'coefficients'; the power for the estimated effect only restates its p-value", call. = FALSE)
+power.turboglmm <- function(object, ...) if (is_cox(object)) no_cox("power()") else stop("power() needs a plan. Use plan_study() with this model and with the effect of interest in 'means' or 'coefficients'; the power for the estimated effect only restates its p-value", call. = FALSE)
 
 #' @rdname power
 #' @export

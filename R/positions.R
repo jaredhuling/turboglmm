@@ -57,7 +57,7 @@ position_status <- function(M, i, theta) {
     if (abs(r(t$near)) < 0.01) "independent" else if (r(t$far) > 0.99) "constant" else "ok"
 }
 position_messages <- function(object) {
-    M <- engine_of(object)$model; out <- character()
+    M <- model_of(object)$model; out <- character()
     for (i in which(vapply(M$terms, is_position, TRUE) & !object$singular)) { t <- M$terms[[i]]; s <- position_status(M, i, object$internal$theta); if (s == "ok") next
         lab <- position_label(t); noise <- if (exact_family(M) && term_part(t) == "cond" && !anyDuplicated(t$index)) " Its variance cannot be separated from the residual variance."
         out <- c(out, if (s == "independent") paste0("The random effects ", lab, " are estimated as nearly uncorrelated between positions: the range is short compared with the distances in the data, and is not determined by them.", noise)

@@ -13,8 +13,9 @@ Description: Fits generalized linear mixed models by maximum likelihood or
     structured covariance matrices, smooth terms, and adaptive Gauss-Hermite
     quadrature. Very large crossed designs are fitted with an iterative
     method. Data from complex surveys are fitted by weighted maximum
-    likelihood with design-based standard errors. When separation would make estimates infinite, a mild penalty
-    keeps them finite.
+    likelihood with design-based standard errors. Cox models with normally
+    distributed random effects are fitted by quadrature. When separation would
+    make estimates infinite, a mild penalty keeps them finite.
 License: GPL (>= 2)
 URL: https://jaredhuling.org/turboglmm/, https://github.com/jaredhuling/turboglmm
 BugReports: https://github.com/jaredhuling/turboglmm/issues
@@ -58,6 +59,7 @@ Suggests:
     rmarkdown,
     sandwich,
     survey,
+    survival,
     testthat (>= 3.1.7),
     tibble,
     WeightIt

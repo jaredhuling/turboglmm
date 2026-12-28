@@ -4,7 +4,8 @@ curves_data <- function() {
 }
 test_that("one curve for each group gives the same model as in mgcv", {
     skip_if_not_installed("mgcv"); s <- mgcv::s; d <- curves_data(); nd <- d[c(5, 100, 300, 470), ]; nd$x <- c(0.1, 0.35, 0.6, 0.9)
-    gam <- function(...) suppressWarnings(mgcv::gam(..., method = "REML")) # reports that there are two smooths of x
+    strict <- mgcv::gam.control(epsilon = 1e-10, newton = list(conv.tol = 1e-9, maxNstep = 5, maxSstep = 2, maxHalf = 30, use.svd = FALSE)) # with the default, the smoothing parameters can differ in the third digit
+    gam <- function(...) suppressWarnings(mgcv::gam(..., method = "REML", control = strict)) # reports that there are two smooths of x
     same <- function(formula, family = gaussian(), tol = 1e-4) {
         a <- turboglmm(formula, d, family, REML = TRUE); g <- gam(formula, data = d, family = family)
         expect_equal(a$loglik, -as.numeric(g$gcv.ubre), tolerance = 1e-6); p <- predict(a, nd, type = "link", se.fit = TRUE); q <- predict(g, nd, se.fit = TRUE)
