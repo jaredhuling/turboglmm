@@ -8,7 +8,7 @@ vignette: >
 ---
 
 ```{r, include = FALSE}
-knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.path = "planning-figs/", fig.cap = "", fig.width = 6.2, fig.height = 4.2, dpi = 110, dev = "ragg_png")
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.path = "planning-figs/", fig.cap = "", fig.width = 6.2, fig.height = 4.2, dpi = 220, out.width = "100%", dev = "ragg_png")
 library(turboglmm); options(width = 90)
 f2 <- function(x) formatC(x, digits = 2, format = "f"); f3 <- function(x) formatC(x, digits = 3, format = "f"); pct <- function(x) paste0(round(100 * x), "%")
 ```

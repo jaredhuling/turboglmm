@@ -134,14 +134,21 @@ starting values, and a warning is given if none of them converges. The
 function \code{\link[=check_fit]{check_fit()}} describes the problem in this case.
 
 This criterion establishes a local maximum, and the likelihood can have
-several. When a random-effect standard deviation on the scale of a nonlinear
-link exceeds 5, the fit is therefore repeated from two moderate starting
-values, and the solution with the higher likelihood is retained. Because the
-Laplace approximation is unreliable for very large standard deviations, a
-solution with a standard deviation above 20 is retained only if its log
-likelihood exceeds that of the alternative by more than 5. A warning is given
-when the final estimates indicate that the response is predicted perfectly or
-almost perfectly.
+several, in particular when there is little information. For a nonlinear link,
+data sets with at most 1,000 rows are therefore also fitted from two other
+starting values, with standard deviations of 1 and 3. Larger data sets are
+fitted again if a random-effect standard deviation exceeds 5. In general the
+solution with the highest likelihood is retained.
+
+There is one exception. For logit, probit, complementary log-log, cauchit, and
+log links, the Laplace approximation can have a maximum at a standard deviation
+of 50 or 500 that the likelihood itself does not have, because the approximation
+is inaccurate there. If a maximum with standard deviations of at most 20 is
+found, it is therefore preferred, even if the approximate log likelihood is
+lower. Other software can then report a higher log likelihood for the same
+data. The vignette on accuracy compares the two kinds of solutions by the exact
+likelihood. A warning is given when the final estimates indicate that the
+response is predicted perfectly or almost perfectly.
 }
 
 \section{Random effects for zero inflation and dispersion}{

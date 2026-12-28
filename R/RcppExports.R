@@ -61,6 +61,10 @@ engine_rows_cpp <- function(ptr) {
     .Call(`_turboglmm_engine_rows_cpp`, ptr)
 }
 
+engine_cross_zero_cpp <- function(ptr, cross) {
+    invisible(.Call(`_turboglmm_engine_cross_zero_cpp`, ptr, cross))
+}
+
 engine_eval_cpp <- function(ptr, psi, border, gradient, tol) {
     .Call(`_turboglmm_engine_eval_cpp`, ptr, psi, border, gradient, tol)
 }

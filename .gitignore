@@ -6,3 +6,4 @@ src/Makevars
 *.tar.gz
 tests/testthat/_problems/
 docs/
+bench/work/

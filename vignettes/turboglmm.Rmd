@@ -125,7 +125,7 @@ check_laplace(crossed)
 correct_laplace(crossed)
 ```
 
-In this example each estimate would change by at most about a tenth of its standard error, so the Laplace approximation is adequate. More generally, the correction reduces the bias of the estimated standard deviations but also increases their variability, and in our simulations their mean squared error changed little.
+In this example each estimate would change by at most about a tenth of its standard error, so the Laplace approximation is adequate. More generally, the correction reduces the bias of the estimated standard deviations but also increases their variability, and in our simulations their mean squared error changed little. The vignette on [accuracy](accuracy.html#crossed) compares the estimates before and after the correction with those from the exact likelihood, and it describes what other packages provide for such models.
 
 ## Smooth terms
 

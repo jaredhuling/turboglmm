@@ -26,19 +26,19 @@ All times are CPU seconds with one thread on an Apple M4 Max computer, for the f
 
 We consider a model with two covariates and one random intercept, with 50 observations in each group. The time increases approximately in proportion to the number of rows for all three packages.
 
-<img src="speed-figs/rows-1.png" alt="Computing time against the number of rows for binary and Gaussian responses"  />
+<img src="speed-figs/rows-1.png" alt="Computing time against the number of rows for binary and Gaussian responses" width="100%" />
 
 For binary data, *glmmTMB* required 9.5 to 22 times and *lme4* 13 to 37 times the computing time of *turboglmm*. For Gaussian data, *lme4* is much closer, with 2.3 to 3.9 times. For a linear mixed model with a simple structure, the choice between these two packages therefore matters little for speed unless the data are very large or the model is fitted many times.
 
 With the number of rows fixed at 100,000, the number of groups has a smaller effect.
 
-<img src="speed-figs/groups-1.png" alt="Computing time against the number of groups"  />
+<img src="speed-figs/groups-1.png" alt="Computing time against the number of groups" width="100%" />
 
 ## Number of random coefficients
 
 Random slopes add variances and correlations to the model, and k random coefficients have k(k + 1)/2 of these. Methods that approximate derivatives by repeated evaluation of the likelihood therefore become slow as k increases. Both *turboglmm* and *glmmTMB* compute exact derivatives.
 
-<img src="speed-figs/coefficients-1.png" alt="Computing time against the number of random coefficients"  />
+<img src="speed-figs/coefficients-1.png" alt="Computing time against the number of random coefficients" width="100%" />
 
 With one random coefficient *lme4* required 1.9 seconds and with six 100 seconds. The corresponding times are 0.83 and 3.8 for *glmmTMB*, and 0.038 and 0.22 for *turboglmm*.
 
@@ -61,7 +61,7 @@ The table reports seconds for 20,000 rows and 500 groups. The negative binomial,
 
 When two grouping factors are crossed, for example subjects and items, the random effects cannot be processed one group at a time. Most software then factorizes a matrix whose dimension is the number of levels of one or both factors. The time for this increases with up to the cube of the number of levels, and the memory with its square. The figure is for two factors with the same number of levels and 10 observations per level.
 
-<img src="speed-figs/crossed-1.png" alt="Computing time against the number of levels of two crossed factors"  />
+<img src="speed-figs/crossed-1.png" alt="Computing time against the number of levels of two crossed factors" width="100%" />
 
 The dashed line is the direct method of *turboglmm*, which uses the factorization, and the solid line is an iterative method that does not need it. The direct method is the default unless it is predicted to require more than about one minute on one thread, or more than 70% of the installed memory. With 100,000 levels for each factor and 1,000,000 rows, the fit required 66 seconds. The comparison with *glmmTMB* and *lme4* ends at 1,000 levels, because we did not time fits that were predicted to exceed 100 seconds.
 
@@ -153,4 +153,4 @@ On one processor, `turboglmm_many()` is only 16% faster than a loop, because mos
 
 ## Limitations of this comparison
 
-The data are simulated from the fitted models, and the packages were run with one thread and, apart from the changes named at the beginning, their default settings. *lme4* has options, such as other optimizers and `nAGQ = 0`, that reduce its time at some loss of accuracy. Each time is for one simulated data set, and it is the shortest of three runs if a run took less than 1.5 seconds. *MixedModels.jl* for Julia is not included in the figures. In separate timings with one thread on an Apple M4 Max processor, it required less time than *turboglmm* for Gaussian models with fewer than about 10,000 rows, for which both need at most a few milliseconds, and about the same time for one large crossed design. *turboglmm* required less time for the other Gaussian models and for binary and count responses. The order for Gaussian models can differ on other processors. Among the R packages in the figures, *turboglmm* was the fastest, but its advantage is small in absolute terms when data are small, and the function `bam()` of *mgcv* can be faster for models with smooth terms and few groups (see the README).
+The data are simulated from the fitted models, and the packages were run with one thread and, apart from the changes named at the beginning, their default settings. *lme4* requires less time with other settings. In a [comparison by Ben Bolker](https://math.mcmaster.ca/~bolker/misc/turboglmm_notes.md) for binary data, the optimizer `bobyqa` without the checks of convergence reduced its time by factors of 1.6 to 8, in which case the Hessian is not computed. The setting `nAGQ = 0` also reduces the time, but it changes the estimates. Each time is for one simulated data set, and it is the shortest of three runs if a run took less than 1.5 seconds. *MixedModels.jl* for Julia is not included in the figures. In separate timings with one thread on an Apple M4 Max processor, it required less time than *turboglmm* for Gaussian models with fewer than about 10,000 rows, for which both need at most a few milliseconds, and about the same time for one large crossed design. *turboglmm* required less time for the other Gaussian models and for binary and count responses. The order for Gaussian models can differ on other processors. Among the R packages in the figures, *turboglmm* was the fastest, but its advantage is small in absolute terms when data are small, and the function `bam()` of *mgcv* can be faster for models with smooth terms and few groups (see the README).

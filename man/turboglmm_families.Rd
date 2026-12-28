@@ -76,6 +76,15 @@ the data. Predictions of type \code{"response"} are for the mean of the response
 With the log link, a \code{lognormal} model has the same likelihood as a Gaussian model for the logarithm of the response,
 but its fixed effects describe the logarithm of the mean of the response. The intercept therefore differs by \eqn{\phi/2}. In
 \emph{glmmTMB}, the family of the same name assumes instead that the standard deviation of the response is constant.
+
+With the identity link for counts, and with the log link for a binary or binomial response, the mean reaches its limit
+(zero, or a probability of 1) at a finite value of the linear predictor. Normally distributed random effects exceed this value
+with positive probability, so that the model must specify what happens there. In this package the mean stays at the
+limit: it is \eqn{\max(\eta, 0)} or \eqn{\exp(\min(\eta, 0))}. The maximum is replaced by the smooth function
+\eqn{d\log(1 + e^{\eta/d})}, where \eqn{d} is 5\% of the mean response for counts and 0.05 for the log link. The coefficients
+therefore have their usual interpretation, as differences in means or logarithms of risk ratios, except for observations close to the limit.
+For the family \code{tweedie} the identity link is treated in the same way. With the square-root link the mean is
+\eqn{\eta^2}, also if \eqn{\eta} is negative.
 }
 \examples{
 nbinom2()

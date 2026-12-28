@@ -33,10 +33,12 @@ fit_one <- function(k) {
     a <- run(function() turboglmm(f, d, fam, ziformula = zi, nAGQ = 1, REML = reml)); a2 <- run(function() turboglmm(f, d, fam, ziformula = zi))
     b <- run(function() glmmTMB(f, data = d, family = if (m[[4]] == N) glmmTMB::nbinom2() else fam, ziformula = if (is.null(zi)) ~ 0 else zi, REML = reml))
     l <- if (is.null(zi) && m[[4]] != N) run(function() if (reml) lmer(f, d) else glmer(f, d, fam))
-    ll <- function(x) if (is.null(x$v)) NA else as.numeric(logLik(x$v)); ea <- if (!is.null(a$v)) turboglmm::fixef(a$v); sa <- if (!is.null(a$v)) sqrt(diag(vcov(a$v)))
+    # lme4 with two other optimizers, and glmmTMB by the value of its objective function, which it does not report as a log likelihood if the Hessian is not positive definite
+    other <- if (is.null(l)) c(NA, NA) else vapply(c("bobyqa", "nloptwrap"), function(o) { v <- if (reml) run(function() lmer(f, d, control = lmerControl(optimizer = o))) else run(function() glmer(f, d, fam, control = glmerControl(optimizer = o, optCtrl = if (o == "bobyqa") list(maxfun = 2e5) else list()))); if (is.null(v$v)) NA_real_ else as.numeric(logLik(v$v)) }, 0)
+    ll <- function(x) if (is.null(x$v)) NA else if (inherits(x$v, "glmmTMB")) -x$v$fit$objective else as.numeric(logLik(x$v)); ea <- if (!is.null(a$v)) turboglmm::fixef(a$v); sa <- if (!is.null(a$v)) sqrt(diag(vcov(a$v)))
     dif <- function(e, s) if (is.null(e) || is.null(ea)) c(NA, NA) else { n <- intersect(names(ea)[!is.na(ea)], names(e)[!is.na(e)]); c(max(abs(ea[n] - e[n]) / sa[n]), max(abs(s[n] / sa[n] - 1))) }
     vb <- if (!is.null(b$v)) tryCatch(dif(glmmTMB::fixef(b$v)$cond, sqrt(diag(vcov(b$v)$cond))), error = function(e) c(NA, NA)) else c(NA, NA); vl <- if (!is.null(l$v)) dif(lme4::fixef(l$v), sqrt(diag(as.matrix(vcov(l$v))))) else c(NA, NA)
-    list(row = data.frame(model = k, n = nrow(d), ll = ll(a), "TMB-ll" = ll(b) - ll(a), "lme4-ll" = if (is.null(l)) NA else ll(l) - ll(a), est.TMB = vb[1], se.TMB = vb[2], est.lme4 = vl[1], se.lme4 = vl[2], t = a$t, t.TMB = b$t, t.lme4 = if (is.null(l)) NA else l$t, conv = !is.null(a$v) && a$v$fit$converged, check.names = FALSE),
+    list(row = data.frame(model = k, n = nrow(d), ll = ll(a), "TMB-ll" = ll(b) - ll(a), "lme4-ll" = if (is.null(l)) NA else ll(l) - ll(a), "bobyqa-ll" = other[[1]] - ll(a), "nloptwrap-ll" = other[[2]] - ll(a), "TMB-hessian" = is.null(b$v) || isTRUE(b$v$sdr$pdHess), est.TMB = vb[1], se.TMB = vb[2], est.lme4 = vl[1], se.lme4 = vl[2], t = a$t, t.TMB = b$t, t.lme4 = if (is.null(l)) NA else l$t, conv = !is.null(a$v) && a$v$fit$converged, check.names = FALSE),
          notes = c(if (length(a$w)) paste("turboglmm:", a$w), if (length(setdiff(a2$w, a$w))) paste("turboglmm default:", setdiff(a2$w, a$w)), if (length(b$w)) paste("glmmTMB:", substr(b$w, 1, 150)), if (length(l$w)) paste("lme4:", substr(l$w, 1, 150))), nagq = if (!is.null(a2$v)) a2$v$nAGQ)
 }
 if (!interactive()) {

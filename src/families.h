@@ -49,7 +49,7 @@ template <class T> T log_mean(int link, const T& e) {
     case LOGIT:   return neg(log1pexp(neg(e)));
     case PROBIT:  return logPhi(e);
     case CLOGLOG: return log1mexp(jexp(e));
-    case SQRT:    return val(e) > 0 ? 2.0 * jlog(e) : bad(e);
+    case SQRT:    return val(e) != 0 ? 2.0 * jlog(val(e) > 0 ? e : neg(e)) : bad(e); // the mean is the square, also of a negative predictor
     case INVERSE: return val(e) > 0 ? neg(jlog(e)) : bad(e);
     case INVSQ:   return val(e) > 0 ? -0.5 * jlog(e) : bad(e);
     default: { const T m = mean_of(link, e); return val(m) > 0 ? jlog(m) : bad(e); }
@@ -148,7 +148,7 @@ inline T log_density(int link, const Obs& o, const T& e, const T& a0, const T& a
         return y * log_mean(link, e) + (n - y) * log_one_minus_mean(link, e);
     } else if constexpr (F == POISSON || F == TRUNC_POISSON) {
         T m = mean_of(link, e);
-        if (link != LOG && !(val(e) > 0)) m = bad(e);
+        if (link != LOG && link != SQRT && !(val(e) > 0)) m = bad(e);
         T l = neg(m);
         if (y != 0) l = l + y * log_mean(link, e);
         if constexpr (F == TRUNC_POISSON) {
@@ -158,7 +158,7 @@ inline T log_density(int link, const Obs& o, const T& e, const T& a0, const T& a
         }
         return l;
     } else if constexpr (F == NB2 || F == TRUNC_NB2) { // a0 = log(theta), Var = m + m^2 / theta
-        if (link != LOG && !(val(e) > 0)) return bad(e);
+        if (link != LOG && link != SQRT && !(val(e) > 0)) return bad(e);
         const T th = jexp(a0);
         const T lr = log1pexp(log_mean(link, e) + neg(a0)); // log(1 + m / theta)
         T l = neg(th * lr);
@@ -169,7 +169,7 @@ inline T log_density(int link, const Obs& o, const T& e, const T& a0, const T& a
         }
         return l;
     } else if constexpr (F == NB1 || F == TRUNC_NB1) { // a0 = log(phi), Var = m (1 + phi)
-        if (link != LOG && !(val(e) > 0)) return bad(e);
+        if (link != LOG && link != SQRT && !(val(e) > 0)) return bad(e);
         const T s = jexp(log_mean(link, e) + neg(a0)); // size = m / phi
         const T lp = log1pexp(a0);
         T l = neg(s * lp);
@@ -186,7 +186,7 @@ inline T log_density(int link, const Obs& o, const T& e, const T& a0, const T& a
         return nu * exp_rest(q) + stirling_rest(std::log(o.wt) + neg(a0));
     } else if constexpr (F == INVGAUSS) { // Var = phi m^3 / wt
         if (!(y > 0)) { possible = false; return Make<T>::cst(0); }
-        if (link != LOG && !(val(e) > 0)) return bad(e);
+        if (link != LOG && link != SQRT && !(val(e) > 0)) return bad(e);
         const T r = -1.0 + y * jexp(neg(log_mean(link, e))); // y / m - 1
         return -0.5 * (a0 + (o.wt / y) * (r * r * jexp(neg(a0))));
     } else if constexpr (F == LOGNORMAL) { // a0 = log(phi), log(y) is N(log(m) - phi / (2 wt), phi / wt)
@@ -280,6 +280,7 @@ struct FamilySpec {
     int ncat = 0;
     int bounds = 0;              // ordered beta: which of 0 (bit 0) and 1 (bit 1) occur
     bool multi = false;          // random effects in more than one linear predictor
+    double limit = 0;            // > 0: width of the smooth transition where the mean reaches its limit
     bool pseudo = false;         // weights multiply the log likelihood in all families (survey weights)
     bool constant_weight() const { return fam == GAUSSIAN && link == IDENTITY && !zi && !multi; }
     int naux() const { return zi || fam == ORDBETA ? 3 : (shape || fam == ORDINAL) ? 2 : disp ? 1 : 0; }
@@ -306,10 +307,17 @@ template <int NA> inline void put(const Jet<NA>& l, const EvalOut& o, Index i) {
 
 // Log likelihood of one observation, with zero inflation and frequency weights. An observation
 // with weight zero contributes nothing, including its share of the normalizing constant.
+// With an identity link the mean of a count reaches 0, and with a log link a probability reaches 1, at a finite value
+// of the linear predictor, where the density of a zero count (or of a success) does not vanish. The mean then stays
+// at its limit: max(eta, 0) or exp(min(eta, 0)), with log(1 + exp(.)) as a smooth version of the maximum.
+template <class T> inline T within_limits(int link, double d, const T& e) {
+    return link == LOG ? -d * log1pexp((-1 / d) * e) : d * log1pexp((1 / d) * e);
+}
 template <int F, class T>
-inline T row_density(const FamilySpec& fs, const Obs& ob, const T& e, const T& a0, const T& a1, const T& z) {
+inline T row_density(const FamilySpec& fs, const Obs& ob, const T& e0, const T& a0, const T& a1, const T& z) {
     if (ob.wt == 0) return Make<T>::cst(0);
     const Obs o{ob.y, ob.size, fs.pseudo && !frequency_weights(F) ? 1.0 : ob.wt};
+    const T e = fs.limit > 0 ? within_limits(fs.link, fs.limit, e0) : e0;
     if constexpr (F == ORDBETA) return o.wt * ordbeta_density(fs.link, fs.bounds, o, e, a0, a1, z);
     bool possible = true;
     T l = log_density<F, T>(fs.link, o, e, a0, a1, possible);

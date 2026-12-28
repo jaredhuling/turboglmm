@@ -139,7 +139,7 @@ normal <- power(small("asymptotic"), seed = 3, cores = 4)
 rbind(default = default, normal = normal)[, c("power", "false.positive", "fp.low", "fp.high")]
 #>         power false.positive fp.low fp.high
 #> default 0.180          0.030 0.0203  0.0426
-#> normal  0.313          0.096 0.0785  0.1160
+#> normal  0.314          0.096 0.0785  0.1160
 ```
 
 
@@ -261,7 +261,7 @@ designs <- power(plan, groups = c(12, 20, 30, 40, 50), per_group = c(10, 25, 100
 plot(designs, xlab = "Number of clinics")
 ```
 
-<img src="planning-figs/curves-1.png" alt="Power as a function of the number of clinics for 10, 25, and 100 patients in each clinic, with the false positive rates near 0.05."  />
+<img src="planning-figs/curves-1.png" alt="Power as a function of the number of clinics for 10, 25, and 100 patients in each clinic, with the false positive rates near 0.05." width="100%" />
 
 The solid lines show the power, with vertical lines for the simulation error, and the dotted lines near 0.05 show the false positive rates. With 20 clinics, an increase from 25 to 100 patients raises the power from 0.51 to 0.78. Doubling the number of clinics to 40, with 25 patients each, raises it to 0.81 and requires half as many patients in total.
 
@@ -431,7 +431,7 @@ The estimated variation between clinics is itself uncertain when the earlier stu
 ``` r
 confint(fit, component = "varpar", method = "profile")
 #>                            2.5 %    97.5 %
-#> sd((Intercept)|clinic) 0.1604069 0.5452912
+#> sd((Intercept)|clinic) 0.1604069 0.5452913
 ```
 
 The power can then be computed at the two limits by using the argument `sd`.

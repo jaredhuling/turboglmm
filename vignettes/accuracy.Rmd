@@ -9,104 +9,584 @@ vignette: >
 
 
 
-A mixed model is fitted by a numerical search for the maximum of an approximate likelihood, and three things can go wrong. The search can stop before it reaches the maximum. The approximation can be inaccurate, so that its maximum is far from that of the likelihood. Finally, the data may contain so little information that the maximum itself is not a sensible estimate. This vignette examines *turboglmm* with respect to each of these problems, including the cases in which it did not succeed. All results come from scripts in the source repository (`bench/` and `bench/study`), and the numbers in the text are computed from their output.
+For binary outcomes and counts, the likelihood of a model with random effects has no closed form, and software maximizes an approximation instead. The accuracy of the estimates therefore depends both on the search for the maximum and on the approximation itself. This vignette examines both for *turboglmm*, in comparison with *lme4*, *glmmTMB*, and *MixedModels.jl*, and it also examines the error rates of tests. The results include cases in which *turboglmm* did not find the maximum and cases in which another package performed better.
 
-| Question | Main result |
+| Topic | Main result |
 |:--|:--|
-| Do the results agree with other packages on real data? | Yes, for 48 published models |
-| Does the search reach the maximum in difficult data? | In 99.5% of 998 data sets, the highest likelihood that any package found was attained |
-| Is the approximation accurate? | Not for binary data with small groups; quadrature is then used by default. With crossed factors it is a real limitation |
-| Do the tests have the stated error rates? | Approximately, if the model is correct and there are more than a few groups. If the model omits an important random slope, most tests do not |
+| [Approximate and exact likelihood](#compare) | A successful search yields the maximum of the approximation, which can differ from the maximum likelihood estimate |
+| [Assessment of convergence](#assessment) | *turboglmm* accepts a solution only if the estimates are within about 0.0001 standard errors of a maximum of the approximation |
+| [Published data sets](#published) | *turboglmm* and *glmmTMB* agree for 46 of 47 models, and *lme4* with `bobyqa` agrees for all 40 that it can fit |
+| [Informative data that are difficult to fit](#search) | *turboglmm* found the maximum of the approximation in 510 of 510 data sets, *glmmTMB* in 476 of 510, and *lme4* with scaled covariates in 503 of 510 |
+| [Data with little information](#little) | *turboglmm* missed the maximum of the approximation least often. According to the exact likelihood, however, its estimates were not better than those of *lme4* |
+| [Accuracy of the approximation](#laplace) | The approximation is inaccurate for binary data with small groups. By default *turboglmm* then uses quadrature. For crossed factors, all packages use the approximation, and `check_laplace()` predicts its error |
+| [Problems posted in forums](#forum) | In many questions the data did not determine a coefficient or the model was not suitable, which no package can resolve. Of 6 warnings of *lme4* in the other models, 3 concerned correct results |
+| [Error rates of tests](#tests) | The rates are approximately correct if the model is correct and there are at least 20 groups. If the model omits a random slope, most tests of the corresponding covariate reject too often |
 
-## Agreement on published data sets
+## The approximate and the exact likelihood {#compare}
 
-We fitted 48 models from the help pages and books that accompany public data sets, for Gaussian, binary, and count responses, with *turboglmm*, *glmmTMB*, and, where the model is available, *lme4*. With `nAGQ = 1` the packages maximize the same function, so that their log likelihoods should be equal.
+The likelihood of a model with random effects is an integral over all possible values of the random effects. For a normally distributed response with the identity link, this integral can be computed exactly. For binary data and counts, it must be approximated. By default, *lme4* and *glmmTMB* use the Laplace approximation, and *turboglmm* starts with it.
 
-*glmmTMB* provided a log likelihood for 47 of the models, and the largest difference from *turboglmm* was less than 0.000001. In the remaining model *glmmTMB* did not converge, and *turboglmm* agrees with *lme4* there. *lme4* attained a log likelihood that was lower by more than 0.01 in 3 models, by as much as 42.6. It gave a warning or message in 8 models, *glmmTMB* in 1, and *turboglmm* in 0. The rule that detects separation was adjusted with the help of these data, so that the last number is not independent evidence for that rule.
+The estimates can therefore differ from the maximum likelihood estimates for two reasons. The figure illustrates them with 30 pairs of binary observations and a random intercept for each pair. The observations are 0 in 11 pairs, 1 in 11 pairs, and different in 8 pairs. Because the model is small, its likelihood can also be computed exactly. Each curve shows the highest log likelihood that is possible for a given standard deviation of the random intercept.
 
-## Assessment of convergence
+<img src="accuracy-figs/two-questions-1.png" alt="Two curves of the log likelihood against the standard deviation. The Laplace approximation is highest at 1.9 and the exact likelihood at 2.4. A point to the left of the maximum of the approximation marks a search that stopped too early" width="100%" />
 
-The gradient of the log likelihood is computed exactly, up to rounding, and the Hessian is obtained from it. A fit is accepted if the Hessian has no direction of negative curvature and if the improvement that a further Newton step would yield, half of the squared gradient in the metric of the inverse Hessian, is below 1e-8 log-likelihood units. This quantity does not depend on the units of the covariates. A fit that fails is repeated from other starting values before a warning is given.
+The first reason is an optimization error. An optimizer can stop before it reaches the maximum of the approximation, as the open circle illustrates. Convergence warnings refer to this error, and its frequency differs between packages.
 
-The criterion establishes that the solution is a local maximum. It does not establish that no higher maximum exists elsewhere. The following section shows how often this occurs in difficult data. In addition, the criterion refers to the approximate likelihood, so that it provides no information about the accuracy of the approximation.
+The second reason is the approximation error. The maximum of the approximation is at a standard deviation of 1.9, and that of the exact likelihood is at 2.4. *turboglmm* with the Laplace approximation, *glmmTMB*, and *lme4* all return 1.9 here. Each of these searches is successful, and each result is below the maximum likelihood estimate by the same amount. This error can only be reduced by a more accurate approximation. With quadrature, *turboglmm* and *lme4* both return 2.4.
 
-## Data with little information
+We assess the two errors separately.
 
-To examine difficult cases we simulated 998 data sets with 40 to 500 rows, few groups, covariates in very different units, rare characteristics, and variances that are often zero. Many contain too little information for the model. Each package maximized the same function, without the penalty that *turboglmm* uses by default for separated data. We compared the log likelihood of each fit with the highest value that any of the three packages found.
+| Error | Measured by | Sections |
+|:--|:--|:--|
+| Optimization error | Approximate log likelihood at the estimates | [Published data sets](#published), [informative data](#search), [little information](#little), [forums](#forum) |
+| Both errors together | Exact log likelihood at the same estimates | [Little information](#little), [links](#links), [zero inflation and dispersion](#parts) |
+| Approximation error | Estimates in simulated data, compared with the true values or with accurate quadrature | [Accuracy of the approximation](#laplace) |
+
+A package can have a small optimization error and nevertheless yield estimates with a low exact likelihood. This occurs in particular in data with little information, for which the two maxima can be far apart.
+
+### Size of a difference {#size}
+
+For each comparison, we compute the log likelihood at the estimates of each package with one separate function, and subtract it from the highest value that any of the packages attained for the same data. The difference is zero for the best solution and positive for the others. A difference of zero does not prove that the maximum was found, because all packages can miss it.
+
+Such a difference can be translated into a difference in the estimates. Near its maximum, the log likelihood is approximately a quadratic function. If a solution is $\delta$ below the maximum, each estimate then differs from the value at the maximum by at most $\sqrt{2\delta}$ standard errors.
+
+| Difference in the log likelihood | Largest difference of an estimate, in standard errors | Interpretation |
+|--:|--:|:--|
+| 0.001 | 0.04 | No practical importance |
+| 0.1 | 0.45 | Small compared with the uncertainty of the estimate |
+| 1.92 | 1.96 | As large as the distance from an estimate to the limit of its 95% confidence interval |
+
+We regard a difference of at most 0.001 as negligible and a difference above 1.92 as large. The value 1.92 is related to confidence intervals. A 95% confidence interval based on the likelihood contains the values of a parameter for which the log likelihood is at most 1.92 below its maximum, since 1.92 is half of 3.84, the 95% quantile of the chi-squared distribution with one degree of freedom. A solution with a larger difference thus agrees less well with the data than the limits of such an interval do.
+
+In the example, the difference between the two maxima is 0.14 on the scale of the exact log likelihood.
+
+The relation does not hold if the likelihood has several maxima and the solutions belong to different ones. The estimates can then be very different although the log likelihoods are similar.
+
+## Assessment of convergence in *turboglmm* {#assessment}
+
+The gradient of the log likelihood is computed exactly, up to rounding, and the Hessian is obtained from it. A fit is accepted if the Hessian has no direction of negative curvature and if a further Newton step would increase the log likelihood by less than 1e-8. By the relation in the [first section](#compare), the estimates are then within about 0.0001 standard errors of a maximum. The expected increase does not depend on the units of the covariates. For very large data sets, in which rounding errors are larger, the limit is 1e-12 of the log likelihood. A fit that fails is repeated from other starting values before a warning is given.
+
+The criterion establishes that the solution is a local maximum. It does not establish that no higher maximum exists elsewhere, and it provides no information about the accuracy of the approximation to the likelihood.
+
+## Settings and limitations of the comparisons {#settings}
+
+The packages are compared on the same function where this is possible. For this purpose *turboglmm* is used with the Laplace approximation (`nAGQ = 1`), as the others are by default, and without the penalty that it otherwise adds when a binary outcome is perfectly predicted. The results of *lme4* depend on the optimizer, and its documentation recommends that several be tried. We therefore report its default settings, the optimizer `bobyqa`, and `bobyqa` with automatic scaling of the covariates (`autoscale = TRUE`), which *lme4* recommends in a warning if the scales of the covariates differ. These settings, and the use of a common function for the log likelihood, follow a [comparison by Ben Bolker](https://bsky.app/profile/bbolker.bsky.social/post/3n5opgeidos2k). The versions are *glmmTMB* 1.1.15.2, *lme4* 2.1-0, and version 5.15.5 of the Julia package *MixedModels.jl*.
+
+The following limitations are relevant to the interpretation.
+
+* The designs were chosen by the author of *turboglmm*, several of them because they are difficult. The percentages therefore do not describe how often a problem occurs in practice.
+* *turboglmm* was improved after we had examined its failures in simulated data of the same designs. The simulated comparisons between packages in this vignette therefore use new data sets, which were generated and analyzed once after these changes. The comparison of [links and dispersion parameters](#links) was repeated with new data after it had shown a further error, which is described there. The published data and the forum questions, in contrast, were also used during the development.
+* A warning is counted if the function reports one. Messages, such as the message of *lme4* about a singular fit, are not counted as warnings for any package, and the [table for data with little information](#little) lists them separately. *MixedModels.jl* does not check the solution after the search, so that it rarely reports a problem.
+* A higher likelihood, also the exact one, does not imply that an estimate is closer to the true value. The sections on the [accuracy of the approximation](#laplace) and the [error rates of tests](#tests) compare results with the true values.
+
+The numbers in the text are computed from stored results, which can be [reproduced](#reproduction) with the scripts in the source repository.
+
+## Agreement on published data sets {#published}
+
+We fitted 47 models to data sets that are distributed with R packages and are often used to explain mixed models. The models are of the type shown in the documentation of these packages or in the accompanying books, and `?name` describes the origin of each data set.
 
 
-|Package   | Errors| No log likelihood| Below the best by more than 0.001| of these, without a warning| Largest difference| Fits with a warning|
-|:---------|------:|-----------------:|---------------------------------:|---------------------------:|------------------:|-------------------:|
-|turboglmm |      0|                 0|                                 5|                           2|                3.8|                 15%|
-|glmmTMB   |      0|               175|                                18|                          13|                3.6|                 41%|
-|lme4      |     29|                 0|                                43|                          35|                9.8|                 20%|
+|R package  |Data sets                                                                                                                          |Subject                                                                                                                     | Models|
+|:----------|:----------------------------------------------------------------------------------------------------------------------------------|:---------------------------------------------------------------------------------------------------------------------------|------:|
+|*lme4*     |`sleepstudy`, `Dyestuff`, `Dyestuff2`, `Penicillin`, `Pastes`, `cake`, `InstEval`, `cbpp`, `VerbAgg`, `grouseticks`, `Arabidopsis` |Reaction times, chemical assays, baking, lecture evaluations, verbal aggression, diseases of cattle, ticks on birds, plants |     12|
+|*mlmRev*   |`Exam`, `Hsb82`, `Chem97`, `ScotsSec`, `Contraception`, `guImmun`, `guPrenat`, `Mmmec`                                             |Pupils in schools, surveys of maternal and child health, mortality from melanoma                                            |      8|
+|*nlme*     |`Oxboys`, `Orthodont`, `Oats`, `Machines`, `BodyWeight`, `Rail`, `Alfalfa`                                                         |Growth and crop experiments, engineering, repeated measures in animals                                                      |      7|
+|*datasets* |`ChickWeight`                                                                                                                      |Growth of chicks                                                                                                            |      1|
+|*HSAUR3*   |`BtheB`, `toenail`, `respiratory`, `schizophrenia2`                                                                                |Clinical trials with repeated measurements                                                                                  |      4|
+|*MASS*     |`bacteria`, `epil`, `ships`                                                                                                        |Clinical trials, damage to ships                                                                                            |      4|
+|*geepack*  |`ohio`                                                                                                                             |Respiratory symptoms of children                                                                                            |      1|
+|*faraway*  |`ctsib`                                                                                                                            |Balance of subjects on different surfaces                                                                                   |      1|
+|*aods3*    |`orob2`, `rats`                                                                                                                    |Germination of seeds, survival in litters of rats                                                                           |      2|
+|*ordinal*  |`wine`                                                                                                                             |Ratings of wine                                                                                                             |      1|
+|*glmmTMB*  |`Owls`, `Salamanders`, `epil2`                                                                                                     |Calls of owl nestlings, counts of salamanders, epileptic seizures                                                           |      5|
+|*agridat*  |`beall.webworms`                                                                                                                   |Insects in a field experiment                                                                                               |      1|
 
-*turboglmm* returned a fit with a log likelihood for each data set, but in 5 of them another package found a higher value, and in 2 of these *turboglmm* gave no warning. In all 5, the better solution has a random-effect standard deviation between 49 and 234 on the logit scale, whereas the data were generated with standard deviations of at most 2. Such solutions correspond to groups in which the outcome is predicted almost perfectly, and the Laplace approximation is not reliable for them. In 3 of the cases the solution of *turboglmm* has standard deviations below 5 and appears more plausible, but this does not change the fact that a higher maximum was not found or reported. When *turboglmm* does find both kinds of solutions, it rejects a solution with a standard deviation above 20 in favor of a moderate one if the log likelihood of the latter is at most 5 lower (see `?turboglmm`). This rule is a judgment, and other choices are defensible.
+*glmmTMB* attained the same log likelihood as *turboglmm*, to within 0.001, in 46 of the models. In the remaining one, which describes depression scores after a computer-based treatment (`BtheB`), it stopped at a variance of zero with a log likelihood that was lower by 0.99, and it gave a warning. *lme4* can fit 40 of the models. With its default settings, the log likelihood was lower by more than 0.001 in 3 of them, again with warnings, and with the optimizer `bobyqa` it was not lower in any of them. No package attained a log likelihood that was higher than that of *turboglmm* by more than 0.001.
 
-A warning appeared in 15% of the *turboglmm* fits, compared with 41% for *glmmTMB* and 20% for *lme4*. The frequency of warnings is not a measure of quality by itself, since many of these data sets merit one.
-
-### Random effects for zero inflation and dispersion
-
-Random effects in the zero-inflation or dispersion model are more difficult to estimate. We simulated 400 data sets with few groups or few zeros. Because the Laplace approximation can be inaccurate for these models, we evaluated the exact log likelihood at the estimates of each package by numerical integration.
+These models illustrate the [relation](#size) between the log likelihood and the estimates. For `guPrenat` the relation is only a rough guide, because the solution was far from the maximum.
 
 
-|Package   | No log likelihood| Exact log likelihood below the other by more than 0.05| Largest difference| Fits with a warning| Median seconds| 95% of fits| Longest|
-|:---------|-----------------:|------------------------------------------------------:|------------------:|-------------------:|--------------:|-----------:|-------:|
-|turboglmm |                 0|                                                      3|                1.9|                  15|          0.036|         1.7|      75|
-|glmmTMB   |                70|                                                     87|                4.7|                  71|          0.061|        0.41|     1.8|
+|Data set   | Difference in the log likelihood, *lme4* with default settings| Largest observed difference of a coefficient, in standard errors| Bound|
+|:----------|--------------------------------------------------------------:|----------------------------------------------------------------:|-----:|
+|`guImmun`  |                                                          0.029|                                                             0.17|  0.24|
+|`ctsib`    |                                                          0.057|                                                             0.20|  0.34|
+|`guPrenat` |                                                             43|                                                             2.89|  9.23|
 
-*turboglmm* attains the higher exact likelihood more often. One reason is that it can change to quadrature when the Laplace approximation is not adequate. In 3 data sets it did not, and in 1 of these it gave no warning. The use of quadrature has a cost, since its longest fit required 75 seconds and the longest of *glmmTMB* 1.8. In addition, 2 fits of *turboglmm* did not meet the convergence criterion, and it gave a warning for these.
+## Informative data that are difficult to fit {#search}
 
-## Accuracy of the Laplace approximation
+Some data contain sufficient information about the parameters, and only the numerical search is difficult. To examine when this occurs, we simulated data sets of nine designs. The first design is a simple model for reference, and each of the others adds one feature that could cause difficulties.
 
-The Laplace approximation is accurate if each group contains sufficient information about its random effect. With binary data and small groups it does not, and the standard deviation of the random effects is then underestimated. The figure shows the average estimate for 200 groups of different sizes.
+### Design of the simulation
 
-<img src="accuracy-figs/laplace-1.png" alt="Average estimated standard deviation relative to the true value against group size, for the Laplace approximation and the default of turboglmm"  />
+The responses are binary with a logit link or counts with a log link. Unless the table states otherwise, there are 100 groups, the covariates are independent and have a standard normal distribution, and the intercept varies between the groups with a standard deviation of 0.8. We generated 30 data sets for each design and each type of response. Each package fitted the same model, which contains all terms that were used to generate the data.
 
-With two observations per group and a true standard deviation of 1, the average estimate was 0.72 with the Laplace approximation and 0.99 with the default of *turboglmm*. With 50 observations per group the two were 0.99 and 0.99. The same applies to other packages that use the Laplace approximation, as *lme4* and *glmmTMB* do by default.
+| Design | Rows | Model | Possible difficulty |
+|:---|--:|:------|:------|
+| Reference: 3 covariates, random intercept | 2,000 | 3 covariates, random intercept | None |
+| 25 covariates | 2,000 | 25 covariates, random intercept | The search has many dimensions |
+| Covariates in original units | 2,000 | 5 covariates, among them one with a mean of 250,000 and one with a mean of 0.004, random intercept | The sizes of the coefficients differ by many orders of magnitude |
+| Polynomial in age, not centered | 2,000 | Age from 20 to 80 with its square and cube, one other covariate, random intercept | The three terms are highly correlated and have different scales |
+| 4 random slopes | 4,000 | 4 covariates, whose effects all vary between groups | The covariance matrix of the random effects has 15 parameters |
+| 4 random slopes, 3 without variation | 4,000 | As before, but only the first of the 4 effects varies in the data | Three of the variances are zero, and their correlations are not defined |
+| Large differences between groups | 4,000 | 3 covariates, random intercept with a standard deviation of 4 for binary responses and 2 for counts | In many groups nearly all binary responses are equal |
+| Subjects and items, 2 slopes each | 2,400 | 60 subjects who each respond to 40 items, 2 covariates and their interaction, random intercept and 2 random slopes for subjects and for items | The random effects are crossed, and their covariance matrices have 12 parameters |
+| Large counts, random effect for each row | 1,000 | 50 groups, counts of about 150, random intercepts for groups and for rows | The likelihood changes strongly with small changes of the predictor |
+
+### Reasons for difficulties
+
+Two of these features caused most of the problems.
+
+The first is the scale of the covariates. Consider one covariate with a value of 250,000 and another with a value of 0.004. If the coefficients of both are changed by 0.0001, the linear predictor changes by 25 for the first and by 0.0000004 for the second. A search that varies all coefficients by similar amounts therefore takes steps that are too large for one and too small for the other. Rounding errors are a second consequence. The sums of squares of these two covariates differ by a factor of about 4 x 10^15^, which is close to the limit of the 16 digits with which a computer calculates, so that the matrix computations in each step can fail. Both problems disappear if the covariates are scaled before the search. *turboglmm* centers, scales, and orthogonalizes the covariates internally and reports the results in the original units. *lme4* scales them if `autoscale = TRUE` is specified.
+
+The second is a random slope that does not vary between groups. Its estimated variance is zero or close to zero, which is the limit of the permitted values. The correlation of such a slope with the other random effects has no influence on the likelihood, so that the likelihood is constant in some directions, and an optimizer can stop at a point from which a small improvement is still possible.
+
+### Results
+
+
+
+In four of the nine designs, each package found the maximum in all data sets. These are "Reference: 3 covariates, random intercept"; "25 covariates"; "Large differences between groups"; "Large counts, random effect for each row". The figure shows the other five, with binary responses and counts together, so that each panel refers to 60 data sets. Each point is a data set in which the log likelihood was more than 0.001 below the highest one, that is, in which the search stopped early. The numbers on the left show in how many of the data sets the maximum was found, and those on the right in how many the function stopped with an error. For example, "60/60" on the left means that every search was successful. The dashed line marks 1.92, above which we regard a difference as [large](#size).
+
+<img src="accuracy-figs/search-1.png" alt="Differences from the highest log likelihood for each package in the designs in which at least one package did not attain it" width="100%" />
+
+*turboglmm* found the maximum in all of these data sets.
+
+For *lme4*, the scale of the covariates was the main difficulty. Without scaling, it stopped with an error in 60 of the 120 data sets with covariates in original units or a polynomial at its default settings and in 120 with `bobyqa`. In these cases it also gives a warning that recommends scaling. With `autoscale = TRUE` it found the maximum in all of them.
+
+With three slopes without variation, *lme4* with `bobyqa` and `autoscale = TRUE` stopped early in 6 of 60 data sets, with a difference of at most 0.47. *glmmTMB* stopped early more often, in 32 data sets, but by at most 0.025, which corresponds to a difference of at most 0.22 standard errors in the estimates.
+
+With crossed random effects of subjects and items, *lme4* stopped early in the same data set at all settings in the figure, by 1.8, and *glmmTMB* stopped early in two, by at most 0.003.
+
+For covariates in original units, *glmmTMB* gave a warning in each of the 60 data sets, although it had found the maximum in all of them. Only warnings were recorded in this simulation. *lme4* may in addition have reported a singular fit in a message.
+
+## Data with little information {#little}
+
+Data sets can also be difficult because they contain little information. We examined this with small data sets whose features were chosen at random, so that many combinations of unfavorable conditions occur.
+
+### Design of the simulation {#little-design}
+
+For each data set, every feature in the table was drawn at random from the listed values with equal probability.
+
+| Feature | Possible values |
+|:---|:---|
+| Rows | 40, 80, 200, 500 |
+| Levels of the first grouping factor | 5, 10, 30 |
+| Levels of the second grouping factor | 4, 8, 20 |
+| Standard deviation of the continuous covariate `x` | 0.01, 0.1, 1, 10, 100, 1,000 |
+| Effect of `x` for a change by one standard deviation | 0, 0.5, 1.5 |
+| Share of rows with the characteristic `z`, which has no effect | 5%, 50% |
+| Intercept | -3, -1, 0 |
+| Standard deviations of the random intercept of the first factor, its random slope of `x`, and the random intercept of the second factor | 0, 0.2, 0.7, 2 for each |
+| Response | Binary with a logit link, counts with a log link |
+| Fitted random effects | Intercept of the first factor; intercepts of both factors; intercepts of both factors and slope of `x` |
+
+We generated 1,000 data sets and omitted four in which all responses were equal. Many of the models are too complex for the data. With 40 rows and 30 groups, for example, there is little more than one observation per group, and a characteristic that is present in 5% of 40 rows occurs only about twice. The fitted random effects also do not always correspond to those in the data. A careful analyst would often choose a simpler model, and these results show how the packages perform if this is not done.
+
+### Optimization error
+
+<img src="accuracy-figs/hard-1.png" alt="Differences from the highest log likelihood for seven combinations of package and settings in data with little information" width="100%" />
+
+The figure has the same format as the previous one and refers to the approximate log likelihood. Each package was used for all 996 data sets. The packages differ in the number of searches that stopped early and in whether the user was warned. *turboglmm* stopped early in 4 data sets, by at most 2.8, and in 2 of these it gave no warning. The table contains the numbers for all packages. A search is regarded as stopped early if the difference is above 0.001.
+
+
+|Package                 | Error| Stopped early| Stopped early without a warning| Stopped early without a warning or a message| Fits with a warning| Fits with a warning or a message|
+|:-----------------------|-----:|-------------:|-------------------------------:|--------------------------------------------:|-------------------:|--------------------------------:|
+|turboglmm               |     0|             4|                               2|                                            2|                 15%|                              17%|
+|glmmTMB                 |     0|            74|                              13|                                           11|                 38%|                              39%|
+|lme4, default           |     3|            37|                              25|                                            0|                 23%|                              67%|
+|lme4, bobyqa            |     3|           142|                              34|                                            0|                 23%|                              68%|
+|lme4, bobyqa, autoscale |     2|            73|                              43|                                            0|                 10%|                              58%|
+|lme4, nloptwrap         |     2|           131|                              95|                                            0|                 28%|                              72%|
+|MixedModels.jl          |     6|           254|                             253|                                          253|                  1%|                               1%|
+
+A reliable package has few errors and few early stops, and it notifies the user of those that occur. It also gives few notices when the maximum was found, because the user cannot distinguish them from the others. *lme4* reports a singular fit in a message and not in a warning. If messages are also considered, the user was notified each time *lme4* stopped early, whereas *turboglmm* gave no notice in 2 cases. However, *lme4* also gave a warning or a message in 63% of the fits in which it had found the maximum, so that a notice alone does not show which fits are affected.
+
+The documentation of *lme4* recommends that a doubtful fit be repeated with several optimizers, for example with `allFit()`. If the best of the four fits of *lme4* is used for each data set, the maximum was missed in 20 data sets. The search of *turboglmm* also includes several attempts. It uses two additional sets of starting values if there are at most 1,000 rows.
+
+### Exact likelihood of the same estimates
+
+The previous results concern only the approximation. Because the approximation can be poor for these data, we also computed the exact log likelihood at the same estimates by a Monte Carlo method. The table shows the number of data sets with a large difference from the best solution, first for the approximate and then for the exact log likelihood. As [above](#size), a difference is regarded as large if it exceeds 1.92, the decrease of the log likelihood from its maximum to the limits of a 95% confidence interval.
+
+
+|Package                 | Large differences in the approximate log likelihood| Large differences in the exact log likelihood|
+|:-----------------------|---------------------------------------------------:|---------------------------------------------:|
+|turboglmm               |                                                   1|                                            19|
+|glmmTMB                 |                                                  10|                                            18|
+|lme4, default           |                                                   6|                                            12|
+|lme4, bobyqa            |                                                  12|                                            11|
+|lme4, bobyqa, autoscale |                                                  11|                                            12|
+|lme4, nloptwrap         |                                                   9|                                            10|
+|MixedModels.jl          |                                                  99|                                            77|
+
+For *turboglmm*, the difference was large in 1 data set according to the approximation and in 19 according to the exact likelihood. These numbers differ because of the approximation error. In 18 of the 19 data sets, *turboglmm* had found the highest approximate log likelihood, but the estimates of another package, for which the approximate log likelihood was lower, had a higher exact log likelihood.
+
+According to the exact likelihood, *lme4* with its default settings had fewer large differences than *turboglmm*. The two packages have 11 of these data sets in common. Of the others in which both packages returned a fit, 7 occurred only for *turboglmm* and 1 only for *lme4*. This suggests an advantage of *lme4* in these data, although the numbers are too small for a definite conclusion. Because the approximation is poor for such data, a smaller optimization error did not yield better estimates. A simpler model or a prior distribution is preferable if there is so little information.
+
+### Approximations with several maxima
+
+Large differences arise mainly because the approximation has more than one maximum, and a search can end at any of them. This can even occur with simple models. We again consider 30 pairs of binary observations, but the two observations now differ in only 2 pairs. Both are 0 in 14 pairs and both are 1 in 14 pairs.
+
+<img src="accuracy-figs/profile-1.png" alt="Profile log likelihood against the standard deviation of the random intercept for the Laplace approximation, which has two maxima, and for the exact likelihood, which has one" width="100%" />
+
+The Laplace approximation has a maximum at a standard deviation of 5.5 and a second, higher one at 23.1. The exact likelihood has a single maximum at 11.9. With the Laplace approximation, *turboglmm*, *glmmTMB*, and *lme4* all report the first maximum of 5.6, so that a comparison of the packages does not reveal the second one. With quadrature the estimates are 13.1 for the default of *turboglmm* and 11.7 for *lme4* with `nAGQ = 25`, close to the maximum of the exact likelihood. The data nevertheless contain little information about the standard deviation, as the flat curve shows.
+
+A second maximum often has a very large standard deviation, for which the approximation is inaccurate. In 4,000 other data sets, generated by the [same design](#little-design), we found 28 with an ordinary maximum and a second one with a standard deviation above 20, whereas the data were generated with standard deviations of at most 2. The ordinary maximum had the higher exact log likelihood in 25 of them. If its search finds both, *turboglmm* therefore returns the ordinary maximum, even if its approximate log likelihood is lower. This rule does not always select the better solution, as the other 3 data sets show.
+
+## Links and dispersion parameters that cause difficulties {#links}
+
+The link function and the dispersion parameter of a negative binomial model can also make the search difficult, even in generalized linear models without random effects. We examined ten designs of this type, most of which were adapted from the study of convergence in the *fastglm* package.
+
+### Design of the simulation {#links-design}
+
+Each data set contains 1,000 observations in 50 groups of 20. In the table, `u` is the random intercept, which has a normal distribution with a standard deviation of 0.3 for binary responses, 0.4 for the identity and square-root links, and 0.5 for the other designs. We generated 50 data sets for each design.
+
+| Design | Mean of the response | Reason for the difficulty |
+|:---|:------|:------|
+| Binomial, log link (risk ratios) | exp(-1.1 + 0.35 `x1` + 0.4 `x2` + `u`) | The formula yields probabilities above 1 for about 4% of the observations |
+| Poisson, identity link | 1.2 + 2 `x1` - 1.6 `x2` + `u` | The formula yields negative means for about 5% of the observations |
+| Poisson, square-root link | (1.2 + 0.4 `x1` - 0.3 `x2` + `u`)^2^ | A predictor and its negative yield the same mean, so that the likelihood can have several maxima |
+| Negative binomial, theta = 0.05 | exp(1 + ... + `u`), 2 covariates | The counts are extremely dispersed: most are zero and a few are very large |
+| Negative binomial, almost Poisson | exp(1 + ... + `u`), 2 covariates, theta = 5,000 | The likelihood is almost constant for large values of theta, so that theta cannot be determined |
+| Negative binomial, wide range of means | exp(4 + ... + `u`), 8 covariates with large effects, theta = 1 | The means differ by several orders of magnitude |
+| Negative binomial, outliers | exp(1 + ... + `u`), 3 covariates, theta = 1 | A count of about 50 times the largest mean is added to 5 observations |
+| Negative binomial, identity link | 2 + 2 `x1` - 1.6 `x2` + `u`, theta = 2 | The formula can yield negative means |
+| Binomial, log link, limit not reached | exp(-2.5 + 0.25 `x1` + 0.3 `x2` + `u`) | For comparison with the first design: the probabilities remain below 1 |
+| Poisson, identity link, limit not reached | 4 + 2 `x1` - 1.6 `x2` + `u` | For comparison with the second design: the means remain positive |
+
+Theta is the dispersion parameter of the negative binomial distribution, with variance mean + mean^2^ / theta. The coefficients that are not listed were drawn at random for each data set.
+
+### Results without starting values from the user
+
+A successful function returns an accurate solution without a warning. We regard a solution as accurate if its exact log likelihood is at most 0.1 below that of the best solution of all packages, so that each estimate is within 0.45 standard errors of the best one. The exact log likelihood was computed by numerical integration. The limit is 0.1 here, and not 0.001 as in the previous sections, because the packages use different versions of the Laplace approximation for these models. Their solutions would thus differ slightly even if every search were successful.
+
+The table shows the result of each package for the 50 data sets of each design. The best possible entry is "50 accurate". All packages were used without starting values from the user.
+
+
+|Design                                    |*turboglmm* |*glmmTMB*                                                            |*lme4*, default                                                                                      |
+|:-----------------------------------------|:-----------|:--------------------------------------------------------------------|:----------------------------------------------------------------------------------------------------|
+|Binomial, log link (risk ratios)          |50 accurate |50 errors                                                            |50 errors                                                                                            |
+|Poisson, identity link                    |50 accurate |50 inaccurate with a warning                                         |50 errors                                                                                            |
+|Poisson, square-root link                 |50 accurate |23 accurate; 27 inaccurate without a warning                         |50 accurate                                                                                          |
+|Negative binomial, theta = 0.05           |50 accurate |50 accurate                                                          |24 accurate; 1 accurate with a warning; 5 inaccurate with a warning; 20 inaccurate without a warning |
+|Negative binomial, almost Poisson         |50 accurate |37 accurate; 13 accurate with a warning                              |1 accurate; 49 accurate with a warning                                                               |
+|Negative binomial, wide range of means    |50 accurate |50 accurate                                                          |1 accurate; 46 accurate with a warning; 2 inaccurate with a warning; 1 error                         |
+|Negative binomial, outliers               |50 accurate |50 accurate                                                          |42 accurate; 5 accurate with a warning; 1 inaccurate without a warning; 2 errors                     |
+|Negative binomial, identity link          |50 accurate |3 accurate; 12 accurate with a warning; 35 inaccurate with a warning |Not available                                                                                        |
+|Binomial, log link, limit not reached     |50 accurate |50 errors                                                            |40 accurate; 10 errors                                                                               |
+|Poisson, identity link, limit not reached |50 accurate |50 accurate                                                          |50 errors                                                                                            |
+
+*turboglmm* returned an accurate solution without a warning in all 500 data sets, with the Laplace approximation as in the table and also with its default settings. When we first ran this comparison, its default settings returned one inaccurate solution without a warning for the square-root link. We corrected the cause of this error, and the results shown here are from new data sets. The results of *lme4* with the optimizer `bobyqa` are not shown, since each count differs by at most 1 from that of its default settings.
+
+### Causes of errors, warnings, and inaccurate solutions
+
+The errors arise mainly at the start of the search. With a log link for a binary response or an identity link for counts, the default starting values yield a probability above 1 or a negative mean for some observations, and the likelihood cannot be calculated there. We therefore repeated each fit that had stopped with an error from starting values that are valid for all observations, the link of the mean response for the intercept and zero for the slopes. In the two designs in which the limit is not reached, *glmmTMB* then returned an accurate solution in all 50 data sets with an error, and *lme4* in 58 of 60. In the first two designs, in which the limit is reached, other starting values did not lead to an accurate solution. The next section describes the reason.
+
+*glmmTMB* and *lme4* gave a warning in many data sets with counts that are almost Poisson distributed, although the solutions were accurate. The warning is appropriate in the sense that theta cannot be determined, but the other estimates are not affected.
+
+Inaccurate solutions without a warning are the most problematic result, because the user is not informed. Two designs have many of them.
+
+* With the square-root link, *glmmTMB* returned 27 such solutions, by up to 5.8 below the best log likelihood. The likelihood has several maxima in this design, because the mean is the square of the linear predictor and does not depend on its sign.
+* With extremely dispersed counts, *lme4* returned 20 such solutions. Their differences are at most 0.72, which corresponds to at most 1.2 standard errors. Both optimizers yield the same solutions, which suggests that the version of the approximation in *lme4* is the cause and not the search.
+
+In addition, *lme4* returned one solution without a warning for the counts with outliers in which theta and the standard deviation were estimated as practically zero and the log likelihood was lower by more than 2,000. 
+
+### Predictors beyond the limit of the mean
+
+With a log link for a binary response or an identity link for counts, the mean reaches its limit, a probability of 1 or a mean of zero, at a finite value of the linear predictor. Because the random intercept is normally distributed, predictors beyond the limit have positive probability, and the model must specify the mean there. In *turboglmm* the mean stays at its limit (see `?turboglmm_families`). *glmmTMB* and *lme4* do not define it.
+
+In the first, second, and eighth design, *glmmTMB* and *lme4* therefore returned an accurate solution in only 15 of 250 fits. In the repeated fits of the first design, for example, *glmmTMB* overestimated the standard deviation of the random intercept by 0.69 on average, whereas the average error of *turboglmm* was -0.02.
+
+The comparison in these three designs favors *turboglmm*, because the data were generated with its definition. We therefore also computed the exact likelihood under another definition, by which predictors beyond the limit are impossible. In the first design, the estimates of *turboglmm* had a higher log likelihood than those of *glmmTMB* by this definition in 49 of 50 data sets. In the last two designs, the predictors remain below the limit, so that all packages specify the same model.
+
+## Random effects for zero inflation and dispersion {#parts}
+
+Random effects in the zero-inflation or dispersion model are often difficult to estimate, because the data contain less information about them than about random effects for the mean. We simulated 400 data sets, in each of which the following features were drawn at random. The two data sets with fewer than five nonzero responses were not used.
+
+| Feature | Possible values |
+|:---|:---|
+| Groups | 6, 15, 50 |
+| Observations per group | 5, 15, 40 |
+| Model | Poisson or negative binomial counts with a random intercept for zero inflation; negative binomial counts or a normally distributed response with a random intercept for the dispersion |
+| Standard deviation of each random intercept | 0, 0.3, 1 |
+| Zero inflation, if included | About 8% or 38% additional zeros |
+
+Each model also contains a random intercept for the mean and one covariate in each part. We evaluated the exact log likelihood at the estimates by numerical integration. By default *turboglmm* can use quadrature for these models, which *glmmTMB* does not provide. The figure therefore also contains *turboglmm* with the Laplace approximation, `nAGQ = 1`, which is the direct comparison with *glmmTMB*. *lme4* does not fit such models.
+
+<img src="accuracy-figs/parts-1.png" alt="Differences from the highest exact log likelihood for models with random effects for zero inflation or dispersion" width="100%" />
+
+As in the previous section, we regard a solution as accurate if its exact log likelihood is at most 0.1 below the best one. The numbers on the left of the figure show how many of the 398 solutions were accurate, and each point is a solution that was not. With the Laplace approximation, 58 solutions of *turboglmm* and 65 of *glmmTMB* were not accurate. With the default of *turboglmm*, which can use quadrature, this number decreased to 1. The number of inaccurate solutions without a warning was 1 for the default of *turboglmm*, 22 for its Laplace approximation, and 22 for *glmmTMB*. *glmmTMB* did not report a log likelihood for 59 fits and gave a warning for these. Of these fits, 16 were accurate.
+
+Quadrature requires more time. The median was 0.1 seconds for the default of *turboglmm* and 0.1 for *glmmTMB*, but the longest fit required 16 seconds, compared with 1.9. With the default, *turboglmm* did not meet its convergence criterion in one of the 398 data sets and gave a warning there. 
+
+## Accuracy of the Laplace approximation {#laplace}
+
+The Laplace approximation is accurate if each group contains sufficient information about its random effect. With binary data and small groups this is not the case, and the standard deviation of the random effects is then underestimated. To examine the size of this error, we simulated binary responses in 200 groups with a logit link, one covariate with a coefficient of 0.5, and a random intercept with a standard deviation of 1 or 2. The groups had between 2 and 50 observations, and there were 500 data sets for each combination. The figure shows the average estimate of the standard deviation divided by its true value.
+
+<img src="accuracy-figs/laplace-1.png" alt="Average estimated standard deviation relative to the true value against group size, for the Laplace approximation and the default of turboglmm" width="100%" />
+
+With two observations per group and a true standard deviation of 1, the average estimate was 0.72 with the Laplace approximation and 0.99 with the default of *turboglmm*. With 50 observations per group the two were 0.99 and 0.99. The same applies to other packages that use the Laplace approximation, as *lme4* and *glmmTMB* do by default. In *lme4* quadrature can be requested for models with a single random intercept, for example with `nAGQ = 10`, and the results are then equally accurate.
 
 The default, `nAGQ = "auto"`, starts with the Laplace approximation and increases the number of quadrature points until a further increase would change no parameter by more than 0.05 standard errors. In these data it selected 4 points in 88% of the fits and more than 4 in 3%. Compared with 31 points, the coefficient of the covariate differed by at most 0.026 standard errors, compared with 0.69 for the Laplace approximation.
 
-Quadrature is available for one grouping factor with at most three random coefficients per group. For all other models the Laplace approximation remains, and its error is not removed by a larger sample if the groups remain small.
+Quadrature is available for one grouping factor with at most three random coefficients per group. For all other models the Laplace approximation remains, and its error does not disappear in a larger sample if the groups remain small. The most common model of this kind has crossed random effects.
 
-### Crossed random effects
+### Crossed random effects {#crossed}
 
-For crossed factors, `check_laplace()` estimates the size of the error, and `correct_laplace()` adds the next term of the expansion. We simulated binary data with 50 levels of one factor and 30 of another, both with a standard deviation of 1.
+Random effects are crossed if, for example, each subject responds to several items and each item is presented to several subjects. The likelihood of a model with one grouping factor is a product of small integrals, one for each group. With crossed factors, each response depends on the effect of a subject and on the effect of an item, so that the likelihood is a single integral over all random effects. With 50 subjects and 30 items, quadrature with only 4 points for each of the 80 effects would require 4^80^ evaluations. *turboglmm*, *lme4*, and *glmmTMB* therefore all use the Laplace approximation for such models, and none of them reports during the fit whether it is accurate for the data.
 
-<img src="accuracy-figs/correction-1.png" alt="Average and root mean squared error of the estimated standard deviations with and without the correction"  />
+#### Assessment and correction in *turboglmm*
 
-With 200 observations, the average estimate was 0.84 without and 0.97 with the correction. The correction also increases the variability of the estimates. The root mean squared error was 0.375 without and 0.387 with the correction for 200 observations, and 0.240 and 0.234 for 400. The correction is therefore useful if an estimate of the variance without systematic error is important, and it does not yield more precise estimates in general. With many observations a small negative bias remains with both methods, which is consistent with the bias of maximum likelihood when a factor has only 30 to 50 levels. With 200 observations it was rejected in 14% of the data sets, because the expansion itself was not reliable, and the original fit was returned with a warning. An accurate method for sparse binary data with crossed factors is not available in the package.
+The Laplace approximation replaces the logarithm of the function under the integral by a quadratic function. It is the first part of an expansion, and the next term describes the main deviation from this quadratic shape. Two functions use this term.
 
-## Separation
+* `check_laplace()` predicts how much each estimate would change if the term were included. The model is not fitted again, and the calculation required at most 0.02 seconds in the simulation below. `check_fit()` includes this check together with those for other problems.
+* `correct_laplace()` fits the model again with the term included and returns a fitted model, to which `summary()` and other functions can be applied.
 
-If a characteristic occurs only in subjects with the outcome, the maximum likelihood estimate of its coefficient is infinite. We simulated data with a characteristic that 8 of 300 subjects have and whose log odds ratio is 3.5. In 185 of 300 data sets all of these subjects had the outcome. The table refers to those data sets.
+The following example has 200 binary responses of 50 subjects to 30 items, about 4 for each subject. The data are simulated, and both standard deviations are equal to 1.
 
 
-|Package   | Median estimate| Median standard error| Fits with a warning or message|
-|:---------|---------------:|---------------------:|------------------------------:|
-|turboglmm |             5.1|                   3.2|                           100%|
-|glmmTMB   |            20.6|               7,400.0|                             0%|
-|lme4      |            19.4|               3,100.0|                           100%|
+``` r
+library(turboglmm)
+set.seed(9200007)
+d <- data.frame(subject = factor(sample(50, 200, TRUE)),
+                item = factor(sample(30, 200, TRUE)), x = rnorm(200))
+d$y <- rbinom(200, 1, plogis(0.5 * d$x + rnorm(50)[d$subject] + rnorm(30)[d$item]))
+fit <- turboglmm(y ~ x + (1 | subject) + (1 | item), d, binomial)
+check_laplace(fit)
+```
 
-The estimates of *glmmTMB* and *lme4* in these cases are finite only because the search stopped. *turboglmm* detects the separation, adds the penalty of Sterzinger and Kosmidis (2023), and reports this in a message. The resulting estimate is finite, but it depends on the penalty, since the data contain no information about an upper limit of the effect. In the 115 data sets without separation, *turboglmm* gave a message or warning in 0.
+```
+## Accuracy of the Laplace approximation (second-order expansion)
+## Predicted estimates with the next term of the expansion, without refitting the model
+## 
+##                         estimate corrected change.in.se
+## (Intercept)              -0.5507   -0.5645     -0.04074
+## x                         0.0901    0.0916      0.00739
+## sd((Intercept)|subject)   1.2469    1.4528      0.56026
+## sd((Intercept)|item)      1.0877    1.2551      0.46705
+## 
+## Change of the log likelihood at the estimates: 1.747
+## Largest change of an estimate: 0.56 standard errors. The approximation has a material effect on the estimates.
+## correct_laplace() fits the model with this term.
+```
 
-## Error rates of tests
 
-The previous sections concern estimates. We now consider tests. We simulated data in which a tested effect is zero and recorded how often each method of `test_effects()` rejects at the 5% level, for binary and Poisson responses with 8 to 40 groups. Each point is one design with about 1,000 data sets. In the lower panels the fitted model is wrong, because it omits a random slope and, for counts, overdispersion.
 
-<img src="accuracy-figs/tests-1.png" alt="Rejection rates of five tests at the 5 percent level under correct and wrong models"  />
+The coefficient of `x` would practically not change, whereas both standard deviations would increase by about half a standard error. If the largest change is below 0.1 standard errors, the fit can be used as it is. If it is larger and the variances are of interest, `correct_laplace(fit)` is preferable. In this example it returns standard deviations of 1.48 and 1.27. The maximum of the exact likelihood, which we computed separately, is at 1.46 and 1.29. Both are farther from the true value of 1 than the uncorrected estimates here, which can happen in a single data set. The correction reduces the error of the approximation and not the sampling error.
+
+#### Other packages
+
+*lme4* and *glmmTMB* returned the same estimates as *turboglmm* without the correction, which are 1.25 and 1.09 in the example. The packages differ in what is available after the fit.
+
+| Package | Assessment of the approximation | More accurate fit for crossed random effects |
+|:---|:---|:---|
+| *turboglmm* | `check_laplace(fit)`, also part of `check_fit(fit)` | `correct_laplace(fit)` |
+| *glmmTMB* | `TMB::checkConsistency(fit$obj)` | Not available |
+| *lme4* | Not available | Not available; `nAGQ > 1` stops with an error |
+
+The function `checkConsistency()` of the package *TMB*, on which *glmmTMB* is based, simulates new data from the fitted model and estimates the average error of the estimates that the approximation causes. In the example it yields -0.20 and -0.24 for the logarithms of the two standard deviations, and the changes predicted by `check_laplace()` are 0.15 and 0.14. The signs are opposite because one function estimates the error and the other the correction. Bayesian packages such as *brms* and *rstanarm* sample the random effects and do not require the approximation, but they need prior distributions and more time.
+
+#### Comparison with the exact likelihood
+
+To examine the accuracy of the check and of the correction, we computed the maximum of the exact likelihood for simulated data of the same kind with 200 to 1,600 responses, that is, 4 to 32 for each subject and about 7 to 53 for each item. This is possible for two crossed intercepts with an integration method that was written for this comparison (`bench/study/accuracy_crossed.R`). There were 200 data sets for each number of responses.
+
+The left panel of the figure shows how far the estimated standard deviations are from the exact maximum likelihood estimates, as the average absolute difference in standard errors. A value of zero is ideal. The right panel shows the average estimates, whose true value is 1.
+
+<img src="accuracy-figs/crossed-1.png" alt="Distance from the exact maximum likelihood estimate and average estimate of the standard deviations for the Laplace approximation, the prediction of check_laplace(), and correct_laplace()" width="100%" />
+
+*turboglmm*, *lme4*, and *glmmTMB* returned the same Laplace estimates in all data sets, with differences of less than 0.01 standard errors, so that one line represents all three. With 200 responses, their standard deviations differed from the exact estimates by 0.40 standard errors on average, and with 1,600 responses by 0.04. The average difference for the fixed effects was only 0.07 standard errors with 200 responses.
+
+In all 200 data sets in which `check_laplace()` predicted a change below 0.1 standard errors for each parameter, the actual difference from the exact estimates was also below 0.1. A change above 0.5 was predicted in 74 data sets, and the actual difference was above 0.5 in 31 of these and above 0.1 in the others. 
+
+With `correct_laplace()`, the average difference from the exact estimates of the standard deviations decreased from 0.40 to 0.08 standard errors for 200 responses and from 0.23 to 0.03 for 400. With 200 responses the correction was not reliable in 10% of the data sets. The function then returned the original fit with a warning. An accurate method for such sparse data is not available in the package.
+
+An estimate close to the exact maximum likelihood estimate is not necessarily close to the true value. With 200 responses, the root mean squared error of the standard deviations around the true value was 0.34 for the Laplace approximation, 0.37 for the correction, and 0.35 for the exact likelihood. The latter two are less biased but vary more between data sets. The correction is therefore useful if the variances themselves are of interest or if results are compared with those of a method without the approximation. If only the fixed effects are of interest, it makes little difference.
+
+With 200 responses, 11 data sets in which a variance was estimated as zero are not included in these results, because the error cannot be expressed in standard errors there. `check_laplace()` gives no prediction for such a variance.
+
+## Separation {#separation}
+
+If a characteristic occurs only in subjects with the outcome, the maximum likelihood estimate of its coefficient is infinite. We simulated binary responses of 300 subjects in 30 groups of 10. A characteristic is present in 8 of the subjects and has a log odds ratio of 3.5, and the model also contains one covariate and a random intercept with a standard deviation of 0.7. In 185 of 300 data sets all of these subjects had the outcome. The table refers to those data sets.
+
+
+|Package               | Median estimate| Median standard error| Fits with a warning or message|
+|:---------------------|---------------:|---------------------:|------------------------------:|
+|turboglmm, default    |             5.1|                   3.2|                           100%|
+|turboglmm, no penalty |            29.5|               130,000|                           100%|
+|glmmTMB               |            20.6|                 7,400|                             0%|
+|lme4                  |            19.4|                 3,100|                           100%|
+
+Without a penalty the estimates of all packages in these cases are finite only because the search stopped, and their size has no meaning. The large standard errors are an indication of this. By default *turboglmm* detects the separation, adds the penalty of Sterzinger and Kosmidis (2023), and reports this in a message. The resulting estimate is finite, but it depends on the penalty, since the data contain no information about an upper limit of the effect. Finite estimates can also be obtained with other packages if a prior distribution is specified, for example with the argument `priors` of *glmmTMB*. The difference is that *turboglmm* does this automatically, which some users may prefer to decide themselves (see `separation` in `?turboglmm_control`). In the 115 data sets without separation, *turboglmm* gave no message or warning.
+
+## Problems posted in public forums {#forum}
+
+### Search and selection of the questions
+
+Many users describe convergence problems in public forums and attach their data. These questions show which difficulties occur in practice, and they were not written with *turboglmm* in mind. On December 27, 2026, we searched [Stack Overflow](https://stackoverflow.com) and [Cross Validated](https://stats.stackexchange.com) for six phrases: "glmer convergence", "glmer failed to converge", "Model failed to converge with max grad", "pwrssUpdate" and "PIRLS step-halvings", which are parts of error messages of *lme4*, and "glmmTMB non-positive-definite Hessian". For each phrase and forum we retrieved the 40 questions with the most votes, or all of them if there were fewer. This resulted in 230 different questions.
+
+In 42 of these questions, the text contained data or a link to a file. We used the 23 questions for which the data could be read and the model of the author could be fitted. The other 19 were not used, mostly because the link no longer worked or the question contained only the first rows of the data. The reason for each question is listed in the file `bench/study/forum/not_used.csv`. We link to the questions, and the data are not included in the package because their authors posted them only for the question.
+
+This selection affects the interpretation. Users ask a question when a package has failed, and the searches refer to messages of *lme4* and *glmmTMB*. The questions therefore cannot show how often these packages fail or whether *turboglmm* fails less often. Many of them also concern versions of *lme4* that are several years old, and the current version handles some of them without a warning. Finally, we used the questions to improve *turboglmm*. For example, its warnings about untransformed offsets and about binomial counts that are not whole numbers were added because of them.
+
+### Kinds of problems
+
+
+
+We assigned each question to one of five kinds according to the cause of the problem that we found when we fitted the model. For the first four kinds, the cause lies in the data or in the model. The last kind consists of models that can be estimated from the data, for which the question is whether the warning can be ignored.
+
+| Kind | Questions | Main result |
+|:---|---:|:---|
+| Outcomes that are perfectly or almost perfectly predicted | 7 | A parameter has no finite estimate or cannot be determined precisely |
+| Links that restrict the linear predictor | 3 | A function can stop with an error before its search begins |
+| Models that are not suitable for the data | 2 | The model has to be changed, and another package does not help |
+| Correlation over time or space | 2 | The data contain little or no information about the correlation |
+| Warnings of *lme4* for models that can be estimated from the data | 9 | Most warnings concerned correct or nearly correct results, but one indicated incorrect standard errors |
+
+In the tables of this section, *lme4* is used with its default settings and with adjusted settings, the optimizer `bobyqa` with automatic scaling of the covariates. The abbreviations SO and CV refer to Stack Overflow and Cross Validated. An excerpt is a part of the original data, for which the original problem need not occur.
+
+#### Outcomes that are perfectly or almost perfectly predicted
+
+In seven questions, some outcomes are perfectly or almost perfectly predicted, so that a parameter has no finite estimate or cannot be determined precisely. In the study of larvae, for example, all 90 larvae survived in one combination of location and substrate. The estimated probability of survival is therefore 1, which corresponds to infinite log odds. The likelihood increases as the coefficient becomes larger, and a search ends at an arbitrary large value. A different optimizer does not resolve this, and it is important that the user is informed.
+
+The table shows the affected parameter in five of these questions, with the standard error in parentheses. A dash means that no standard error was available or, for a standard deviation, that none is reported.
+
+
+|Question    |Cause                                                                    |Parameter                        |*turboglmm*            |*glmmTMB*        |*lme4*, default     |*lme4*, adjusted  |
+|:-----------|:------------------------------------------------------------------------|:--------------------------------|:----------------------|:----------------|:-------------------|:-----------------|
+|[CV 169549](https://stats.stackexchange.com/q/169549)|5 of 64 bumblebee colonies were infected, all in the same pair of fields |Standard deviation between pairs |5.6 (-), message       |149 (-)          |149 (-), warning    |149 (-), message  |
+|[CV 236518](https://stats.stackexchange.com/q/236518)|All 90 larvae survived in one group                                      |Coefficient of this group        |7.9 (3.1), message     |24 (7,900)       |22 (3,100), warning |20 (900), warning |
+|[CV 306909](https://stats.stackexchange.com/q/306909)|No events in the 2 households of one category                            |Coefficient of this category     |-53 (120,000), warning |-34 (-), warning |-23 (66,000)        |-21 (20,000)      |
+|[CV 452807](https://stats.stackexchange.com/q/452807)|All 6 counts were zero in one category                                   |Coefficient of this category     |-63 (120,000), warning |-20 (-), warning |Error               |Error             |
+|[SO 77354019](https://stackoverflow.com/q/77354019)|The species was present in all 25 rows                                   |Intercept                        |-3.8 (0.78), message   |0.0 (-), warning |Error               |Error             |
+
+The estimates differ between the packages, although their log likelihoods are practically equal, and the estimates without a penalty have no meaning. A very large standard error is an indication of this. *turboglmm* reports the condition in each case. For binary outcomes it also adds a penalty that keeps the estimates finite (see [Separation](#separation)), so that its estimates are smaller. For counts it gives only a warning. *glmmTMB* and *lme4* gave a warning in some of the cases and none in others.
+
+The remaining two questions are not in the table.
+
+* [SO 41521963](https://stackoverflow.com/q/41521963) (2017) concerns the habitat use of animals. The outcome is almost determined by the individual and by one distance. The coefficients nevertheless have small standard errors, and *glmmTMB* and *turboglmm* found the same maximum, whereas *lme4* stopped with an error at both settings. The message of *turboglmm* about infinite estimates was stronger than the data justify here.
+* [SO 70773139](https://stackoverflow.com/q/70773139) (2022) concerns counts of birds with 262,040 rows. Every count is zero for some combinations of species with year or week. *turboglmm* returned a fit with a warning about this condition. We ended each fit after one hour, and *glmmTMB*, which was used with one thread on a computer that was also in use for other calculations, had not finished by then. *lme4* does not provide the model for zero inflation.
+
+#### Links that restrict the linear predictor
+
+With a log link for a probability, the linear predictor must be negative, because the probability is its exponential. With an identity link for a mean that must be positive, the predictor must be positive. A log link for a normally distributed response causes a related difficulty, because the usual starting values are the logarithms of the responses, which do not exist for zeros. In these cases a function can fail before its search begins.
+
+The entry "Maximum" in the following tables means that the log likelihood was at most 0.001 below the highest value of all packages. "Stopped early" means that the function returned estimates before it had reached the maximum, and the number in parentheses is the difference in the log likelihood. "Error" means that the function stopped without estimates.
+
+
+|Question    |Data                                | Rows|*turboglmm* |*glmmTMB*                   |*lme4*, default |*lme4*, adjusted |
+|:-----------|:-----------------------------------|----:|:-----------|:---------------------------|:---------------|:----------------|
+|[CV 159451](https://stats.stackexchange.com/q/159451)|Meta-analysis of a risk ratio       |  289|Maximum     |Error                       |Error           |Error            |
+|[SO 38357083](https://stackoverflow.com/q/38357083)|Visits to nests, example with zeros |   24|Maximum     |Error                       |Error           |Error            |
+|[SO 40965685](https://stackoverflow.com/q/40965685)|Change in population of US states   |   51|Maximum     |Stopped early (13), warning |Error           |Error            |
+
+The errors do not show that a package cannot fit the model, since the user can specify other starting values. We tried this with two sets of values, a constant mean and the estimates of *turboglmm*. From at least one of them, *glmmTMB* attained the same log likelihood as *turboglmm* in each question. *lme4* attained it in the second question, differed by 0.3 in the third, for which it defines the log likelihood differently, and stopped with an error in the first.
+
+#### Models that are not suitable for the data
+
+In two questions, the author had specified a model that does not describe the data as intended. Each package then fits the same unsuitable model, so that other settings or another package cannot solve the problem, and the model itself has to be changed. The following table summarizes how the two cases can be recognized and corrected.
+
+| Specification | Indication of the problem | Suitable specification |
+|:---|:---|:---|
+| Trap days as an offset for the log odds | Coefficients in the hundreds or larger, and log likelihoods that differ between packages by thousands | `offset(log(days))` |
+| Proportions as the response of a binomial model | A warning that the numbers of successes are not integers | The proportion as the response and the number of observations in `weights` |
+
+In both cases, *turboglmm* gives a warning that names the likely mistake and the correction.
+
+[CV 88960](https://stats.stackexchange.com/q/88960) (2014) is the first case. It concerns animals that were caught in three areas at each of eight sites. The outcome is the proportion of the animals that had been marked before. The author included the sampling effort, which ranged from 8,600 to 13,950 trap days, as an offset. An offset is added to the linear predictor, here the log odds, with a coefficient of one. Each additional trap day thus increases the log odds by one, and a difference of 1,000 days changes the predicted probability from practically 0 to 1. No values of the other coefficients can compensate for this. The usual offset for an exposure is its logarithm, which varies by only 0.48 in these data. The table shows the estimated difference in the log odds between the second and the first area for both offsets.
+
+
+|Package          | Effort: estimate| Effort: log likelihood| Logarithm: estimate| Logarithm: log likelihood|
+|:----------------|----------------:|----------------------:|-------------------:|-------------------------:|
+|*turboglmm*      |              280|                -30,778|               0.071|                       -48|
+|*glmmTMB*        |              550|                -27,920|               0.071|                       -48|
+|*lme4*, default  |            Error|                       |               0.071|                       -48|
+|*lme4*, adjusted |      -5 x 10^13^|                 -2,994|               0.071|                       -48|
+
+With the sampling effort itself, the estimates have no meaning in any package, and the log likelihoods are extremely low. With its logarithm, all packages agree. For *lme4* the logarithm also had to be centered, which changes only the intercept, because it otherwise stopped with an error. The difference between the areas is then small, whereas the first model would have suggested an extreme one.
+
+[SO 55594548](https://stackoverflow.com/q/55594548) (2019) is the second case and concerns the behavior of animals. A binomial model requires the numbers of successes and failures, but the author specified the proportions of time that were spent on two kinds of activity, such as 0.91 and 0.03. The model treats these as about one success or failure per row, although each proportion was calculated from many observations. *glmmTMB* and *turboglmm* returned the same estimates with a warning, and *lme4* stopped with an error at both settings. The agreement of two packages does not mean that the results can be used. If each proportion was calculated from 100 independent observations, for example, the standard errors of this model are up to 10 times too large, and an existing effect may not be detected.
+
+#### Correlation over time or space
+
+In [CV 521174](https://stats.stackexchange.com/q/521174) (2021), the author simulated herd sizes at seven localities over a year. The model contains random slopes for localities and for months and also a correlation over time within each locality, which is a large number of parameters for seven localities. In [SO 70687031](https://stackoverflow.com/q/70687031) (2022), a spatial correlation within each site was requested although each site has only one position, so that this correlation cannot be estimated.
+
+
+|Question    |Data                                | Rows|*turboglmm* |*glmmTMB*                     |
+|:-----------|:-----------------------------------|----:|:-----------|:-----------------------------|
+|[CV 521174](https://stats.stackexchange.com/q/521174)|Herd sizes over a year (simulated)  |  521|Maximum     |Stopped early (0.06), warning |
+|[SO 70687031](https://stackoverflow.com/q/70687031)|Counts at 15 sites with coordinates |  150|Error       |Estimates, warning            |
+
+For the herd sizes, *turboglmm* found the maximum. *glmmTMB* stopped slightly before it and gave a warning, but no coefficient differed by more than 0.06 standard errors. To examine whether a higher maximum exists, we repeated the fit of *glmmTMB* from 24 sets of random starting values. The highest log likelihood was equal to that of *turboglmm*. For the second question, *glmmTMB* returned estimates with a warning, which cannot be compared with those of another package. *turboglmm* stops with an error that explains why the correlation cannot be estimated. *lme4* does not provide these structures.
+
+#### Warnings of *lme4* for models that can be estimated from the data
+
+In nine questions, the data contain sufficient information about the coefficients, and the authors were concerned about a warning or an error of *lme4*. To examine whether the results could be used, we compared the results of *lme4* at its default settings with the best solution. The table contains the difference in the log likelihood, the largest difference of any coefficient, expressed in standard errors, and the largest relative difference of any standard error. The last column is the conclusion from these numbers.
+
+
+|Question    |Data                                      |Notice of *lme4*       | Difference in the log likelihood| Coefficients (standard errors)| Standard errors (%)|Conclusion                                       |
+|:-----------|:-----------------------------------------|:----------------------|--------------------------------:|------------------------------:|-------------------:|:------------------------------------------------|
+|[SO 21344555](https://stackoverflow.com/q/21344555)|Memory experiment, binary answers         |Warning                |                          < 0.001|                          0.011|                < 1%|Correct, warning unnecessary                     |
+|[SO 38997371](https://stackoverflow.com/q/38997371)|Predators on tree trunks, counts          |None                   |                          < 0.001|                         < 0.01|                < 1%|Correct                                          |
+|[SO 43033897](https://stackoverflow.com/q/43033897)|Remission of cancer patients (simulated)  |Warning                |                           0.0023|                           0.06|                < 1%|Stopped early, small effect                      |
+|[CV 311556](https://stats.stackexchange.com/q/311556)|Vacant housing units in census tracts     |Warning                |                          < 0.001|                         < 0.01|                 35%|Coefficients correct, standard errors inaccurate |
+|[SO 63332943](https://stackoverflow.com/q/63332943)|Eye tracking, binary, excerpt             |Message (singular fit) |                          < 0.001|                         < 0.01|                6.2%|Correct                                          |
+|[SO 64114841](https://stackoverflow.com/q/64114841)|Mathematics scores of students in schools |Warning                |                          < 0.001|                         < 0.01|                < 1%|Correct, warning unnecessary                     |
+|[SO 69947123](https://stackoverflow.com/q/69947123)|Insects at ant nests, counts              |Warning                |                          < 0.001|                         < 0.01|                < 1%|Correct, warning unnecessary                     |
+|[CV 616155](https://stats.stackexchange.com/q/616155)|Strength in three exercise programs       |None                   |                          < 0.001|                         < 0.01|                < 1%|Correct                                          |
+|[SO 23478792](https://stackoverflow.com/q/23478792)|Detection of acoustic tags, excerpt       |Warning                |                            0.014|                           0.11|                5.7%|Stopped early, small effect                      |
+
+*lme4* gave a warning in six of these questions. In three of them, the search had found the maximum and all results were correct, so that the warning was unnecessary. The check of *lme4* uses derivatives that are approximated numerically and can be inaccurate, and its documentation states that such a warning does not necessarily mean that the fit is incorrect. In two others, the search had stopped before the maximum, but no coefficient changed by more than 0.11 standard errors.
+
+The warning about the vacant housing units indicated a real problem. The coefficients were correct, but the standard error for the effect of the decade was 35% too large. *lme4* computes standard errors from the same numerical derivatives, and these were inaccurate because the decade was included as a number from 1970 to 2010. With adjusted settings the standard error was correct.
+
+For the eye tracking data, *lme4* reported a singular fit, since the variance between subjects was estimated as zero. Its standard errors differ from those of *turboglmm* and *glmmTMB* by up to 6%, because *lme4* does not account for the uncertainty of the variances in this case. This is a different method and not a consequence of the search.
+
+*turboglmm*, *glmmTMB*, and *lme4* with adjusted settings also found the maximum in these questions, with one exception. For the strength measurements, *lme4* with adjusted settings stopped at a solution with a log likelihood 1.3 below the maximum. The coefficients were the same, because they do not depend on the covariance matrix in this model, and the standard errors differed by at most 3%. *lme4* reported a singular fit in a message. *glmmTMB* gave a warning for the vacant housing units, although its results were correct. For the predators on tree trunks, *lme4* uses another version of the Laplace approximation, so that we compared its two settings with each other.
+
+#### Interpretation of warnings
+
+A warning had different meanings in these questions. For perfectly predicted outcomes and unsuitable models, a different optimizer or package does not help, because the difficulty lies in the data or in the model. For models that can be estimated from the data, the warning was often unnecessary, but in one case the standard errors were inaccurate. A second fit with adjusted settings or with another package distinguishes the two. The [troubleshooting vignette](troubleshooting.html) describes how these cases can be distinguished with `check_fit()`.
+
+## Error rates of tests {#tests}
+
+A test at the 5% level should reject a true hypothesis in 5% of data sets. We simulated data in which neither a treatment of whole groups nor a covariate that varies within groups has an effect, and recorded how often each method of `test_effects()` rejected at the 5% level.
+
+Each group has 10 observations. There were 8 groups of which 2 or 4 were treated, 20 groups of which 5 were treated, or 40 groups of which 20 were treated. The responses were binary with a logit link or counts with a log link, and the random intercept had a standard deviation of 0.7. The fitted model contains the treatment, the covariate, and a random intercept. In half of the designs this model is correct. In the other half it is wrong, because the effect of the covariate also varies between groups with a standard deviation of 0.6 and the counts are overdispersed (negative binomial with theta = 1.5).
+
+In the figure, each point is one design with about 1,000 data sets, and a point to the right of the vertical line means that the test rejects too often.
+
+<img src="accuracy-figs/tests-1.png" alt="Rejection rates of five tests at the 5 percent level under correct and wrong models" width="100%" />
 
 When the model is correct, the default Wald test rejected in 2.6 to 8.0% of the data sets for a treatment of whole groups, and the likelihood ratio test in 5.6 to 10.4%. The likelihood ratio test thus rejects too often when there are few groups. Cluster-robust standard errors were not reliable with 8 groups or with few treated groups, with rates of 4.8 to 14.9%.
 
-When the Poisson model omits a random slope and overdispersion, all tests that rely on the model fail for a covariate within groups. The Wald test rejected in 64.2 to 73.0% of the data sets, cluster-robust standard errors in 8.4 to 14.5%, and the sign-flip test in 4.1 to 6.5%. No default can compensate for a model that is wrong in this way. The function `check_fit()` reports overdispersion, but it does not detect an omitted random slope, which `test_random()` can assess after the slope has been added. The sign-flip test is very conservative if few groups are treated, so that it will rarely detect a real effect. With 2 of 8 groups treated and no effect it rejected in at most 0.8% of the data sets.
+When the Poisson model omits a random slope and overdispersion, all tests that rely on the model fail for a covariate within groups. The Wald test rejected in 64.2 to 73.0% of the data sets, cluster-robust standard errors in 8.4 to 14.5%, and the sign-flip test in 4.1 to 6.5%. The function `check_fit()` reports overdispersion, but it does not detect an omitted random slope, which `test_random()` can assess after the slope has been added. The sign-flip test is very conservative if few groups are treated, so that it will rarely detect a real effect. With 2 of 8 groups treated and no effect it rejected in at most 0.8% of the data sets.
 
 ## Settings in which results require caution
 
 * Binary data with few observations per level and crossed factors. The variances are underestimated, and `check_laplace()` estimates by how much.
 * Fewer than about 10 groups, or very few treated groups. No test in the package is reliable in all such designs.
-* A few dozen binary observations. The likelihood can have several maxima, and the highest one can correspond to an implausible model.
+* Links for which the likelihood of an observation is not a concave function of the predictor, such as the identity link for gamma or negative binomial responses and the square-root link for negative binomial responses, with nested or crossed factors. The Laplace approximation can then have irregularities at which a search ends, so that estimates from different starting values can differ slightly.
+* A few dozen binary observations. The approximate likelihood can have several maxima, and the highest one can correspond to an implausible model.
 * Random effects for zero inflation or dispersion with little information. Fits can be slow, and with several grouping factors they can fail.
-* A model that omits an important random slope. Convergence and agreement between packages provide no protection, because each package then fits the same wrong model.
+* A model that omits an important random slope. Convergence and agreement between packages do not reveal this problem, because each package then fits the same incorrect model.
+
+## Reproduction of the results {#reproduction}
+
+The scripts, their stored results, and the source of this vignette are in the folders [`bench`](https://github.com/jaredhuling/turboglmm/tree/main/bench) and [`vignettes`](https://github.com/jaredhuling/turboglmm/tree/main/vignettes) of the source repository. The following commands run all studies and compare their results with the stored ones.
+
+```sh
+git clone https://github.com/jaredhuling/turboglmm.git
+R CMD INSTALL turboglmm
+cd turboglmm/bench
+make all OUT=new CORES=4
+make compare OUT=new
+```
+
+Each simulated data set is generated from its own seed, so that the data are the same in each run. The comparison lists the entries that differ, apart from run times. A single study can be run with its name, for example `make search OUT=new`. The file [`bench/README.md`](https://github.com/jaredhuling/turboglmm/blob/main/bench/README.md) describes the study behind each section and the required software, and `bench/results/accuracy_versions.csv` contains the versions of all packages that we used.
+
+Some results cannot be reproduced exactly.
+
+* Other versions of the packages, or another computer, can lead to small numerical differences. A count can then change if a fit is close to a limit such as 0.001.
+* The data from the forums are downloaded from the original questions, which their authors can change or remove. The scripts compare each data set with a checksum and report those that differ. The selection of the questions depended on the number of votes on the day of the search and cannot be repeated.
+* Run times depend on the computer. This also applies to the one fit that we ended after an hour.
 
 ## Reference
 

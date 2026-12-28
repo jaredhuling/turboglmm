@@ -207,7 +207,7 @@ fit_survey <- function(M, spec, plain, call, formula, nAGQ, control) {
              else engine_fit_cpp(ptr, psi[-seq_len(p)], psi[seq_len(p)], 1 / diag(H)[p + seq_len(length(psi) - p)], FALSE, TRUE, control$maxit, control$tol, control$verbose, TRUE, 15L)
         if (isTRUE(r$ok) && all(is.finite(r$psi))) r else list(ok = FALSE, value = Inf)
     }
-    moderate <- c(it$beta, moderate_theta(M, 0.5), it$aux) # a variance of zero is a stationary point, so the fit cannot start there
+    M$unit <- unit_of(plain$spec$family, M$resp$y); moderate <- c(it$beta, moderate_theta(M, 0.5), it$aux) # a variance of zero is a stationary point, so the fit cannot start there
     starts <- if (any(plain$singular) || !ok) list(moderate, it$psi) else list(it$psi, moderate); tries <- 0L; r <- list(ok = FALSE, value = Inf)
     for (x in starts) { tries <- tries + 1L; r2 <- fit(x, H0, points); if (r2$value < r$value) r <- r2; if (isTRUE(r$converged)) break }
     if (!isTRUE(r$ok)) stop("the weighted likelihood could not be maximized", call. = FALSE)

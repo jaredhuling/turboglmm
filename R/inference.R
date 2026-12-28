@@ -287,8 +287,9 @@ drop1.turboglmm <- function(object, scope, test = c("Chisq", "none"), ...) {
 #' @param draws Number of random draws for one part of the second-order term with several grouping factors.
 #' @param points Number of quadrature points for a model with one grouping factor.
 #' @return A data frame of class `turboglmm_laplace`: for each parameter the estimate, the approximate
-#'   corrected estimate, and the change in standard errors. Standard deviations are on
-#'   the log scale and correlations on the inverse hyperbolic tangent scale. The attribute `loglik` holds
+#'   corrected estimate, and the change in standard errors. In the data frame, standard deviations are on
+#'   the log scale and correlations on the inverse hyperbolic tangent scale, to which their standard errors refer. The printed table
+#'   shows them on their original scale. The corrected values are `NA` for covariance matrices that are estimated as singular. The attribute `loglik` holds
 #'   the change of the log likelihood at the current estimates.
 #' @examples
 #' set.seed(4)
@@ -323,8 +324,9 @@ check_laplace <- function(object, draws = 200L, points = 15L) {
     est <- c(object$coefficients[ok], object$varpar)
     cor <- c(object$coefficients[ok] + as.numeric(it$B %*% sh$step[seq_len(p)]), if (nt) object$varpar + as.numeric(num_jacobian(function(t) natural_theta(M, t), it$theta) %*% sh$step[p + seq_len(nt)]))
     se <- c(sqrt(diag(vcov.turboglmm(object))), sqrt(diag(object$vcov_varpar)))
+    zero <- c(rep(FALSE, sum(ok)), singular_varpar(object)); cor[zero] <- NA # a Newton step in the log of a variance of zero has no meaning
     tab <- data.frame(estimate = est, corrected = cor, change.in.se = (cor - est) / se, row.names = make.unique(names(est)))
-    structure(tab, loglik = delta, saddle = sh$saddle, method = if (single) sprintf("quadrature with %d points", points) else "second-order expansion", class = c("turboglmm_laplace", "data.frame"))
+    structure(tab, scale = c(rep("identity", sum(ok)), ifelse(startsWith(names(object$varpar), "cor("), "tanh", "exp")), loglik = delta, saddle = sh$saddle, method = if (single) sprintf("quadrature with %d points", points) else "second-order expansion", class = c("turboglmm_laplace", "data.frame"))
 }
 with_seed <- function(seed, expr) {
     old <- get0(".Random.seed", envir = globalenv(), inherits = FALSE)
@@ -333,12 +335,16 @@ with_seed <- function(seed, expr) {
 }
 #' @export
 print.turboglmm_laplace <- function(x, digits = 3L, ...) {
+    single <- startsWith(attr(x, "method"), "quad"); y <- x; class(y) <- "data.frame"; k <- attr(x, "scale"); m <- max(abs(x$change.in.se), na.rm = TRUE)
+    back <- function(v) ifelse(k == "exp", exp(v), ifelse(k == "tanh", tanh(v), v)); y$estimate <- back(y$estimate); y$corrected <- back(y$corrected)
     cat(sprintf("Accuracy of the Laplace approximation (%s)\n", attr(x, "method")))
-    cat(sprintf("Change in the log likelihood at the estimates: %.3f\n\n", attr(x, "loglik")))
-    y <- x; class(y) <- "data.frame"; print(format(y, digits = digits), ...)
-    m <- max(abs(x$change.in.se), na.rm = TRUE)
-    cat("\n", if (m < 0.1) "The approximation is accurate for these data." else if (m < 0.5) "The approximation has a small effect on the estimates."
-        else "The approximation has a material effect on the estimates.", if (m >= 0.1 && startsWith(attr(x, "method"), "quad")) " Quadrature, which nAGQ = \"auto\" selects when needed, is more accurate.", "\n", sep = "")
+    cat(sprintf("Predicted estimates with %s, without refitting the model\n\n", if (single) "quadrature" else "the next term of the expansion"))
+    print(format(y, digits = digits), ...)
+    cat(sprintf("\nChange of the log likelihood at the estimates: %.3f\n", attr(x, "loglik")))
+    cat(sprintf("Largest change of an estimate: %.2f standard errors. ", m), if (m < 0.1) "The approximation is accurate for these data." else if (m < 0.5) "The approximation has a small effect on the estimates."
+        else "The approximation has a material effect on the estimates.", "\n", sep = "")
+    if (m >= 0.1) cat(if (single) "Quadrature, which nAGQ = \"auto\" selects when needed, is more accurate.\n" else "correct_laplace() fits the model with this term.\n")
+    if (anyNA(x$corrected)) cat("No prediction is given for covariance matrices that are estimated as singular, for example a variance of zero.\n")
     if (isTRUE(attr(x, "saddle"))) cat("A covariance matrix estimated with less than full rank has full rank under the more accurate likelihood.\n")
     invisible(x)
 }

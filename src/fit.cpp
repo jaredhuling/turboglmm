@@ -39,7 +39,7 @@ static double allowed_memory() {
 
 static FamilySpec read_family(const List& f) {
     FamilySpec s;
-    s.fam = as<int>(f["code"]); s.link = as<int>(f["link_code"]);
+    s.fam = as<int>(f["code"]); s.link = as<int>(f["link_code"]); if (f.containsElementNamed("limit")) s.limit = as<double>(f["limit"]);
     s.disp = as<bool>(f["disp"]); s.shape = as<bool>(f["shape"]); s.zi = as<bool>(f["zi"]);
     s.ncat = as<int>(f["ncat"]); if (f.containsElementNamed("bounds")) s.bounds = as<int>(f["bounds"]);
     return s;
@@ -254,6 +254,10 @@ static Objective make_objective(Engine& E, double tol) {
     return [&E, tol](const Vec& x, Vec* g) { return E.objective(x, g, tol); };
 }
 
+// Lets the search for the random effects cross a predictor of zero with a square-root link; see find_mode().
+// [[Rcpp::export]]
+void engine_cross_zero_cpp(SEXP ptr, bool cross) { Rcpp::XPtr<Engine>(ptr)->cross_zero = cross; }
+
 // [[Rcpp::export]]
 List engine_eval_cpp(SEXP ptr, Vec psi, bool border, bool gradient, double tol) {
     Engine& E = *Rcpp::XPtr<Engine>(ptr);
@@ -374,14 +378,18 @@ static double smallest_eigenvalue(const Eigen::LLT<Mat>& llt, Index n) {
     double x = 0; for (int k = 0; k < 12; ++k) { v.normalize(); const Vec y = llt.solve(v); x = 1 / v.dot(y); v = y; }
     return x;
 }
-static Polish polish(Engine& E, Vec x, const Vec& start_scale, double tol, int maxit) {
+static Polish polish(Engine& E, Vec x, const Vec& start_scale, double tol, int maxit, bool can_stop = false) {
     Polish R; R.x = x;
     const Index n = x.size();
     Vec g; double f = E.objective(x, &g, 1e-16);
     R.f = f; R.g = g;
     if (!std::isfinite(f)) return R;
+    tol = std::max(tol, std::min(1e-6, 1e-12 * std::fabs(f))); // rounding errors of a large log likelihood
     Vec h = start_scale; const double same = !E.gprofile && E.has_beta_hessian() ? 1e-8 : 1e-2; // the Hessian changes negligibly over a step with a smaller expected decrease
-    for (int it = 0; it < maxit; ++it) {
+    // If a coefficient tends to infinity, each full step reduces the remaining change by a constant factor of about exp(1), and the
+    // search continues beyond maxit as long as this is the case.
+    bool steady = false; int indefinite = 0;
+    for (int it = 0; it < maxit || (steady && maxit >= 15 && it < maxit + 25); ++it) {
         R.iter = it + 1; if (!fd_hessian(E, x, h, R.H)) return R;
         Vec sc(n);
         for (Index i = 0; i < n; ++i) sc[i] = R.H(i, i) > 1e-10 ? 1 / std::sqrt(R.H(i, i)) : 1;
@@ -396,7 +404,7 @@ static Polish polish(Engine& E, Vec x, const Vec& start_scale, double tol, int m
                     Vec gn; const Vec xn = x + t * sc.cwiseProduct(d); const double fn = E.objective(xn, &gn, 1e-16);
                     if (!(std::isfinite(fn) && gn.allFinite() && fn < f + 1e-10 * (1 + std::fabs(f)))) continue;
                     moved = true; const Vec gsn = sc.cwiseProduct(gn); const double decn = 0.5 * gsn.dot(llt.solve(gsn));
-                    x = xn; f = fn; g = gn; R.x = x; R.f = f; R.g = g; R.decrement = decn;
+                    x = xn; f = fn; g = gn; R.x = x; R.f = f; R.g = g; R.decrement = decn; steady = k == 0 && dec < 0.1 && decn < 0.9 * dec;
                     if (dec < same && decn < tol) { R.ok = true; return R; }
                     break;
                 }
@@ -417,6 +425,8 @@ static Polish polish(Engine& E, Vec x, const Vec& start_scale, double tol, int m
             d[i] = -gs[i] / e; dec += 0.5 * gs[i] * gs[i] / e;
             if (std::fabs(d[i]) > 3) d[i] = d[i] > 0 ? 3 : -3;
         }
+        // Far from the maximum, the quasi-Newton search is faster if the matrix is large.
+        if (can_stop && n > 200 && ev[0] < -1e-5 && ++indefinite == 2) return R;
         bool saddle = false;
         if (n && ev[0] < -1e-5) { // leave a saddle point even when the gradient vanishes
             saddle = true;
@@ -434,7 +444,7 @@ static Polish polish(Engine& E, Vec x, const Vec& start_scale, double tol, int m
                 const Vec gsn = Q.transpose() * sc.cwiseProduct(gn);
                 double decn = 0; for (Index i = 0; i < n; ++i) decn += 0.5 * gsn[i] * gsn[i] / std::max(std::fabs(ev[i]), 1e-7);
                 const bool close = dec < same && !saddle;
-                x = xn; f = fn; g = gn; R.x = x; R.f = f; R.g = g; R.decrement = decn;
+                x = xn; f = fn; g = gn; R.x = x; R.f = f; R.g = g; R.decrement = decn; steady = k == 0 && !saddle && dec < 0.1 && decn < 0.9 * dec;
                 if (close && decn < tol) { R.ok = true; return R; }
                 break;
             }
@@ -569,7 +579,7 @@ List engine_fit_cpp(SEXP ptr, Vec theta_aux, Vec beta, Vec prec, bool reml, bool
     if (E.gram && E.nd() == 1 && m > 1) return fit_gram(E, theta_aux, prec, reml || p == 0, hessian, maxit, tol, verbose, newton_maxit);
     MonteCarlo mc; if (E.iterative) { use_probes(E, 32); E.probe_tol = 1e-5; }
     E.beta = beta; E.u.setZero();
-    struct Guard { Engine& e; Guard(Engine& x) : e(x) { e.guard = e.P.fs.multi ? 0.3 : 0; } ~Guard() { e.guard = 0; } } guard(E);
+    struct Guard { Engine& e; Guard(Engine& x) : e(x) { e.guard = e.P.fs.multi || !(e.iterative || e.P.fs.constant_weight()) ? 0.3 : 0; } ~Guard() { e.guard = 0; } } guard(E);
     const auto report = [&](int it, double f, const Vec&) {
         if (verbose) Rcpp::Rcout << (E.border ? "stage 1" : "stage 2") << "  iteration " << it << "  -2 log L = " << 2 * f << "\n";
         Rcpp::checkUserInterrupt();
@@ -584,13 +594,19 @@ List engine_fit_cpp(SEXP ptr, Vec theta_aux, Vec beta, Vec prec, bool reml, bool
     int it1 = 0, it2 = 0;
     Mat H1 = Mat::Zero(m, m); H1.diagonal() = prec;
     Vec x1 = theta_aux;
-    const auto maxstep = [](const Vec& x, int nb) { Vec s = (1.5 + 0.5 * x.array().abs()).matrix(); s.head(nb).setConstant(5); return s; };
+    // Limits of a step, in multiples of the rough standard errors if the linear predictor has the units of the response.
+    const bool units = E.P.fs.link == IDENTITY || E.P.fs.link == INVERSE || E.P.fs.link == INVSQ;
+    const auto maxstep = [units](const Vec& x, int nb, const Mat& H) {
+        Vec s = (1.5 + 0.5 * x.array().abs()).matrix(); s.head(nb).setConstant(5);
+        if (units) for (Index i = 0; i < s.size(); ++i) if (H(i, i) > 0 && std::isfinite(H(i, i))) s[i] = std::max(s[i], 10 * std::sqrt(H(i, i)));
+        return s;
+    };
     BfgsResult r;
     bool stage1_ok = false; const bool closed = !reml && E.P.Xs.on && E.has_beta_hessian();
     if (closed) { E.beta = beta; stage1_ok = true; }
     else if ((reml || p > 0) && !(skip_stage1 && !reml)) {
         E.border = p > 0;
-        r = bfgs(make_objective(E, 1e-9), x1, H1, maxstep(x1, 0), E.iterative ? 0.01 : reml ? 1e-6 : 1e-3, maxit, report);
+        r = bfgs(make_objective(E, 1e-9), x1, H1, maxstep(x1, 0, H1), E.iterative ? 0.01 : reml ? 1e-6 : 1e-3, maxit, report);
         it1 = r.iter; stage1_ok = std::isfinite(r.f) && r.g.size() == m;
         if (stage1_ok) { x1 = r.x; H1 = r.H; E.objective(x1, nullptr, 1e-9); }
         else { E.beta = beta; E.u.setZero(); }
@@ -611,10 +627,10 @@ List engine_fit_cpp(SEXP ptr, Vec theta_aux, Vec beta, Vec prec, bool reml, bool
         // Newton's method from the start if the Hessian for the fixed effects is available in closed form
         direct = (hessian || closed) && stage1_ok && E.has_beta_hessian();
         if (direct) {
-            pl = polish(E, x, diff_scale(H, x), tol, closed ? std::max(newton_maxit, 40) : newton_maxit); it2 = pl.iter; direct = pl.ok && std::isfinite(pl.f);
+            pl = polish(E, x, diff_scale(H, x), tol, closed ? std::max(newton_maxit, 40) : newton_maxit, true); it2 = pl.iter; direct = pl.ok && std::isfinite(pl.f);
             if (direct) { r.f = pl.f; r.x = pl.x; r.g = pl.g; r.H = H; r.ok = true; }
         }
-        if (!direct) { r = bfgs(make_objective(E, 1e-9), x, H, maxstep(x, p), E.iterative ? 0.01 : hessian && !(E.P.soft > 0 && E.P.Xs.on) ? 1e-4 : tol, maxit, report); it2 = r.iter; }
+        if (!direct) { r = bfgs(make_objective(E, 1e-9), x, H, maxstep(x, p, H), E.iterative ? 0.01 : hessian && !(E.P.soft > 0 && E.P.Xs.on) ? 1e-4 : tol, maxit, report); it2 = r.iter; }
         if (!std::isfinite(r.f)) return List::create(Named("ok") = false, Named("reason") = "no finite starting value");
         x = r.x; H = r.H;
         if (!direct) E.objective(x, nullptr, 1e-9);

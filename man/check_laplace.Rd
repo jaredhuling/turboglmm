@@ -15,8 +15,9 @@ check_laplace(object, draws = 200L, points = 15L)
 }
 \value{
 A data frame of class \code{turboglmm_laplace}: for each parameter the estimate, the approximate
-corrected estimate, and the change in standard errors. Standard deviations are on
-the log scale and correlations on the inverse hyperbolic tangent scale. The attribute \code{loglik} holds
+corrected estimate, and the change in standard errors. In the data frame, standard deviations are on
+the log scale and correlations on the inverse hyperbolic tangent scale, to which their standard errors refer. The printed table
+shows them on their original scale. The corrected values are \code{NA} for covariance matrices that are estimated as singular. The attribute \code{loglik} holds
 the change of the log likelihood at the current estimates.
 }
 \description{

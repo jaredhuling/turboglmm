@@ -17,7 +17,8 @@ turboglmm_control(
 }
 \arguments{
 \item{tol}{Convergence tolerance. A fit is accepted when the predicted remaining
-improvement in the log likelihood is below this value.}
+improvement in the log likelihood is below this value, or below 1e-12 of the
+log likelihood (at most 1e-6) if this is larger.}
 
 \item{maxit}{Maximum number of quasi-Newton iterations per stage.}
 

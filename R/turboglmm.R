@@ -41,14 +41,21 @@
 #' function [check_fit()] describes the problem in this case.
 #'
 #' This criterion establishes a local maximum, and the likelihood can have
-#' several. When a random-effect standard deviation on the scale of a nonlinear
-#' link exceeds 5, the fit is therefore repeated from two moderate starting
-#' values, and the solution with the higher likelihood is retained. Because the
-#' Laplace approximation is unreliable for very large standard deviations, a
-#' solution with a standard deviation above 20 is retained only if its log
-#' likelihood exceeds that of the alternative by more than 5. A warning is given
-#' when the final estimates indicate that the response is predicted perfectly or
-#' almost perfectly.
+#' several, in particular when there is little information. For a nonlinear link,
+#' data sets with at most 1,000 rows are therefore also fitted from two other
+#' starting values, with standard deviations of 1 and 3. Larger data sets are
+#' fitted again if a random-effect standard deviation exceeds 5. In general the
+#' solution with the highest likelihood is retained.
+#'
+#' There is one exception. For logit, probit, complementary log-log, cauchit, and
+#' log links, the Laplace approximation can have a maximum at a standard deviation
+#' of 50 or 500 that the likelihood itself does not have, because the approximation
+#' is inaccurate there. If a maximum with standard deviations of at most 20 is
+#' found, it is therefore preferred, even if the approximate log likelihood is
+#' lower. Other software can then report a higher log likelihood for the same
+#' data. The vignette on accuracy compares the two kinds of solutions by the exact
+#' likelihood. A warning is given when the final estimates indicate that the
+#' response is predicted perfectly or almost perfectly.
 #' @section Random effects for zero inflation and dispersion:
 #' Random effects in `ziformula` and `dispformula` are independent of those in
 #' the main formula, even when they have the same grouping factor. The output
@@ -341,6 +348,7 @@ build_model <- function(spec, frame) {
     off <- rep(0, n)
     for (o in list(frame[["(offset)"]], fx$offset)) if (!is.null(o)) off <- off + as.numeric(o)
     resp <- make_response(frame_response(frame), stats::model.weights(frame), spec$family)
+    spec$family <- limited_family(spec$family, resp)
     check_support(resp, spec$family$family, !is.null(spec$ziformula))
     if (spec$family$family %in% c("gaussian", "t") && n > 1L && all(resp$y == resp$y[1L]) && all(off == off[1L])) stop("the response has the same value in all rows used", call. = FALSE)
     zi <- if (is.null(spec$ziformula)) NULL else sub_design(spec$zi_fixed, frame)
@@ -361,17 +369,19 @@ build_model <- function(spec, frame) {
                      if (!is.null(spec$correlation)) function(lev) make_correlation(spec$correlation, frame, terms, lev), nested = !is.null(spec$survey))
     if (!is.null(spec$survey)) E <- add_survey_weights(E, spec$survey)
     if (!is.null(spec$correlation) && any(resp$wt == 0)) stop("weights of zero cannot be used with 'correlation'; leave out these rows", call. = FALSE)
+    check_offset(off, spec$family$link)
     c(E, list(resp = resp, offset = off, fx = fx, zi = zi, dp = dp, terms = terms, smooths = smooths))
 }
 
 fit_model <- function(M, spec, frame, call, formula, REML, nAGQ, start, control) {
+    spec$family <- limited_family(spec$family, M$resp); M$data$family$limit <- if (is.null(spec$family$limit)) 0 else spec$family$limit
     name <- spec$family$family
     if (REML && name == "cumulative") stop("REML is not available for ordinal models", call. = FALSE)
     auto <- asked_auto <- identical(nAGQ, "auto")
     if (auto) nAGQ <- 1L
     if (!is.numeric(nAGQ) || length(nAGQ) != 1L || is.na(nAGQ) || nAGQ < 1) stop("'nAGQ' must be a positive whole number or \"auto\"", call. = FALSE)
     nAGQ <- nAGQ0 <- as.integer(nAGQ)
-    several <- length(M$data$parts) > 0L
+    several <- length(M$data$parts) > 0L; M$unit <- unit_of(spec$family, M$resp$y)
     exact <- name == "gaussian" && spec$family$link == "identity" && !several
     if (positions <- any(vapply(M$terms, is_position, TRUE))) auto <- FALSE
     if (auto && (REML || exact || !control$hessian || length(M$factors) != 1L || M$factors[[1L]]$K > 3L)) auto <- FALSE
@@ -402,6 +412,12 @@ fit_model <- function(M, spec, frame, call, formula, REML, nAGQ, start, control)
     minutes <- engine_work_cpp(ptr) * 4.5e-8 / 60 # measured for fits of 3 to 130 seconds
     if (minutes > 2) message(sprintf("The crossed random effects have many levels that occur together; this fit may take %s or more.", if (minutes < 90) sprintf("%.0f minutes", minutes) else if (minutes < 2880) sprintf("%.0f hours", minutes / 60) else sprintf("%.0f days", minutes / 1440)))
     s <- start_values(M$resp, M$offset, M, spec$family, if (engine_gram_cpp(ptr)) ptr)
+    # With zero inflation, the starting coefficients come from the positive counts. If most zeros are ordinary ones, those from all
+    # rows are better, which matters for models with many coefficients.
+    if (isTRUE(M$data$family$zi) && is_count(name) && !is_truncated(name) && ncol(M$ox$X) > 60L) {
+        s2 <- start_values(M$resp, M$offset, M, spec$family, zeros = TRUE); at <- function(s) { v <- engine_eval_cpp(ptr, c(s$beta, s$theta, s$aux), FALSE, FALSE, 1e-9)$value; if (is.finite(v)) v else Inf }
+        if (at(s2) < at(s)) s <- s2
+    }
     if (!is.null(M$rescor)) { k <- M$rescor$npar; nt <- length(s$theta); s$theta <- c(s$theta, start_correlation(M)); s$prec <- append(s$prec, rep(1 / max(length(M$data$correlation$ptr) - 1, 10), k), nt) }
     if (!is.null(start)) s <- warm_start(start, s, M)
     try_fit <- function(theta, aux, beta, skip = FALSE, newton = 15L) {
@@ -423,7 +439,7 @@ fit_model <- function(M, spec, frame, call, formula, REML, nAGQ, start, control)
     # The likelihood of a reduced-rank model can have several maxima. With a nonlinear link, those of the Laplace approximation
     # at very large loadings are spurious and do not compete with moderate ones.
     if (reduced) for (theta in others) {
-        r2 <- try_fit(theta, s$aux, s$beta); tries <- tries + 1L; large <- function(z) spec$family$link != "identity" && largest_sd(ptr, z, REML && ncol(M$ox$B) > 0L) > 10
+        r2 <- try_fit(theta, s$aux, s$beta); tries <- tries + 1L; large <- function(z) spec$family$link != "identity" && largest_sd(ptr, z, REML && ncol(M$ox$B) > 0L, M$unit) > 10
         if (isTRUE(r2$ok) && (!isTRUE(r$ok) || large(r) && !large(r2) || large(r2) <= large(r) && r2$value < r$value - 1e-6 && (isTRUE(r2$converged) || !isTRUE(r$converged)))) r <- r2
     }
     # With random effects, strong correlation over a long range and a random intercept describe
@@ -437,11 +453,21 @@ fit_model <- function(M, spec, frame, call, formula, REML, nAGQ, start, control)
     # approximation also has spurious maxima at very large standard deviations, which do not compete with moderate ones.
     for (q in ranges) {
         r2 <- try_fit(q$theta, q$aux, s$beta); tries <- tries + 1L; if (!isTRUE(r2$ok) || !is.finite(r2$value)) next
-        large <- function(z) spec$family$link != "identity" && largest_sd(ptr, z, REML && ncol(M$ox$B) > 0L) > 10
+        large <- function(z) spec$family$link != "identity" && largest_sd(ptr, z, REML && ncol(M$ox$B) > 0L, M$unit) > 10
         if (!isTRUE(r$ok) || large(r) && !large(r2) || large(r2) <= large(r) && r2$value < r$value - 1e-6 && (isTRUE(r2$converged) || !isTRUE(r$converged) || r2$value < r$value - 0.01)) r <- r2
+    }
+    # With a square-root link, the predictor of a group can be negative. The search does not cross zero in rows with positive
+    # counts, which is best for most data, and a second search allows it. The higher likelihood wins.
+    if (spec$family$link == "sqrt") {
+        engine_cross_zero_cpp(ptr, TRUE); r2 <- try_fit(s$theta, s$aux, s$beta); tries <- tries + 1L
+        if (isTRUE(r2$ok) && (!isTRUE(r$ok) || r2$value < r$value - 1e-6 && (isTRUE(r2$converged) || !isTRUE(r$converged)))) r <- r2 else engine_cross_zero_cpp(ptr, FALSE)
     }
     if (several && !isTRUE(r$ok)) for (a in c(0.1, 0.01)) { # the curvature is safe when the variances are small
         r <- try_fit(moderate_theta(M, a), s$aux, s$beta, skip = a < 0.1); tries <- tries + 1L; if (isTRUE(r$ok)) break }
+    if (!several && !isTRUE(r$ok) && length(M$factors) && ncol(M$ox$X) && !is.null(spec$family$linkfun)) { # the same mean for every row, and small variances
+        z <- with(M$resp, tryCatch(spec$family$linkfun(if (is_binomial(name)) (sum(y) + 0.5) / (sum(size) + 1) else mean(y)), error = function(e) NA))
+        if (length(z) == 1L && is.finite(z)) for (a in c(0.3, 0.1, 0.01)) { r <- try_fit(moderate_theta(M, a), s$aux, constant_mean(M, rep(z, length(M$resp$y)) - M$offset), skip = TRUE); tries <- tries + 1L; if (isTRUE(r$ok)) break }
+    }
     # A singular covariance matrix can slow Newton's method; continue from the same
     # point in coordinates that remove the difficulty (see rotate_terms).
     if (rotatable && isTRUE(r$ok) && !isTRUE(r$converged) && all(is.finite(r$psi))) {
@@ -462,7 +488,10 @@ fit_model <- function(M, spec, frame, call, formula, REML, nAGQ, start, control)
     # With random effects in several predictors the Laplace approximation can fail
     # (see smallest_pivot() in engine.h) where quadrature does not.
     rescue <- several && isTRUE(r$ok) && (auto || nAGQ > 1L)
-    if (reduced && auto && isTRUE(r$ok) && (!isTRUE(r$converged) || largest_sd(ptr, r, FALSE) > 5)) { rescue <- TRUE; r$converged <- FALSE; r$psi <- c(s$beta, s$theta, s$aux) }
+    # The same holds for some families and links with one predictor, but there other starting values are tried first.
+    # With three correlated random effects the many points would take too long.
+    quadrature <- !several && auto && !reduced && M$factors[[1L]]$K < 3L
+    if (reduced && auto && isTRUE(r$ok) && (!isTRUE(r$converged) || largest_sd(ptr, r, FALSE, M$unit) > 5)) { rescue <- TRUE; r$converged <- FALSE; r$psi <- c(s$beta, s$theta, s$aux) }
     while (!rescue && (!isTRUE(r$ok) || !isTRUE(r$converged)) && tries <= control$restarts) {
         a <- alt[[(tries - 1L) %% length(alt) + 1L]]
         beta <- if (a[2L] == 1) s$beta * 0.5 else s$beta
@@ -470,19 +499,19 @@ fit_model <- function(M, spec, frame, call, formula, REML, nAGQ, start, control)
         if (isTRUE(r2$ok) && (!isTRUE(r$ok) || (isTRUE(r2$converged) && r2$value < r$value + 1e-4) || r2$value < r$value - 1e-6)) r <- r2
         tries <- tries + 1L
     }
-    # Large random-effect standard deviations on the scale of a nonlinear link are
-    # often a second, spurious optimum: with little information per level the Laplace
-    # approximation can overstate the likelihood there. Look for an optimum from
-    # moderate starting values. The higher likelihood wins, except that a solution
-    # with a standard deviation above 20 loses to a moderate one whose log likelihood
-    # is at most 5 lower, a difference within the error of the approximation there.
-    if (!rescue && isTRUE(r$ok) && spec$family$link != "identity" && length(M$factors) && (sd1 <- largest_sd(ptr, r, REML && ncol(M$ox$B) > 0L)) > 5) {
-        for (a in c(0.3, 1)) {
+    # The Laplace approximation can have several maxima. Those with random-effect standard deviations above 20 on the scale
+    # of a logit or log link are nearly always spurious: with little information in each group the approximation overstates
+    # the likelihood there. An ordinary maximum is therefore preferred if one is found (bench/study/accuracy_maxima.R compares
+    # the exact likelihoods), and otherwise the higher likelihood wins. Small data sets can also have several ordinary maxima,
+    # so that two more starting values are always used there.
+    if (!rescue && isTRUE(r$ok) && spec$family$link != "identity" && length(M$factors)) {
+        sd1 <- largest_sd(ptr, r, REML && ncol(M$ox$B) > 0L, M$unit); small <- length(M$data$y) <= 1000L && !reduced && !length(ranges) && !isTRUE(s$warm)
+        unitless <- spec$family$link %in% c("logit", "probit", "cloglog", "cauchit", "log")
+        for (a in c(if (sd1 > 5) c(0.3, 1) else if (small) 1, if (small) 3)) {
             r2 <- try_fit(moderate_theta(M, a), s$aux, s$beta, skip = TRUE); tries <- tries + 1L
             if (!isTRUE(r2$ok) || !isTRUE(r2$converged)) next
-            sd2 <- largest_sd(ptr, r2, REML && ncol(M$ox$B) > 0L)
-            allowance <- if (sd1 > 20 && sd2 <= 20) 5 else if (sd2 > 20 && sd1 <= 20) -5 else 0
-            if (!isTRUE(r$converged) || r2$value < r$value + allowance - 1e-8) { r <- r2; sd1 <- sd2 }
+            sd2 <- largest_sd(ptr, r2, REML && ncol(M$ox$B) > 0L, M$unit); extreme <- unitless & c(sd1, sd2) > 20
+            if (!isTRUE(r$converged) || extreme[1L] && !extreme[2L] || extreme[1L] == extreme[2L] && r2$value < r$value - 1e-8) { r <- r2; sd1 <- sd2 }
         }
     }
     if (!isTRUE(r$ok)) stop("the likelihood could not be evaluated at any starting value. Check that the link function suits the response ",
@@ -490,14 +519,14 @@ fit_model <- function(M, spec, frame, call, formula, REML, nAGQ, start, control)
     agq_fit <- function(r, k, newton = TRUE) {
         gh <- gauss_hermite(k)
         engine_eval_cpp(ptr, r$psi, FALSE, FALSE, 1e-10)
-        H <- if (length(r$hessian) && isTRUE(r$converged)) r$hessian else diag(c(rep(length(M$data$y) / 4, length(r$psi) - length(s$prec)), 1 / s$prec), length(r$psi))
+        H <- if (length(r$hessian) && isTRUE(r$converged)) r$hessian else diag(c(rep(length(M$data$y) / (4 * M$unit^2), length(r$psi) - length(s$prec)), 1 / s$prec), length(r$psi))
         rq <- engine_agq_fit_cpp(ptr, r$psi, H, gh$node, log(gh$weight), control$maxit, control$tol, control$verbose, newton)
         if (!isTRUE(rq$ok)) stop("adaptive quadrature failed", call. = FALSE)
         rq
     }
     agq_change <- NULL # largest change, in standard errors, expected from more points
-    if (auto && (rescue || isTRUE(r$converged)) && largest_sd(ptr, r, FALSE) <= 20) {
-        last <- c(31L, 31L, 10L)[M$factors[[1L]]$K]; polished <- TRUE; saddle <- FALSE; first <- if (!several) 4L else if (M$factors[[1L]]$K == 3L) 7L else 10L
+    if (auto && (rescue || quadrature || isTRUE(r$converged)) && largest_sd(ptr, r, FALSE, M$unit) <= 20) {
+        last <- c(31L, 31L, 10L)[M$factors[[1L]]$K]; polished <- TRUE; saddle <- FALSE; first <- if (!several && isTRUE(r$converged)) 4L else if (M$factors[[1L]]$K == 3L) 7L else 10L
         if (!isTRUE(r$converged)) { # the Laplace stage failed: start from its result and from moderate values
             try_agq <- function(r, newton) tryCatch(agq_fit(r, first, newton), error = function(e) NULL)
             two <- Filter(Negate(is.null), list(try_agq(r, FALSE), try_agq(list(psi = c(s$beta, if (reduced) others[[length(others)]] else moderate_theta(M, 0.5), s$aux), converged = FALSE), FALSE))); tries <- tries + 1L
@@ -507,7 +536,8 @@ fit_model <- function(M, spec, frame, call, formula, REML, nAGQ, start, control)
         for (k in ladder[ladder >= first]) {
             if (isTRUE(r$converged) && settled(k)) {
                 if (polished) break
-                r <- agq_fit(r, nAGQ); polished <- TRUE # the Hessian, and a check for saddle points
+                r2 <- tryCatch(agq_fit(r, nAGQ), error = function(e) NULL); if (is.null(r2)) break
+                r <- r2; polished <- TRUE # the Hessian, and a check for saddle points
                 if (settled(k)) break
             }
             # only the Newton stage leaves a saddle point, whatever the number of points
@@ -515,7 +545,7 @@ fit_model <- function(M, spec, frame, call, formula, REML, nAGQ, start, control)
             if (is.null(r2) || !all(is.finite(r2$psi))) break # keep the last good fit
             nAGQ <- k; r <- r2; polished <- saddle
         }
-        if (!polished) { r <- agq_fit(r, nAGQ); settled(nAGQ + if (several) 5L else 3L) }
+        if (!polished) { r2 <- tryCatch(agq_fit(r, nAGQ), error = function(e) NULL); if (!is.null(r2)) { r <- r2; settled(nAGQ + if (several) 5L else 3L) } else r$converged <- FALSE }
     } else if (nAGQ > 1L) r <- agq_fit(r, nAGQ)
     if (exact && !engine_gram_cpp(ptr) && engine_rows_cpp(ptr) < length(M$data$y)) ptr <- engine_new_cpp(M$data) # for row-level results
     out <- make_fit(M, spec, frame, call, formula, REML, nAGQ, r, ptr, control, tries)
@@ -537,6 +567,13 @@ fit_model <- function(M, spec, frame, call, formula, REML, nAGQ, start, control)
     else if (sep) warning("some estimates are extremely large, because ", if (is_count(name)) "every count is zero for some values of the covariates. " else "a covariate or the groups (nearly) perfectly predict the response. ",
                           "Use prior = turboglmm_prior(", if (is_binomial(name) && !REML && !several) "soft = TRUE" else "beta_sd = 2.5", ") for finite estimates; see check_fit()", call. = FALSE)
     out
+}
+
+# An offset is part of the linear predictor. On a log or logit scale, values that differ by more than 50 mean a ratio
+# of more than 1e21 between two rows, which almost always is an exposure that was not transformed to its logarithm.
+check_offset <- function(offset, link) {
+    r <- range(offset, na.rm = TRUE); if (!link %in% c("log", "logit", "probit", "cloglog", "cauchit") || !all(is.finite(r)) || diff(r) <= 50) return(invisible())
+    warning("the offset ranges from ", format(r[1L], digits = 3), " to ", format(r[2L], digits = 3), " on the scale of the linear predictor (", link, " link). An exposure, such as time or sampling effort, is usually included as its logarithm, offset(log(x))", call. = FALSE)
 }
 
 # Factor of the penalty for separation: the square root of the average approximate
@@ -599,16 +636,16 @@ gauss_hermite <- function(n) {
 }
 
 # Largest standard deviation that a random-effects term adds to the linear
-# predictor. The internal design columns have unit mean square.
-largest_sd <- function(ptr, r, REML) {
+# predictor, in the units of unit_of(). The internal design columns have unit mean square.
+largest_sd <- function(ptr, r, REML, unit) {
     s <- engine_state_cpp(ptr, r$psi, REML); L <- s$Lambda[vapply(s$Lambda, ncol, 1L) > 0L]
-    max(0, abs(s$position_sd), vapply(L, function(l) max(sqrt(rowSums(l^2))), 0))
+    max(0, abs(s$position_sd), vapply(L, function(l) max(sqrt(rowSums(l^2))), 0)) / unit
 }
 
-# Starting values with standard deviation sd0 and no correlation.
+# Starting values with standard deviation sd0, in units of the linear predictor (see unit_of), and no correlation.
 moderate_theta <- function(M, sd0) {
     c(as.numeric(unlist(lapply(seq_along(M$data$terms), function(i) {
-        t <- M$data$terms[[i]]; k <- t$k; np <- M$npar[i]
+        t <- M$data$terms[[i]]; k <- t$k; np <- M$npar[i]; if (term_part(M$terms[[i]]) == "cond") sd0 <- sd0 * M$unit
         if (t$type == 0L) { L <- diag(sd0, k); L[lower.tri(L, TRUE)] }
         else if (t$type == cov_codes[["rr"]]) generic_loadings(k, t$extra[1L], sd0)
         else if (t$type == 1L) rep(sd0, k)
@@ -699,7 +736,8 @@ warm_start <- function(start, s, M) {
 #'   Ubaru, S., Chen, J., and Saad, Y. (2017). Fast estimation of tr(f(A)) via stochastic Lanczos
 #'   quadrature. *SIAM Journal on Matrix Analysis and Applications*, 38(4), 1075-1099.
 #' @param tol Convergence tolerance. A fit is accepted when the predicted remaining
-#'   improvement in the log likelihood is below this value.
+#'   improvement in the log likelihood is below this value, or below 1e-12 of the
+#'   log likelihood (at most 1e-6) if this is larger.
 #' @param maxit Maximum number of quasi-Newton iterations per stage.
 #' @param restarts Number of additional sets of starting values used when a fit does not converge.
 #' @param hessian If `TRUE`, the exact Hessian is computed. The standard errors of all
@@ -980,8 +1018,11 @@ likelihood_hessian <- function(ptr, psi, nAGQ) {
     if (length(e <- engine_hessian_cpp(ptr, psi, gh$node, log(gh$weight), 1e-4 * pmax(1e-2, abs(psi))))) return(structure(e$hessian, gradient = as.numeric(e$gradient)))
     g <- function(x) if (nAGQ > 1L) attr(engine_agq_value_cpp(ptr, x, gh$node, log(gh$weight), TRUE), "gradient")
                      else engine_eval_cpp(ptr, x, FALSE, TRUE, 1e-14)$gradient
-    H <- num_jacobian(g, psi)
-    structure((H + t(H)) / 2, gradient = g(psi))
+    # The likelihood cannot be evaluated at some estimates, for example with an offset in the thousands on the logit
+    # scale. The gradient is then missing, and the fit is reported as not converged.
+    at <- function(x) if (length(v <- g(x)) == length(psi)) v else rep(NA_real_, length(psi))
+    H <- num_jacobian(at, psi)
+    structure((H + t(H)) / 2, gradient = at(psi))
 }
 
 is_singular_term <- function(M, i, theta) {

@@ -8,7 +8,7 @@ vignette: >
 ---
 
 ```{r, include = FALSE}
-knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.path = "survey-figs/", dev = "ragg_png", dpi = 110)
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.path = "survey-figs/", dev = "ragg_png", dpi = 220, out.width = "100%")
 source("figures.R"); library(turboglmm); suppressPackageStartupMessages(library(survey)); turboglmm_threads(1)
 study <- readRDS("../bench/results/survey.rds"); one <- study$one; nested <- study$nested
 bias <- function(design, n, method, term, d = 2) { r <- one[one$design == design & one$n %in% n & one$method == method & one$term == term, ]; sub("^-(0\\.0+)$", "\\1", formatC(mean(r$error), digits = d, format = "f")) }

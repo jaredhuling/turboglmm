@@ -944,7 +944,38 @@ public:
     // Mode of the random effects (and of beta with a border). Newton's method with
     // the observed information and step halving, started from the current u, beta.
     // Returns p at the mode, or infinity.
+    bool cross_zero = false; // allow such steps
+    Vec last_mode; // the last mode found, for links with a restricted range
     double find_mode(double tol, int maxit = 60) {
+        double p = search_mode(tol, maxit);
+        if (P.fs.link != SQRT || P.fs.multi || F != 1 || !std::isfinite(p)) return p;
+        // With a square-root link and one grouping factor, the function of the random effects of a level can have several maxima,
+        // which are separated by the points where the predictor of a positive count is zero. It is concave where all these
+        // predictors are positive. If a level is elsewhere, the maximum of that region is compared.
+        const auto negative = [&](Index j) { for (Index i = ptr0[j]; i < ptr0[j + 1]; ++i) if (P.y[i] > 0 && eta[i] < 0) return true; return false; };
+        std::vector<Index> levels; for (Index j = 0; j < m0; ++j) if (negative(j)) levels.push_back(j);
+        if (levels.empty()) return p;
+        const int K = K0; const Vec u1 = u, e1 = eta; Vec base; fixed_part(base); std::vector<Index> changed;
+        for (const Index j : levels) {
+            const Index r0 = ptr0[j], nj = ptr0[j + 1] - r0; Eigen::Map<const RMat> T(P.fac[0].T.data() + r0 * K, nj, K); Vec d = T.colwise().sum(); const double size = d.norm(); if (!(size > 0)) continue; d /= size;
+            const Vec t = T * d; double low = 0; bool possible = true;
+            for (Index i = 0; i < nj; ++i) if (P.y[r0 + i] > 0) { if (t[i] > 0) low = std::max(low, (0.1 - base[r0 + i]) / t[i]); else if (base[r0 + i] <= 0) possible = false; }
+            for (Index i = 0; possible && i < nj; ++i) if (P.y[r0 + i] > 0 && base[r0 + i] + low * t[i] <= 0) possible = false;
+            if (possible) { u.segment(j * K, K) = low * d; changed.push_back(j); }
+        }
+        if (changed.empty()) { u = u1; return p; }
+        const Vec b1 = beta;
+        if (std::isfinite(search_mode(tol, maxit))) {
+            const auto value = [&](Index j, const Vec& e, const Vec& uu) {
+                const Index r0 = ptr0[j]; EvalIn in{P.y.data() + r0, P.size.data() + r0, P.wt.data() + r0, e.data() + r0, {nullptr, nullptr, nullptr}}; for (int k = 0; k < 3; ++k) if (a[k].size()) in.a[k] = a[k].data() + r0;
+                return evaluate(P.fs, in, ptr0[j + 1] - r0, EvalOut(), 0) - 0.5 * uu.segment(j * K, K).squaredNorm();
+            };
+            if (border) { double q2_ = 0, q1_ = 0; for (Index j = 0; j < m0; ++j) { q2_ += value(j, eta, u); q1_ += value(j, e1, u1); } if (!(q2_ > q1_)) { u = u1; beta = b1; } } // the fixed effects differ as well
+            else for (const Index j : changed) if (!(value(j, eta, u) > value(j, e1, u1))) u.segment(j * K, K) = u1.segment(j * K, K);
+        } else { u = u1; beta = b1; }
+        return search_mode(tol, maxit);
+    }
+    double search_mode(double tol, int maxit = 60) {
         Vec du(q), db(P.p), deta, gu(q), gb;
         const Vec* bp = P.p ? &beta : nullptr;
         multiply(u, bp, eta); eta += P.offset;
@@ -952,6 +983,8 @@ public:
         if (!std::isfinite(ll)) { // restart from zero random effects
             u.setZero(); multiply(u, bp, eta); eta += P.offset;
             ll = evaluate_rows(eta, 2);
+            // The mean can be negative without random effects, for example with an identity link: use the last mode.
+            if (!std::isfinite(ll) && last_mode.size() == q) { u = last_mode; multiply(u, bp, eta); eta += P.offset; ll = evaluate_rows(eta, 2); }
             if (!std::isfinite(ll)) return kInf;
         }
         const auto pen = [&](const Vec& uu, const Vec& bb) {
@@ -985,10 +1018,13 @@ public:
             const double dec = gu.dot(du) + (border ? gb.dot(db) : 0);
             last_dec = dec; last_step_u = du; last_grad_u = gu; last_step_b = db; last_grad_b = gb;
             if (!std::isfinite(dec)) return kInf;
-            if (dec <= tol && !factored_modified) return p;
+            if (dec <= tol && !factored_modified) { if (P.fs.link == IDENTITY || P.fs.link == INVERSE || P.fs.link == INVSQ) last_mode = u; return p; }
             if (q == 0 && !border) return p;
             multiply(du, border ? &db : nullptr, deta);
             double step = 1; bool ok = false;
+            // With a square-root link, the likelihood of a positive count is zero where the predictor is zero. A step across
+            // this point often leads to a mirrored solution that fits the other rows of the group poorly.
+            if (P.fs.link == SQRT && !cross_zero) for (Index i = 0; i < P.n; ++i) if (P.y[i] > 0 && eta[i] * (eta[i] + deta[i]) <= 0 && deta[i] != 0) step = std::min(step, -0.9 * eta[i] / deta[i]);
             const double slack = std::max(1e-13, 1e-15 * std::sqrt(double(P.n))) * (1 + std::fabs(p)); // rounding error of the sum over the rows
             const Vec eta0 = eta;
             for (int h = 0; h < 40; ++h) {
@@ -1245,10 +1281,11 @@ public:
         return pen;
     }
 
-    // With several predictors the joint density of the random effects need not be
-    // log-concave, and H can become singular along the path of the mode, where the Laplace
-    // approximation goes to infinity. For log-concave densities all eigenvalues of H, and so
-    // all pivots, are at least 1. Points with a pivot below `guard` are rejected.
+    // With several predictors, and for some families and links (such as the Gamma family with
+    // an identity link or the Gaussian family with a log link), the joint density of the random
+    // effects need not be log-concave, and H can become singular along the path of the mode, where
+    // the Laplace approximation goes to infinity. For log-concave densities all eigenvalues of H,
+    // and so all pivots, are at least 1. Points with a pivot below `guard` are rejected.
     double guard = 0;
     double smallest_pivot() const {
         double x = kInf;

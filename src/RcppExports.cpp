@@ -184,6 +184,17 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// engine_cross_zero_cpp
+void engine_cross_zero_cpp(SEXP ptr, bool cross);
+RcppExport SEXP _turboglmm_engine_cross_zero_cpp(SEXP ptrSEXP, SEXP crossSEXP) {
+BEGIN_RCPP
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< SEXP >::type ptr(ptrSEXP);
+    Rcpp::traits::input_parameter< bool >::type cross(crossSEXP);
+    engine_cross_zero_cpp(ptr, cross);
+    return R_NilValue;
+END_RCPP
+}
 // engine_eval_cpp
 List engine_eval_cpp(SEXP ptr, Vec psi, bool border, bool gradient, double tol);
 RcppExport SEXP _turboglmm_engine_eval_cpp(SEXP ptrSEXP, SEXP psiSEXP, SEXP borderSEXP, SEXP gradientSEXP, SEXP tolSEXP) {
@@ -586,6 +597,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_turboglmm_engine_work_cpp", (DL_FUNC) &_turboglmm_engine_work_cpp, 1},
     {"_turboglmm_engine_gram_cpp", (DL_FUNC) &_turboglmm_engine_gram_cpp, 2},
     {"_turboglmm_engine_rows_cpp", (DL_FUNC) &_turboglmm_engine_rows_cpp, 1},
+    {"_turboglmm_engine_cross_zero_cpp", (DL_FUNC) &_turboglmm_engine_cross_zero_cpp, 2},
     {"_turboglmm_engine_eval_cpp", (DL_FUNC) &_turboglmm_engine_eval_cpp, 5},
     {"_turboglmm_engine_set_state_cpp", (DL_FUNC) &_turboglmm_engine_set_state_cpp, 3},
     {"_turboglmm_engine_state_cpp", (DL_FUNC) &_turboglmm_engine_state_cpp, 3},

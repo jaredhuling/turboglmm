@@ -376,7 +376,7 @@ engine_data <- function(resp, offset, X, Xdisp, Xzi, terms, family, prior, corre
     data <- list(y = rows(resp$y), size = rows(resp$size), wt = rows(resp$wt), offset = rows(offset),
                  X = if (is_sparse(ox$X)) column_storage(rows(ox$X)) else unname(rows(ox$X)),
                  logdet_x = if (ncol(ox$B)) sum(log(abs(if (is_sparse(ox$X)) ox$scale else diag(ox$B)))) else 0,
-                 family = list(code = tab$code, link_code = link_codes[[family$link]], disp = disp, shape = isTRUE(tab$shape), zi = zi, ncat = resp$ncat, bounds = bounds_in(resp$y, name)),
+                 family = list(code = tab$code, link_code = link_codes[[family$link]], limit = if (is.null(family$limit)) 0 else family$limit, disp = disp, shape = isTRUE(tab$shape), zi = zi, ncat = resp$ncat, bounds = bounds_in(resp$y, name)),
                  Xdisp = if (disp) unname(rows(od$X)) else matrix(0, 0L, 0L),
                  Xzi = if (zi) unname(rows(oz$X)) else matrix(0, 0L, 0L),
                  beta_prec = prior$beta_prec, beta_pen = rep(if (pen) 1 else 0, ncol(ox$B)), cov_shape = prior$cov_shape,
@@ -455,10 +455,21 @@ eigen_rotation <- function(M, theta) {
     list(rotation = rotation, theta = theta)
 }
 
-start_values <- function(resp, offset, E, family, gram = NULL) {
+# The size of the linear predictor that corresponds to a typical response: 1 for the links whose predictor has no
+# units, and otherwise the change of the predictor when the mean response changes by its own size, or by the standard
+# deviation of the response if it can be negative. Starting values and limits of the search are multiples of it.
+unit_of <- function(family, y) {
+    if (is_binomial(family$family) || !family$link %in% c("identity", "inverse", "1/mu^2")) return(1)
+    y <- y[is.finite(y)]; m <- if (family$family %in% c("gaussian", "t")) stats::sd(y) else mean(abs(y))
+    if (!is.finite(m) || m <= 0) return(1)
+    switch(family$link, identity = m, inverse = 1 / m, "1/mu^2" = 2 / m^2)
+}
+# Coefficients of the linear predictor closest to z.
+constant_mean <- function(E, z) { X <- E$ox$X; if (is_sparse(X)) weighted_solve_cpp(X, rep(1, length(z)), z) else as.numeric(crossprod(X, z)) / length(z) }
+start_values <- function(resp, offset, E, family, gram = NULL, zeros = FALSE) {
     n <- length(resp$y); limit <- 50000L; name <- family$family; d <- E$data
     if (!is.null(gram)) { # the same formulas as below, from the crossproducts of gram.h
-        s <- gram_start_cpp(gram); v <- if (ncol(E$od$X)) 0.6 * min(max(s$variance, 1e-10), 1e10) else 1
+        s <- gram_start_cpp(gram); u2 <- unit_of(family, resp$y)^2; v <- if (ncol(E$od$X)) 0.6 * min(max(s$variance, 1e-10 * u2), 1e10 * u2) else 1
         return(start_theta(E, s$beta, if (ncol(E$od$X)) log(v) * d$Xdisp[1L] else numeric(), score_sds(s$U, s$I, v), n))
     }
     if (n > 2L * limit && !is_sparse(E$ox$X) && family$family != "cumulative") {
@@ -474,7 +485,7 @@ start_values <- function(resp, offset, E, family, gram = NULL) {
             r <- resp; for (v in c("y", "size", "wt")) r[[v]] <- resp[[v]][use]
             G <- E; G$ox$X <- Xs; G$od$X <- E$od$X[use, , drop = FALSE]; if (!is.null(E$oz)) G$oz$X <- E$oz$X[use, , drop = FALSE]
             G$factors <- lapply(E$factors, function(g) { g$lev <- g$lev[use]; g })
-            s <- start_values(r, offset[use], G, family)
+            s <- start_values(r, offset[use], G, family, zeros = zeros)
             na <- length(s$aux); if (na) { i <- length(s$prec) - na + seq_len(na); s$prec[i] <- s$prec[i] * sum(use) / n } # curvature grows with the rows
             return(s)
         }
@@ -485,7 +496,7 @@ start_values <- function(resp, offset, E, family, gram = NULL) {
     lin <- family$linkfun
     base <- switch(name, poisson = , nbinom2 = , nbinom1 = , truncated_poisson = , truncated_nbinom2 = , truncated_nbinom1 = , tweedie = "count",
                    binomial = , betabinomial = , beta = , ordbeta = "prob", Gamma = , inverse.gaussian = , lognormal = "positive", cumulative = "ordinal", "real")
-    pos <- if (d$family$zi && base != "real") y > 0 else rep(TRUE, n)
+    pos <- if (d$family$zi && base != "real" && !zeros) y > 0 else rep(TRUE, n)
     if (sum(pos) < p + 1L) pos <- rep(TRUE, n)
     fam0 <- switch(base,
         count = stats::poisson(if (family$link %in% c("log", "sqrt", "identity")) family$link else "log"),
@@ -507,7 +518,7 @@ start_values <- function(resp, offset, E, family, gram = NULL) {
                                           weights = ww[keep], offset = offset[keep], method = 2L, maxit = 30L)), error = function(e) NULL)
         if (!is.null(fit)) b <- as.numeric(fit$coefficients)
         if (is.null(b)) b <- NA
-        if (length(b) != p || any(!is.finite(b)) || max(abs(b)) > 50) {
+        if (length(b) != p || any(!is.finite(b)) || max(abs(b)) > 50 * unit_of(family, y)) {
             z <- tryCatch(lin(switch(base, count = y + 0.5, prob = (y + 0.5) / (resp$size + 1), positive = y, real = if (family$link == "identity") y else pmax(y, 0.1 * mean(abs(y))))), error = function(e) y)
             z[!is.finite(z)] <- stats::median(z[is.finite(z)])
             b <- if (is_sparse(X)) weighted_solve_cpp(X, rep(1, n), z - offset) else as.numeric(crossprod(X, z - offset)) / n
@@ -515,6 +526,9 @@ start_values <- function(resp, offset, E, family, gram = NULL) {
         if (family$link == "1/mu^2") b <- if (is_sparse(X)) weighted_solve_cpp(X, rep(1, n), 1 / pmax(y, 1e-8)^2) else as.numeric(crossprod(X, 1 / pmax(y, 1e-8)^2)) / n
         if (name == "binomial" && family$link == "log") { l0 <- rep(log(max(1e-4, min(0.5, sum(y) / sum(resp$size)))), n); b <- if (is_sparse(X)) weighted_solve_cpp(X, rep(1, n), l0) else as.numeric(crossprod(X, l0)) / n }
         beta <- b; eta <- offset + as.numeric(X %*% b)
+        if (base == "positive" && family$link != "log" && any(eta <= 0)) { # the mean must be positive in every row: start from a constant mean
+            b <- constant_mean(E, rep(lin(mean(y)), n) - offset); e <- offset + as.numeric(X %*% b); if (all(e > 0)) { beta <- b; eta <- e }
+        }
     }
     mu <- if (base == "ordinal") NULL else family$linkinv(eta)
     # dispersion by moments, on the log scale
@@ -525,7 +539,8 @@ start_values <- function(resp, offset, E, family, gram = NULL) {
         v <- switch(name, gaussian = mean(r2 * resp$wt[pos]), t = 0.5 * mean(r2 * resp$wt[pos]), Gamma = mean(r2 / m^2), inverse.gaussian = mean(r2 / m^3), lognormal = log1p(mean(r2 / m^2)),
                     beta = , ordbeta = max(1, mean(m * (1 - m)) / mean(r2) - 1), betabinomial = 5, tweedie = mean(r2 / m^1.5),
                     nbinom1 = , truncated_nbinom1 = max(0.2, mean(r2 / m) - 1), max(0.5, min(50, sum(m^2) / max(sum(r2 - m), 1e-3 * sum(m^2)))))
-        v <- min(max(v, 1e-10), 1e10); if (!ncol(E$od$X)) v <- 1 # known dispersions
+        u2 <- if (name %in% c("gaussian", "t") && family$link == "identity") unit_of(family, y)^2 else 1
+        v <- min(max(v, 1e-10 * u2), 1e10 * u2); if (!ncol(E$od$X)) v <- 1 # known dispersions
         kn <- attr(E$dp$X, "known"); if (is.null(kn)) kn <- 0
         if (name %in% c("gaussian", "t", "Gamma", "inverse.gaussian", "lognormal", "tweedie")) v <- 0.6 * v
         pscale <- v
@@ -553,20 +568,20 @@ start_values <- function(resp, offset, E, family, gram = NULL) {
                               if (!d$family$disp) rep(0, n) else if (ncol(E$od$X)) rep(log(pscale), n) else log(pscale) + rep_len(kn, n), rep(if (d$family$shape) aux[ncol(E$od$X) + 1L] else c12[1L], n),
                               rep(if (d$family$zi) stats::qlogis(p0) else c12[2L], n), TRUE)
         s <- ev$deriv[, 1L]; w <- pmax(ev$deriv[, 2L], 0); ok <- is.finite(s) & is.finite(w); s[!ok] <- 0; w[!ok] <- 0
-        unit <- 1 / sqrt(max(stats::median(w[w > 0]), 1e-12))
+        unit <- 1 / sqrt(max(stats::median(w[w > 0]), 1e-12 / unit_of(family, y)^2))
         for (f in seq_along(E$factors)) {
             U <- as.numeric(rowsum(s, E$factors[[f]]$lev)); I <- as.numeric(rowsum(w, E$factors[[f]]$lev))
             v <- sum(U^2 - I) / sum(I^2)
-            sds[f] <- if (is.finite(v) && v > 0) min(max(sqrt(v), 0.1 * unit), 3 * unit, 1e6) else 0.2 * unit
+            sds[f] <- if (is.finite(v) && v > 0) min(max(sqrt(v), 0.1 * unit), 3 * unit) else 0.2 * unit
         }
-        if (base != "real") sds <- pmin(pmax(sds, 0.1), 2)
+        if (base != "real") { un <- unit_of(family, y); sds <- pmin(pmax(sds, 0.1 * un), 2 * un) }
     } else sds[] <- 0.7
     start_theta(E, beta, aux, sds, n)
 }
 # Standard deviations from the sums over the levels of e z and z^2, by factor, where e are residuals with variance v.
 score_sds <- function(U, I, v) vapply(seq_along(U), function(f) {
     u <- U[[f]] / v; i <- I[[f]] / v; unit <- sqrt(v); x <- sum(u^2 - i) / sum(i^2)
-    if (is.finite(x) && x > 0) min(max(sqrt(x), 0.1 * unit), 3 * unit, 1e6) else 0.2 * unit
+    if (is.finite(x) && x > 0) min(max(sqrt(x), 0.1 * unit), 3 * unit) else 0.2 * unit
 }, 0)
 # Starting values of the parameters of the covariance matrices, and rough inverse curvatures.
 start_theta <- function(E, beta, aux, sds, n) {

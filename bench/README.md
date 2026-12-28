@@ -1,0 +1,46 @@
+# Reproduction of the results in the vignettes
+
+This folder contains the scripts of the simulation studies and comparisons, and the folder `results` contains their stored results. The vignettes are compiled from these results. The folder is not part of the installed package.
+
+## Accuracy vignette
+
+The [Makefile](Makefile) runs every study of the vignette *Robustness, convergence, and accuracy*. The package has to be installed first.
+
+```sh
+git clone https://github.com/jaredhuling/turboglmm.git
+R CMD INSTALL turboglmm
+cd turboglmm/bench
+make all OUT=new CORES=4
+make compare OUT=new
+```
+
+`make all` writes new results to the folder `new`, and `make compare` prints the entries that differ from the stored results. Without `OUT`, the files in `results` are replaced, and `make vignette` then compiles the vignette from them. `CORES` is the number of processes. A single study is run with its name, for example `make search OUT=new`.
+
+| Name | Section of the vignette | Size |
+|:---|:---|:---|
+| `published` | Agreement on published data sets | 48 models, of which 47 are used |
+| `profile` | The approximate and the exact likelihood; Approximations with several maxima | 2 examples |
+| `search` | Informative data that are difficult to fit | 510 data sets |
+| `robustness` | Data with little information | 1,000 data sets, of which 996 are used |
+| `maxima` | Approximations with several maxima | 4,000 data sets |
+| `links` | Links and dispersion parameters that cause difficulties | 500 data sets |
+| `parts` | Random effects for zero inflation and dispersion | 400 data sets, of which 398 are used |
+| `laplace` | Accuracy of the Laplace approximation | 6,000 data sets |
+| `crossed` | Crossed random effects | 800 data sets |
+| `separation` | Separation | 300 data sets |
+| `forum` | Problems posted in public forums | 23 questions |
+| `tests` | Error rates of tests | 1,000 data sets for each design |
+
+### Requirements
+
+* The R packages that are listed in [accuracy_versions.csv](results/accuracy_versions.csv) with the versions that were used. `make versions OUT=new` prints the installed versions and the names of missing packages. A C++ compiler is required for `crossed`.
+* [Julia](https://julialang.org) for `robustness`. The versions of its packages are recorded in `julia/Manifest.toml`, and they are installed automatically.
+* Python 3, `curl`, and an internet connection for `forum`.
+
+### Differences between runs
+
+Each simulated data set has its own seed. Other package versions or another computer can nevertheless lead to small numerical differences, so that a count can change if a fit is close to a limit. The forum data are downloaded from the original questions and compared with `study/forum/checksums.csv`, because their authors can change or remove them. The script `study/forum/search.sh` documents how the questions were found. Its results depend on the number of votes and change over time.
+
+## Other vignettes
+
+The scripts `study/speed_*.R` belong to the speed vignette, and `survey.R` belongs to the vignette on survey weights. The comments at the beginning of each script describe how it is run.

@@ -110,7 +110,7 @@ The function `check_fit()` reports in words whether the fit converged and whethe
 ``` r
 check_fit(fit)
 #> [ok] convergence
-#>   The predicted remaining improvement in the log likelihood is 1.9e-16.
+#>   The predicted remaining improvement in the log likelihood is 2.9e-15.
 #> [ok] variance components
 #>   All covariance matrices have full rank.
 #> [ok] separation
@@ -181,7 +181,7 @@ The table reports CPU seconds with one thread for models that use the Laplace ap
 | `(1 + X1 \| g1) + (1 \| g2)` | 1.2 | 6.6 | 21 | 176 |
 | `(1 \| s) + (1 \| d) + (1 \| dept)` | 2.2 | 15 | 22 | 80 |
 
-The maximized log likelihoods of the four packages agree to within 0.015. The times for *turboglmm* include the standard errors of all parameters, and those for *MixedModels.jl*, a Julia package, exclude compilation. By default, models with one grouping factor are also compared with quadrature, which increased the time by a factor of 1.5 for the model in the first row and by a factor of 2.8 when a random slope was added.
+The maximized log likelihoods of the four packages agree to within 0.015. The times for *turboglmm* include the standard errors of all parameters, and those for *MixedModels.jl*, a Julia package, exclude compilation. All packages were used with their default settings. For *lme4* these include checks of convergence that require many further evaluations of the likelihood. Ben Bolker [repeated the comparison](https://math.mcmaster.ca/~bolker/misc/turboglmm_notes.md) on another computer and found that *lme4* requires 1.6 to 8 times less time for these models with the optimizer `bobyqa` and without these checks, in which case it does not compute the Hessian. By default, models with one grouping factor are also compared with quadrature, which increased the time by a factor of 1.5 for the model in the first row and by a factor of 2.8 when a random slope was added.
 
 Crossed designs in which both grouping factors have tens of thousands of levels, such as ratings of products by customers, are often impractical to fit, because the factorization on which most software relies requires time and memory that increase rapidly with the number of levels. When this factorization is predicted to take more than about one minute, *turboglmm* uses an iterative method that avoids it. The following times are for simulated data with two crossed random intercepts and four threads.
 
@@ -210,14 +210,19 @@ The function `bam()` is preferable when there are few groups, and *turboglmm* re
 
 ## Models with little information about the random effects
 
-Random effects in a zero-inflation or dispersion model can be difficult to estimate, particularly when groups are small or contain mostly zeros. In these cases the Laplace approximation can be inaccurate, and software may report no likelihood or an estimate far from the maximum. We simulated 399 data sets of this type and evaluated the exact log likelihood at the estimates of *turboglmm* and *glmmTMB*.
+Random effects in a zero-inflation or dispersion model can be difficult to estimate, particularly when groups are small or contain mostly zeros. In these cases the Laplace approximation can be inaccurate, and software may report no likelihood or an estimate far from the maximum. We simulated 400 data sets of this type, of which 398 had enough nonzero responses to be used, and evaluated the exact log likelihood at the estimates of *turboglmm* and *glmmTMB*. The table shows for how many of the 398 data sets it was more than 0.1 below the highest value that was found. With a difference of 0.1, an estimate can deviate by up to about half a standard error.
 
-| | Exact log likelihood more than 0.05 below that of the other package | No log likelihood reported |
-|:--|:--|:--|
-| *turboglmm* | 2 | 0 |
-| *glmmTMB* | 78 | 60 |
 
-The settings were chosen to be difficult, and we expect smaller differences for data that are more informative. *turboglmm* uses quadrature for these models, so it can be slower than *glmmTMB*; about 95% of the fits required less than 3 seconds, but the most difficult ones we have encountered required about a minute.
+
+|                                 | More than 0.1 below the best| Of these, without a warning|
+|:--------------------------------|----------------------------:|---------------------------:|
+|turboglmm, default               |                            1|                           1|
+|turboglmm, Laplace approximation |                           58|                          22|
+|glmmTMB (Laplace approximation)  |                           65|                          22|
+
+
+
+With the Laplace approximation the two packages are similar, and most of the improvement is due to the quadrature that *turboglmm* uses by default for these models. The settings were chosen to be difficult, and we expect smaller differences for data that are more informative. Quadrature requires more time, so that *turboglmm* can be slower than *glmmTMB*. About 95% of the fits required less than 3 seconds, and the longest one 16 seconds. The vignette on [robustness, convergence, and accuracy](https://jaredhuling.org/turboglmm/articles/accuracy.html) contains further comparisons, including those in which *turboglmm* did not attain the maximum.
 
 ## Limitations
 

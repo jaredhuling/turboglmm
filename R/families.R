@@ -65,6 +65,15 @@ make_family <- function(name, link) {
 #' but its fixed effects describe the logarithm of the mean of the response. The intercept therefore differs by \eqn{\phi/2}. In
 #' *glmmTMB*, the family of the same name assumes instead that the standard deviation of the response is constant.
 #'
+#' With the identity link for counts, and with the log link for a binary or binomial response, the mean reaches its limit
+#' (zero, or a probability of 1) at a finite value of the linear predictor. Normally distributed random effects exceed this value
+#' with positive probability, so that the model must specify what happens there. In this package the mean stays at the
+#' limit: it is \eqn{\max(\eta, 0)} or \eqn{\exp(\min(\eta, 0))}. The maximum is replaced by the smooth function
+#' \eqn{d\log(1 + e^{\eta/d})}, where \eqn{d} is 5% of the mean response for counts and 0.05 for the log link. The coefficients
+#' therefore have their usual interpretation, as differences in means or logarithms of risk ratios, except for observations close to the limit.
+#' For the family `tweedie` the identity link is treated in the same way. With the square-root link the mean is
+#' \eqn{\eta^2}, also if \eqn{\eta} is negative.
+#'
 #' @references Kubinec, R. (2023). Ordered beta regression: a parsimonious, well-fitting model for continuous data
 #'   with lower and upper bounds. *Political Analysis* 31(4), 519-536. \doi{10.1017/pan.2022.20}
 #'
@@ -117,6 +126,24 @@ print.turboglmm_family <- function(x, ...) {
     cat("\nFamily:", x$family, "\nLink function:", x$link, "\n\n")
     invisible(x)
 }
+
+# With an identity link the mean of a count reaches 0 at a finite value of the linear predictor, and with a log link a
+# probability reaches 1. The normal distribution of the random effects gives such values a positive probability, so the
+# mean stays at its limit there. The maximum is smoothed over a width that depends on the data only (see
+# within_limits() in src/families.h), and the inverse link used for fitted values contains the same transition.
+limited_family <- function(family, resp) {
+    count <- family$family %in% c("poisson", "nbinom2", "nbinom1", "tweedie") && family$link == "identity"
+    if (!count && !(family$family == "binomial" && family$link == "log")) return(family)
+    d <- family$limit
+    if (is.null(d)) d <- if (count) limit_width * mean(resp$y[resp$wt > 0]) else limit_width
+    if (!is.finite(d) || d <= 0) return(family)
+    soft <- function(x) d * ifelse(x > 30 * d, x / d, log1p(exp(pmin(x / d, 30))))
+    family$limit <- d
+    family$linkinv <- if (count) function(eta) soft(eta) else function(eta) exp(-soft(-eta))
+    family$mu.eta <- if (count) function(eta) stats::plogis(eta / d) else function(eta) exp(-soft(-eta)) * stats::plogis(-eta / d)
+    family
+}
+limit_width <- 0.05
 
 # The parameter theta of a family made by MASS::negative.binomial(), or NULL for all other families.
 fixed_theta <- function(family) {
