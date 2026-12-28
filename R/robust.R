@@ -110,7 +110,8 @@ coef_df <- function(object, L, ddf = "auto") {
 }
 
 # A coefficient is estimated between the levels of a grouping factor when its
-# column is constant within every level, or when the factor has a random slope for it. Its
+# column is constant within every level, or when the factor has a random slope for it or, in an interaction, for
+# the covariate that varies within the levels. Its
 # degrees of freedom are the number of levels minus the number of such
 # coefficients, the smallest value over the grouping factors; otherwise they are the
 # number of observations minus the numbers of levels and of the remaining coefficients.
@@ -126,7 +127,8 @@ between_within_df <- function(object, L) {
             return(total - Matrix::colSums((G %*% X)^2 / tabulate(id)) < 1e-10 * total | total - colSums(as.matrix(Matrix::crossprod(Q, X))^2) < 1e-10 * total)
         }
         apply(abs(X - X[first, , drop = FALSE][id, , drop = FALSE]), 2L, max) < 1e-10 * scale |
-            colSums(abs(X - slopes %*% qr.coef(qr(slopes), X))^2, na.rm = TRUE) < 1e-16 * n * scale^2
+            colSums(abs(X - slopes %*% qr.coef(qr(slopes), X))^2, na.rm = TRUE) < 1e-16 * n * scale^2 |
+            between_levels(X, slopes, id) # also interactions of a covariate that has a random slope with a covariate of the levels
     }, logical(p))
     between <- matrix(between, p); m <- vapply(unique(keys), function(k) nlevels(droplevels(terms[[match(k, keys)]]$f[use])), 1L)
     inner <- rowSums(between) == 0

@@ -493,6 +493,12 @@ fit_model <- function(M, spec, frame, call, formula, REML, nAGQ, start, control)
         large <- function(z) spec$family$link != "identity" && largest_sd(ptr, z, REML && ncol(M$ox$B) > 0L, M$unit) > 10
         if (!isTRUE(r$ok) || large(r) && !large(r2) || large(r2) <= large(r) && r2$value < r$value - 1e-6 && (isTRUE(r2$converged) || !isTRUE(r$converged) || r2$value < r$value - 0.01)) r <- r2
     }
+    # Curves for the groups without a common curve: the average of the curves is then described by the variances of the functions
+    # without a penalty, usually by one of them, and the likelihood can have a maximum for each choice (bench/study/accuracy_curves.R).
+    for (theta in if (!isTRUE(s$warm)) curve_starts(M, s$theta)) {
+        r2 <- try_fit(theta, s$aux, s$beta); tries <- tries + 1L
+        if (isTRUE(r2$ok) && (!isTRUE(r$ok) || r2$value < r$value - 1e-6 && (isTRUE(r2$converged) || !isTRUE(r$converged)))) r <- r2
+    }
     # With a square-root link, the predictor of a group can be negative. The search does not cross zero in rows with positive
     # counts, which is best for most data, and a second search allows it. The higher likelihood wins.
     if (spec$family$link == "sqrt") {

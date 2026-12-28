@@ -25,11 +25,13 @@ make compare OUT=new
 | `maxima` | Approximations with several maxima | 4,000 data sets |
 | `links` | Links and dispersion parameters that cause difficulties | 500 data sets |
 | `parts` | Random effects for zero inflation and dispersion | 400 data sets, of which 398 are used |
+| `curves` | One curve for each group | 1,400 simulated data sets and 8 data sets of R |
 | `laplace` | Accuracy of the Laplace approximation | 6,000 data sets |
 | `crossed` | Crossed random effects | 800 data sets |
 | `separation` | Separation | 300 data sets |
 | `forum` | Problems posted in public forums | 23 questions |
 | `tests` | Error rates of tests | 1,000 data sets for each design |
+| `messages` | Reliability of the messages about p-values | 300 designs with 2,000 data sets each. It requires about 11 hours of processor time and is not part of `make all` |
 
 ### Requirements
 

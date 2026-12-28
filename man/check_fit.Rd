@@ -16,6 +16,16 @@ A data frame of class \code{turboglmm_diagnosis} with columns \code{check}, \cod
 \description{
 Examines a fitted model for conditions that affect its interpretation: failure to converge,
 variances of zero and correlations of one, separation, parameters at the limit of their range,
-overdispersion, inaccuracy of the Laplace approximation, and grouping factors with few levels. Each condition is described in words,
+overdispersion, inaccuracy of the Laplace approximation, grouping factors with few levels, and doubtful tests of coefficients. Each condition is described in words,
 together with a possible remedy.
+}
+\details{
+The row on tests of coefficients concerns covariates that vary within groups and have no random slope. If the effect of such a covariate differs between groups, its
+standard error and its p-value are too small. The function fits the model again with a random slope for the covariate, and it reports a
+problem if the likelihood improves by more than would be expected by chance in 5\% of data sets with a constant effect. With more than three
+such coefficients, those with the strongest signs of variation are examined, and with more than 20,000 rows, a part of the data is used. The same condition
+leads to a note below the table of \code{summary()}. For models with overdispersion, the row refers to the p-values as well. A note with 12 or fewer groups states that the data
+cannot show reliably whether an effect is constant. It describes the design and appears for correct models too. The absence of a
+message does not guarantee that a p-value is accurate, in particular for binary responses with small groups. The
+checks do not depend on the p-values and do not change them.
 }

@@ -17,16 +17,20 @@ times_faster <- function(s, f, p) { a <- merge(size[size$study == s & size$famil
 
 This vignette reports how long mixed models of different sizes take to fit, which settings affect the time, and what is possible with very large data. It also describes the situations in which another package is as fast or faster, since these are relevant to the decision whether to switch.
 
-All times are CPU seconds with one thread on an Apple M4 Max computer, for the function call as a user would write it, including the calculation of standard errors. Each package uses its default settings, except that *turboglmm* uses the Laplace approximation (`nAGQ = 1`) as the others do, and *glmmTMB* uses REML for Gaussian responses, so that all packages maximize the same function. The section on default settings reports the cost of the quadrature that *turboglmm* uses by default. The data are simulated. Times on other computers will differ, but we expect the comparisons to be similar. The scripts are in the folder `bench/study` of the source repository.
+All times are CPU seconds with one thread on an Apple M4 Max computer, for the function call as a user would write it, including the calculation of standard errors. The data are simulated. For responses that are not Gaussian, the likelihood of a mixed model has to be approximated, and *glmmTMB* and *lme4* use the Laplace approximation by default. We use the same approximation in *turboglmm* (`nAGQ = 1`), and REML in each package for Gaussian responses, so that all packages maximize the same function. The other settings are the defaults. By default, *turboglmm* also compares the Laplace approximation with a more accurate method, and the section on [default settings](#defaults) reports the additional time. Times on other computers will differ, but we expect the comparisons to be similar. The scripts are in the folder `bench/study` of the source repository.
 
-| Situation | What to expect |
-|:--|:--|
-| Up to 10,000 rows, one random intercept, Gaussian or binary response | Less than `r num(ceiling(10 * max(size$time[size$study == "rows" & size$size <= 1e4])) / 10)` seconds in all three packages, so that speed is not a reason to change |
-| Gaussian model with one random intercept | *lme4* is also fast; `r num(time("rows", "gaussian", 1e6, "lme4"))` seconds for a million rows |
-| Binary response with 100,000 to 1,000,000 rows | `r span(size$time[size$study == "rows" & size$family == "binomial" & size$size >= 1e5 & size$package == "turboglmm"])` seconds, compared with `r span(size$time[size$study == "rows" & size$family == "binomial" & size$size >= 1e5 & size$package != "turboglmm"])` |
-| Negative binomial, Gamma, or beta response | The differences are large even with 20,000 rows |
-| Several random slopes | Time increases slowly with the number of slopes |
-| Crossed factors with thousands of levels | Seconds to about a minute, through an iterative method with a small Monte Carlo error |
+```{r overview}
+three <- function(study, family, z) { v <- vapply(c("turboglmm", "glmmTMB", "lme4"), function(p) num(time(study, family, z, p)), ""); sprintf("*turboglmm* %s, *glmmTMB* %s, *lme4* %s", v[1], v[2], v[3]) }; z0 <- unique(size$size[size$study == "family"]); stopifnot(length(z0) == 1); it <- crossed$solver[crossed$solver$solver == "iterative", ]; top <- it[which.max(it$q), ]
+```
+
+| Model and data | Computing time in seconds |
+|:----------------------------------------|:------------------------------------------------------------|
+| One random intercept, up to 10,000 rows | Less than `r num(ceiling(10 * max(size$time[size$study == "rows" & size$size <= 1e4])) / 10)` in each package for Gaussian and binary responses, so that speed is not a reason to change |
+| One random intercept, Gaussian response, 1,000,000 rows | `r three("rows", "gaussian", 1e6)` |
+| One random intercept, binary response, 1,000,000 rows | `r three("rows", "binomial", 1e6)` |
+| One random intercept, negative binomial response, 20,000 rows | `r three("family", "nbinom2", z0)` |
+| Six random coefficients for each group, binary response, 20,000 rows | `r three("coefficients", "binomial", 6)` |
+| Two crossed factors with `r count(top$q)` levels each, 1,000,000 rows | *turboglmm* `r num(top$time)`, with a separate algorithm for designs of this size, which is described in the section on [crossed random effects](#crossed). The other packages were not timed, because their predicted times exceed 100 seconds |
 
 ## Number of rows and groups
 
@@ -67,9 +71,21 @@ w$family <- c(gaussian = "Gaussian (REML)", binomial = "binary", poisson = "Pois
 w[-1] <- lapply(w[-1], function(v) ifelse(is.na(v), "not available", num(v))); knitr::kable(w[c("family", names(shades))], row.names = FALSE, col.names = c("Response", names(shades)), align = "lrrr")
 ```
 
-## Crossed random effects
+## Crossed random effects {#crossed}
 
-When two grouping factors are crossed, for example subjects and items, the random effects cannot be processed one group at a time. Most software then factorizes a matrix whose dimension is the number of levels of one or both factors. The time for this increases with up to the cube of the number of levels, and the memory with its square. The figure is for two factors with the same number of levels and 10 observations per level.
+Two grouping factors are crossed if, for example, each subject responds to many items and each item is presented to many subjects. The computation cannot be divided into separate parts for the subjects in this case, because subjects who respond to the same items are connected through them. All levels have to be considered together, and the time then depends mainly on the number of levels.
+
+### Direct and iterative computation
+
+The Laplace approximation contains the determinant of a matrix that has one row and one column for each level of the grouping factors. *turboglmm* can compute it by two methods.
+
+The *direct method* factorizes this matrix, as most software for mixed models does. The result is exact up to rounding. The time increases with up to the cube of the number of levels, and the memory with its square, so that this method becomes impractical for factors with tens of thousands of levels.
+
+The *iterative method* avoids the factorization. It multiplies the matrix repeatedly by vectors of random numbers and estimates the logarithm of the determinant from the results. This requires much less time and memory for large designs. Because of the random numbers, the estimates of the model differ slightly from those of the direct method. This difference is a Monte Carlo error, and its size is reported below.
+
+By default, *turboglmm* uses the direct method unless it is predicted to require more than about one minute on one thread, or more than 70% of the installed memory. An analyst with a few hundred subjects and items therefore obtains the direct method and does not need to consider the other one.
+
+The figure shows the times for two factors with the same number of levels and 10 observations per level. For *turboglmm*, the solid line is the iterative method, and the dashed line is the direct method, which is shown from 1,000 levels onward. With the default settings, the direct method is used here for up to 3,000 levels and the iterative method for more.
 
 ```{r crossed, fig.width = 5.2, fig.alt = "Computing time against the number of levels of two crossed factors"}
 s <- crossed$solver; a <- s[s$solver == "iterative", ]; d <- by_package(rbind(crossed$packages[crossed$packages$package != "turboglmm", c("size", "package", "time")], data.frame(size = a$q, package = "turboglmm", time = a$time))); x <- s[s$solver == "direct" & s$q >= 1000, ]
@@ -77,18 +93,22 @@ ggplot(d, aes(size, time, color = package, linewidth = package, shape = package)
   scale_x_log10("Levels of each factor (Poisson response, 10 rows per level)", breaks = c(100, 1000, 10000, 1e5), labels = count(c(100, 1000, 10000, 1e5))) + seconds + package_scales + paper
 ```
 
-The dashed line is the direct method of *turboglmm*, which uses the factorization, and the solid line is an iterative method that does not need it. The direct method is the default unless it is predicted to require more than about one minute on one thread, or more than 70% of the installed memory. With `r count(max(a$q))` levels for each factor and `r count(max(a$rows))` rows, the fit required `r num(a$time[which.max(a$q)])` seconds. The comparison with *glmmTMB* and *lme4* ends at `r count(max(crossed$packages$size[crossed$packages$package != "turboglmm"]))` levels, because we did not time fits that were predicted to exceed 100 seconds.
+With `r count(max(a$q))` levels for each factor and `r count(max(a$rows))` rows, the iterative method required `r num(a$time[which.max(a$q)])` seconds. The comparison with *glmmTMB* and *lme4* ends at `r count(max(crossed$packages$size[crossed$packages$package != "turboglmm"]))` levels, because we did not time fits that were predicted to exceed 100 seconds.
 
-### Monte Carlo error of the iterative method
+### Accuracy of the iterative method
 
-The iterative method estimates the log determinant in the likelihood with random vectors, so that its estimates have a Monte Carlo error. Two calculations reduce this error. The contribution of the overall level of each grouping factor, which is often the most variable part, is computed exactly. In addition, terms whose expectation is known to be zero are subtracted from the estimated derivatives. The number of vectors is increased from 32, up to 512, until the error is estimated to be at most 1% of each standard error. The table compares both methods where both were run, with one data set of each size.
+The iterative method is useful only if its Monte Carlo error is small compared with the statistical uncertainty of the estimates. The error decreases as more random vectors are used. *turboglmm* begins with 32 vectors and increases their number, up to 512, until the error is estimated to be at most 1% of the standard error of each estimate. The same random numbers are used in each fit, so repeated fits to the same data yield the same result.
+
+To examine the actual error, we fitted the same data with both methods for designs in which the direct method is feasible, with one data set of each size. The fourth column is the largest difference between the estimates of the two methods, and the fifth is the error that the iterative method reports for its own estimates. Both are fractions of a standard error.
 
 ```{r mc}
 i <- s[s$solver == "iterative", ]; m <- merge(i, s[s$solver == "direct", ], by = "q"); fine <- function(v) sprintf("%.4f", v); dif <- pmax(abs(m$b.x - m$b.y) / m$seb.y, abs(m$sda.x - m$sda.y) / m$sesa.y, abs(m$sdb.x - m$sdb.y) / m$sesb.y)
 knitr::kable(data.frame(count(m$q), num(m$time.y), num(m$time.x), fine(dif), fine(m$mc.x), sprintf("%.3f", abs(m$ll.x - m$ll.y))), align = "r", col.names = c("Levels", "Seconds, direct", "Seconds, iterative", "Largest difference (standard errors)", "Reported error (standard errors)", "Difference in log likelihood"))
 ```
 
-The differences between the methods are small relative to the uncertainty of the estimates. For more levels the direct method was not run, and the accuracy there rests on the estimated error, which was at most `r fine(max(i$mc[i$q > 3000]))` standard errors. The log likelihood is less precise, with an estimated error of up to `r sprintf("%.2f", max(i$mcll))`, which matters if models are compared. The functions `summary()` and `anova()` report the size of the error. `check_laplace()`, `correct_laplace()`, and `cluster_robust()` are not available with the iterative method, and random effects for zero inflation or dispersion always use the direct method. The method can be selected with `turboglmm_control(solver = "iterative")` or `"direct"`. The direct method remains the default for moderate problems although it can be slower, as with 1,000 and 3,000 levels in the table, because it has no Monte Carlo error and all functions of the package can be used with it.
+The largest difference was `r fine(max(dif))` standard errors, which has no practical importance. For more levels the direct method was not run, so that only the reported error is available. It was at most `r fine(max(i$mc[i$q > 3000]))` standard errors. The log likelihood is less precise, with an estimated error of up to `r sprintf("%.2f", max(i$mcll))`, which matters if models are compared. The functions `summary()` and `anova()` report the size of the error.
+
+The functions `check_laplace()`, `correct_laplace()`, and `cluster_robust()` are not available with the iterative method, and random effects for zero inflation or dispersion always use the direct method. The method can be selected with `turboglmm_control(solver = "iterative")` or `"direct"`. The direct method remains the default for moderate problems although it can be slower, as with 1,000 and 3,000 levels in the table, because it has no Monte Carlo error and all functions of the package can be used with it.
 
 ### Memory
 
@@ -108,7 +128,7 @@ w <- reshape(gaussian$shared[c("rows", "package", "time")], idvar = "rows", time
 z <- gaussian$large
 ```
 
-If nearly every row has its own combination of groups, no rows can be combined, and the iterative method is used when there are many levels. With `r count(z$rows[2])` rows and factors with `r count(z$a[2])` and `r count(z$b[2])` levels, the fit required `r num(z$time[2])` seconds.
+If nearly every row has its own combination of groups, no rows can be combined, and the iterative method described above is used when there are many levels. With `r count(z$rows[2])` rows and factors with `r count(z$a[2])` and `r count(z$b[2])` levels, the fit required `r num(z$time[2])` seconds.
 
 ## Threads
 
@@ -119,16 +139,16 @@ sp <- t$elapsed[t$threads == 1] / t$elapsed[t$threads == 4]; knitr::kable(data.f
 
 These are elapsed seconds. Four threads reduced the time by a factor of `r span(sp)`. Part of each fit, such as the construction of the design matrices, uses one thread. In our checks the estimates were identical with one and with three threads. The function `turboglmm_threads()` sets the number for a session. For many small models it is preferable to use several processes with one thread each.
 
-## Cost of the default settings
+## Cost of the default settings {#defaults}
 
-For models with one grouping factor, *turboglmm* by default compares the Laplace approximation with adaptive quadrature and uses quadrature if the estimates differ. The table shows the time for binary data with 100,000 rows and 2,000 groups.
+For models with one grouping factor, *turboglmm* by default compares the Laplace approximation with adaptive quadrature and uses quadrature, which is more accurate, if the estimates differ. With `nAGQ = 1` this comparison is omitted, which is reasonable when groups are large. A further part of the time is due to the second derivatives of the log likelihood (the Hessian), which provide the standard errors and the assessment of convergence. They can be omitted with `turboglmm_control(hessian = FALSE)`, for example in a bootstrap, in which only the estimates are needed. The table shows the time for binary data with 100,000 rows and 2,000 groups.
 
 ```{r options}
 o <- options$options; w <- reshape(o[c("k", "setting", "time")], idvar = "k", timevar = "setting", direction = "wide"); q <- o$time[o$setting == "default"] / o$time[o$setting == "nAGQ = 1"]; h <- o$time[o$setting == "nAGQ = 1"] / o$time[o$setting == "nAGQ = 1, hessian = FALSE"]
-knitr::kable(data.frame(w$k, num(w[[2]]), num(w[[3]]), num(w[[4]])), align = "r", col.names = c("Random coefficients", "Default", "`nAGQ = 1`", "`nAGQ = 1`, no Hessian"))
+knitr::kable(data.frame(w$k, num(w[[2]]), num(w[[3]]), num(w[[4]])), align = "r", col.names = c("Random coefficients", "Default", "`nAGQ = 1`", "`nAGQ = 1`, `hessian = FALSE`"))
 ```
 
-The comparison with quadrature increased the time by factors of `r num(q[1])`, `r num(q[2])`, and `r num(q[3])` for one, two, and three random coefficients. With `nAGQ = 1` it is omitted, which is reasonable when groups are large; the vignette on accuracy describes when the approximation matters. The exact Hessian provides the standard errors and the assessment of convergence, and `turboglmm_control(hessian = FALSE)` omits it, which is useful in a bootstrap.
+The comparison with quadrature increased the time by factors of `r num(q[1])`, `r num(q[2])`, and `r num(q[3])` for one, two, and three random coefficients. The vignette on accuracy describes when the comparison matters.
 
 ## Many responses
 
@@ -150,3 +170,7 @@ On one processor, `turboglmm_many()` is only `r sprintf("%.0f%%", 100 * (1 - m$m
 ## Limitations of this comparison
 
 The data are simulated from the fitted models, and the packages were run with one thread and, apart from the changes named at the beginning, their default settings. *lme4* requires less time with other settings. In a [comparison by Ben Bolker](https://math.mcmaster.ca/~bolker/misc/turboglmm_notes.md) for binary data, the optimizer `bobyqa` without the checks of convergence reduced its time by factors of 1.6 to 8, in which case the Hessian is not computed. The setting `nAGQ = 0` also reduces the time, but it changes the estimates. Each time is for one simulated data set, and it is the shortest of three runs if a run took less than 1.5 seconds. *MixedModels.jl* for Julia is not included in the figures. In separate timings with one thread on an Apple M4 Max processor, it required less time than *turboglmm* for Gaussian models with fewer than about 10,000 rows, for which both need at most a few milliseconds, and about the same time for one large crossed design. *turboglmm* required less time for the other Gaussian models and for binary and count responses. The order for Gaussian models can differ on other processors. Among the R packages in the figures, *turboglmm* was the fastest, but its advantage is small in absolute terms when data are small, and the function `bam()` of *mgcv* can be faster for models with smooth terms and few groups (see the README).
+
+## Disclaimer
+
+Claude assisted with the writing of this vignette under the supervision of Jared Huling, who has reviewed all of the writing and work.

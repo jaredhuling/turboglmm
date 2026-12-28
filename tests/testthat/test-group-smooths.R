@@ -6,8 +6,9 @@ test_that("one curve for each group gives the same model as in mgcv", {
     skip_if_not_installed("mgcv"); s <- mgcv::s; d <- curves_data(); nd <- d[c(5, 100, 300, 470), ]; nd$x <- c(0.1, 0.35, 0.6, 0.9)
     strict <- mgcv::gam.control(epsilon = 1e-10, newton = list(conv.tol = 1e-9, maxNstep = 5, maxSstep = 2, maxHalf = 30, use.svd = FALSE)) # with the default, the smoothing parameters can differ in the third digit
     gam <- function(...) suppressWarnings(mgcv::gam(..., method = "REML", control = strict)) # reports that there are two smooths of x
-    same <- function(formula, family = gaussian(), tol = 1e-4) {
+    same <- function(formula, family = gaussian(), tol = 1e-4, starts = 0L) {
         a <- turboglmm(formula, d, family, REML = TRUE); g <- gam(formula, data = d, family = family)
+        for (k in seq_len(starts)) { set.seed(k); other <- gam(formula, data = d, family = family, in.out = list(sp = exp(rnorm(3, -2, 2.5)), scale = 0.16)); if (other$gcv.ubre < g$gcv.ubre) g <- other }
         expect_equal(a$loglik, -as.numeric(g$gcv.ubre), tolerance = 1e-6); p <- predict(a, nd, type = "link", se.fit = TRUE); q <- predict(g, nd, se.fit = TRUE)
         expect_lt(max(abs(p$fit - q$fit)), tol); expect_equal(unname(p$se.fit), as.numeric(q$se.fit), tolerance = 1e-3)
         expect_equal(smooth_terms(a)$edf, unname(summary(g)$s.table[, 1L]), tolerance = 2e-3); invisible(list(a, g))
@@ -15,7 +16,7 @@ test_that("one curve for each group gives the same model as in mgcv", {
     m <- same(y ~ w + s(x) + s(x, id, bs = "fs", k = 5)); a <- m[[1L]]; expect_false(any(a$smooth[1:3])); expect_equal(unname(a$groups), rep(12L, 3L))
     e <- smooth_estimates(a, n = 7); z <- e[e$group %in% "3", ]; q <- predict(m[[2L]], data.frame(w = 0, x = z$value, id = "3"), type = "terms", se.fit = TRUE)
     expect_equal(nrow(e), 7L * 13L); expect_equal(z$estimate, unname(q$fit[, 3L]), tolerance = 1e-4); expect_equal(z$std.error, unname(q$se.fit[, 3L]), tolerance = 1e-3)
-    same(y ~ s(x) + s(x, id, bs = "fs", k = 5, m = 1)); same(y ~ s(x, id, bs = "fs", k = 5, xt = "cr"))
+    same(y ~ s(x) + s(x, id, bs = "fs", k = 5, m = 1)); same(y ~ s(x, id, bs = "fs", k = 5, xt = "cr"), starts = 4L) # the likelihood has two maxima, and mgcv finds the lower one by default
     same(y ~ g + s(x, by = g) + s(x, id, bs = "fs", by = g, k = 5, m = 1)) # the variances differ between the two values of g
     same(c ~ s(x) + s(x, id, bs = "fs", k = 5), poisson(), 1e-3)
 })
@@ -46,4 +47,11 @@ test_that("the conditional covariances of many coefficients do not need a Kronec
     a <- turboglmm(y ~ s(x) + t2(x, id, bs = c("tp", "re"), k = c(5, 60)), d); expect_equal(dim(a$condvar[[2L]])[1:2], rep(ncol(a$ranef[[2L]]), 2L)); expect_true(all(is.finite(a$condvar[[2L]])))
     d$v <- factor(rep(1:15, 40)); k <- turboglmm(y ~ diag(0 + v | g), d, REML = FALSE); m <- table(d$g, d$v)[, 3L] # the exact conditional variance of one coefficient
     expect_equal(unname(k$condvar[[1L]][3L, 3L, ]), unname(1 / (1 / k$Sigma[[1L]][3L, 3L] + as.numeric(m) / sigma(k)^2)), tolerance = 1e-6)
+})
+test_that("the higher of two maxima is found for curves without a common curve", {
+    skip_if_not_installed("mgcv"); s <- mgcv::s; curves <- function(k) { set.seed(k); d <- data.frame(id = factor(rep(1:12, each = 40)), x = runif(480)); a <- rnorm(12); b <- rnorm(12); d$y <- sin(2 * pi * d$x) + 0.5 * a[d$id] * cos(2 * pi * d$x) + 0.5 * b[d$id] + rnorm(480, sd = 0.4); d }
+    f <- y ~ s(x, id, bs = "fs", k = 5, xt = "cr"); d <- curves(810001); m <- turboglmm(f, d)
+    other <- vapply(1:8, function(k) { set.seed(k); -suppressWarnings(mgcv::gam(f, data = d, method = "REML", in.out = list(sp = exp(rnorm(3, -2, 2.5)), scale = 0.16)))$gcv.ubre[[1L]] }, 0)
+    expect_gt(m$loglik, max(other) - 1e-3); expect_equal(m$fit$starts, 5L)
+    expect_lt(turboglmm(y ~ s(x) + s(x, id, bs = "fs", k = 5, xt = "cr"), d)$fit$starts, 5L) # the common curve contains the straight lines
 })

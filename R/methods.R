@@ -653,6 +653,7 @@ print_notes <- function(x) {
     if (is_iterative(x)) cat(sprintf("\nNote: fitted with the iterative solver and %d random vectors. The Monte Carlo error is at most %.2g standard errors for each estimate and %.2g for the log likelihood.\n", x$fit$probes, x$fit$mc_ratio, x$fit$mc_loglik))
     if (isTRUE(x$spec$prior$soft)) cat("\nNote: fitted with the penalty for separation; see turboglmm_prior().\n")
     if (any(x$singular)) cat("\nNote: a variance is estimated as zero, or a correlation as one, for: ", paste(unique(names(x$Sigma)[x$singular]), collapse = ", "), ". See check_fit().\n", sep = "")
+    if (length(z <- tests_note(x))) cat("\n", paste(strwrap(z), collapse = "\n"), "\n", sep = "")
     if (length(position_messages(x))) cat("\nNote: the range of a process is not determined by the data. See check_fit().\n")
     if (!x$fit$converged) cat("\nWarning: the fit did not meet the convergence criterion. See check_fit().\n")
 }

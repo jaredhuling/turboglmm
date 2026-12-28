@@ -10,9 +10,9 @@ export OMP_NUM_THREADS = 1
 export OPENBLAS_NUM_THREADS = 1
 export VECLIB_MAXIMUM_THREADS = 1
 R = Rscript
-STUDIES = versions published profile separation laplace search links parts crossed tests robustness maxima forum
+STUDIES = versions published profile separation laplace search links parts crossed tests robustness maxima curves forum
 
-.PHONY: all compare vignette folders forum_data $(STUDIES)
+.PHONY: all messages compare vignette folders forum_data $(STUDIES)
 all: $(STUDIES)
 
 folders:
@@ -59,6 +59,15 @@ forum: forum_data
 	$(R) study/forum/random_starts.R $(WORK)/forum $(CORES) $(OUT)/accuracy_random_starts.rds
 	$(R) study/forum/starting_values.R $(WORK)/forum > $(OUT)/accuracy_starting_values.txt
 	$(R) study/accuracy_forum.R $(WORK)/forum $(CORES) $(OUT)/accuracy_forum.rds
+
+# Models with one curve for each group, whose likelihood can have two maxima
+curves: folders
+	$(R) study/accuracy_curves.R 200 $(CORES) $(OUT)/accuracy_curves.rds
+
+# Messages about p-values: 300 designs with 2,000 data sets each. Not part of "all", because it requires about 11 hours of processor time
+messages:
+	cd .. && $(R) bench/study/reliability_run.R assessment 2000 $(CORES) 0
+	cd .. && $(R) bench/study/reliability_evaluate.R bench/results/reliability assessment bench/$(OUT)/accuracy_messages.rds
 
 compare:
 	$(R) study/compare.R $(OUT)

@@ -32,7 +32,7 @@ With names (or column names), coefficients that are not mentioned have weight ze
 
 \item{joint}{If \code{FALSE}, a separate test is computed for each term or for each row of \code{contrast}.}
 
-\item{ddf}{Degrees of freedom for the Wald test, as in \code{\link[=summary.turboglmm]{summary.turboglmm()}}.}
+\item{ddf}{Degrees of freedom for the Wald and likelihood ratio tests, as in \code{\link[=summary.turboglmm]{summary.turboglmm()}}.}
 
 \item{cluster}{For \code{"flip"}, the clusters, as in \code{\link[=cluster_robust]{cluster_robust()}}.}
 
@@ -58,7 +58,9 @@ The methods differ in what they assume and in the computation they require.
 \code{"asymptotic"}, the reference distribution is F or t, which accounts for a small number of groups. After
 \code{\link[=cluster_robust]{cluster_robust()}}, the robust covariance matrix is used.}
 \item{\code{"lr"}}{Compares the likelihood with that of a fit under the hypothesis. Unlike the Wald test, it does not
-depend on the scale on which the coefficients are expressed, and it remains well defined under separation.}
+depend on the scale on which the coefficients are expressed, and it remains well defined under separation. The statistic divided by the number of
+coefficients is compared with an F distribution whose denominator degrees of freedom are those of the Wald test, and with a chi-squared
+distribution for \code{ddf = "asymptotic"}.}
 \item{\code{"score"}}{Uses the derivative of the log likelihood at the fit under the hypothesis.}
 \item{\code{"flip"}}{Compares the score with the values obtained by changing the signs of the contributions of whole clusters
 at random. It does not require the variances and correlations in the model to be correct, only that the clusters are independent and that
@@ -70,10 +72,12 @@ under the hypothesis. It assumes that the model is correct but does not rely on 
 number of groups. It requires two fits for each simulated data set.}
 }
 The choice matters most when there are few groups or when the model may be wrong. We simulated binary and Poisson responses with 8 to 40 groups of 10 observations
-and tested effects that were zero at the 5\% level. When the model was correct, Wald tests rejected in 3 to 8\% of samples, score tests in 4 to 7\%, and likelihood ratio tests in 5 to 10\%.
+and tested effects that were zero at the 5\% level. When the model was correct, Wald, score, and likelihood ratio tests rejected in at most 8, 7, and 6\% of samples. With \code{ddf = "asymptotic"},
+likelihood ratio tests rejected in up to 11\%. Rates well below 5\% occurred when few groups were treated or had events.
 Sign-flip tests rejected in 4 to 6\%, except when only 2 of 8 groups were treated, in which case they rejected in fewer than 1\% and thus had little power. When the
 Poisson model omitted a random slope and overdispersion, tests of a covariate that varied within groups rejected in 64 to 73\% of samples with Wald tests, in 8 to 15\% with
-cluster-robust standard errors, and in 4 to 7\% with sign flips.
+cluster-robust standard errors, and in 4 to 7\% with sign flips. The function \code{\link[=check_fit]{check_fit()}} reports signs of such a problem, and \code{\link[=check_tests]{check_tests()}} estimates
+the rejection rate for the design of a given data set.
 
 With \code{m} clusters the smallest possible p-value of the \code{"flip"} test is \eqn{2^{1-m}}{2^(1-m)}, so at least 6 clusters are needed for a
 p-value below 0.05.

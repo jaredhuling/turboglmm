@@ -7,3 +7,4 @@ src/Makevars
 tests/testthat/_problems/
 docs/
 bench/work/
+bench/results/reliability/

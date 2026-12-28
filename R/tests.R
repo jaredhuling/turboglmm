@@ -10,7 +10,9 @@
 #'     `"asymptotic"`, the reference distribution is F or t, which accounts for a small number of groups. After
 #'     [cluster_robust()], the robust covariance matrix is used.}
 #'   \item{`"lr"`}{Compares the likelihood with that of a fit under the hypothesis. Unlike the Wald test, it does not
-#'     depend on the scale on which the coefficients are expressed, and it remains well defined under separation.}
+#'     depend on the scale on which the coefficients are expressed, and it remains well defined under separation. The statistic divided by the number of
+#'     coefficients is compared with an F distribution whose denominator degrees of freedom are those of the Wald test, and with a chi-squared
+#'     distribution for `ddf = "asymptotic"`.}
 #'   \item{`"score"`}{Uses the derivative of the log likelihood at the fit under the hypothesis.}
 #'   \item{`"flip"`}{Compares the score with the values obtained by changing the signs of the contributions of whole clusters
 #'     at random. It does not require the variances and correlations in the model to be correct, only that the clusters are independent and that
@@ -22,10 +24,12 @@
 #'     number of groups. It requires two fits for each simulated data set.}
 #' }
 #' The choice matters most when there are few groups or when the model may be wrong. We simulated binary and Poisson responses with 8 to 40 groups of 10 observations
-#' and tested effects that were zero at the 5% level. When the model was correct, Wald tests rejected in 3 to 8% of samples, score tests in 4 to 7%, and likelihood ratio tests in 5 to 10%.
+#' and tested effects that were zero at the 5% level. When the model was correct, Wald, score, and likelihood ratio tests rejected in at most 8, 7, and 6% of samples. With `ddf = "asymptotic"`,
+#' likelihood ratio tests rejected in up to 11%. Rates well below 5% occurred when few groups were treated or had events.
 #' Sign-flip tests rejected in 4 to 6%, except when only 2 of 8 groups were treated, in which case they rejected in fewer than 1% and thus had little power. When the
 #' Poisson model omitted a random slope and overdispersion, tests of a covariate that varied within groups rejected in 64 to 73% of samples with Wald tests, in 8 to 15% with
-#' cluster-robust standard errors, and in 4 to 7% with sign flips.
+#' cluster-robust standard errors, and in 4 to 7% with sign flips. The function [check_fit()] reports signs of such a problem, and [check_tests()] estimates
+#' the rejection rate for the design of a given data set.
 #'
 #' With `m` clusters the smallest possible p-value of the `"flip"` test is \eqn{2^{1-m}}{2^(1-m)}, so at least 6 clusters are needed for a
 #' p-value below 0.05.
@@ -36,7 +40,7 @@
 #' @param null Hypothesized value of each coefficient or combination.
 #' @param method The type of test; see Details.
 #' @param joint If `FALSE`, a separate test is computed for each term or for each row of `contrast`.
-#' @param ddf Degrees of freedom for the Wald test, as in [summary.turboglmm()].
+#' @param ddf Degrees of freedom for the Wald and likelihood ratio tests, as in [summary.turboglmm()].
 #' @param cluster For `"flip"`, the clusters, as in [cluster_robust()].
 #' @param nsim Number of sign changes or simulated data sets. If there are few clusters, all sign changes are used.
 #' @param cores Number of processes for the bootstrap (forking; not on Windows).
@@ -63,10 +67,11 @@ test_effects <- function(object, terms = NULL, contrast = NULL, null = 0, method
     stopifnot(inherits(object, "turboglmm")); method <- match.arg(method); ddf <- match.arg(ddf, ddf_choices)
     if (isTRUE(object$corrected) && method != "wald") stop("after correct_laplace() only method = \"wald\" is available", call. = FALSE)
     h <- hypotheses_of(object, terms, contrast, null, joint)
+    nu <- if (method == "lr") { if (ddf == "kenward-roger") stop("ddf = \"kenward-roger\" is available only for Wald tests", call. = FALSE); vapply(h, function(k) denominator_df(object, k, ddf), 0) }
     if (method != "wald") { no_survey(object, sprintf("method = \"%s\"", method)); object <- refit_ml(object) }
     if (method == "flip") { no_iterative(object, "method = \"flip\""); cl <- cluster_ids(object, cluster) }
-    out <- lapply(h, function(k) switch(method, wald = wald_test(object, k, ddf, all(vapply(h, function(z) nrow(z$L) == 1L, TRUE))), lr = lr_test(object, k), score = score_test(object, k),
-        flip = with_seed(seed, flip_test(object, k, cl, nsim)), bootstrap = with_seed(seed, boot_test(object, k, nsim, cores))))
+    out <- lapply(seq_along(h), function(i) { k <- h[[i]]; switch(method, wald = wald_test(object, k, ddf, all(vapply(h, function(z) nrow(z$L) == 1L, TRUE))), lr = lr_test(object, k, nu[i]), score = score_test(object, k),
+        flip = with_seed(seed, flip_test(object, k, cl, nsim)), bootstrap = with_seed(seed, boot_test(object, k, nsim, cores))) })
     tab <- do.call(rbind, out); rownames(tab) <- make.unique(names(h))
     structure(tab, method = switch(method, wald = paste0("Wald test", if (!is.null(object$survey)) " with design-based standard errors" else if (!is.null(object$robust)) " with cluster-robust standard errors"), lr = "Likelihood ratio test", score = "Score test",
                                    flip = sprintf("Sign-flip score test, %d clusters (%s)", cl$m, cl$label), bootstrap = sprintf("Likelihood ratio test with parametric bootstrap, %d samples", nsim)),
@@ -137,10 +142,13 @@ constraint_basis <- function(L) { # basis of {b: L b = 0}; the other columns whe
     p <- ncol(L); q <- nrow(L); if (all(rowSums(L != 0) == 1L)) return(diag(p)[, colSums(L != 0) == 0, drop = FALSE])
     qr.Q(qr(t(L)), complete = TRUE)[, -seq_len(q), drop = FALSE]
 }
-lr_test <- function(object, h) {
+# The statistic divided by q is compared with an F distribution whose denominator degrees of freedom are those of the Wald test, since the
+# chi-squared distribution yields too many false positives with few groups.
+lr_test <- function(object, h, nu) {
     f <- restricted_fit(object, h); x <- max(0, 2 * (object$loglik - f$loglik)); q <- nrow(h$L)
-    data.frame(statistic = x, df = q, p.value = stats::pchisq(x, q, lower.tail = FALSE))
+    data.frame(statistic = x, df1 = q, df2 = nu, p.value = if (is.finite(nu)) stats::pf(x / q, q, nu, lower.tail = FALSE) else stats::pchisq(x, q, lower.tail = FALSE))
 }
+denominator_df <- function(object, h, ddf) { if (ddf == "asymptotic") return(Inf); V <- vcov_ddf(object, ddf); f_df(object, h$L, sandwich(compact(h$L), V), ddf) }
 # The restricted fit as a point in the internal parameters of the full model.
 restricted_point <- function(object, h) {
     if (object$family$family == "cumulative") stop("this test is not available for ordinal models; use method = \"lr\" or \"wald\"", call. = FALSE)

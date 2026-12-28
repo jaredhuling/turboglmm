@@ -57,6 +57,7 @@ reference:
 - title: Tests and intervals
   contents:
   - test_effects
+  - check_tests
   - test_random
   - anova.turboglmm
   - confint.turboglmm

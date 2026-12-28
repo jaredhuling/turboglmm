@@ -27,16 +27,20 @@ one <- function(j, i) {
     s <- coef(summary(m)); robust <- quiet(cluster_robust(m, d$id), NULL, "robust")
     lr <- quiet(test_effects(m, "x", method = "lr"), NULL, "lr")
     # the improvement of the likelihood by a random slope that the model does not contain
-    slope <- if (z$fitted_slope || z$crossed > 0) NA else value(2 * (logLik(turboglmm(y ~ x + (1 + x | id), d, fam, nAGQ = m$nAGQ)) - logLik(m)), "slope")
+    v <- quiet(turboglmm:::varying_effects(m), NULL, "slope"); slope <- if (is.null(v) || !v$tested) NA else max(v$statistics$statistic, na.rm = TRUE)
+    message <- length(quiet(turboglmm:::tests_note(m), NULL, "message")) > 0L; row <- quiet(turboglmm:::test_rows(m), NULL, "rows"); row <- if (length(row)) row[[1L]][[1L]] else "none"
+    # the test in the model that the messages recommend: a random slope if the effect varies, the negative binomial distribution for overdispersed counts
+    over <- is.finite(z$size) && z$family == "poisson"; varies <- z$effect == "within" && z$slope > 0 && !z$fitted_slope
+    better <- if (z$effect == "within" && (over || varies)) value(coef(summary(turboglmm(if (varies) update(f, . ~ . - (1 | id) + (1 + x | id)) else f, d, if (over) "nbinom2" else fam)))["x", 5], "better") else NA
     group <- tapply(d$y, d$id, sum); arm <- if (z$effect == "between") tapply(d$y, d$x, sum) else sum(d$y)
     w <- if (z$effect == "between") tapply(d$x, d$id, length) else tapply(d$x, d$id, function(x) sum((x - mean(x))^2)) # information about the coefficient from each group, without regard to the random effects
     with_events <- if (z$effect == "between") min(tapply(group > 0, tapply(d$x, d$id, `[`, 1L), sum)) else sum(group > 0)
     if (z$effect == "between") { arm_of <- tapply(d$x, d$id, `[`, 1L); w <- w / tapply(w, arm_of, sum)[as.character(arm_of)] } else w <- w / sum(w) # share within the arm
     approx <- if (m$nAGQ == 1L) value(max(abs(check_laplace(m)$change.in.se), na.rm = TRUE), "laplace") else NA
-    data.frame(design = j, set = i, estimate = s["x", 1], se = s["x", 2], df = s["x", 3], wald = s["x", 5], lr_statistic = if (is.null(lr)) NA else lr$statistic, lr = if (is.null(lr)) NA else lr$p.value,
+    data.frame(design = j, set = i, estimate = s["x", 1], se = s["x", 2], df = s["x", 3], wald = s["x", 5], lr_statistic = if (is.null(lr)) NA else lr$statistic, lr = if (is.null(lr)) NA else lr$p.value, lr_chisq = if (is.null(lr)) NA else pchisq(lr$statistic, lr$df1, lower.tail = FALSE),
         score = value(test_effects(m, "x", method = "score")$p.value, "score"), flip = value(test_effects(m, "x", method = "flip", cluster = d$id, nsim = 999)$p.value, "flip"), robust = if (is.null(robust)) NA else value(test_effects(robust, "x")$p.value, "robust"),
         bootstrap = if (boot > 0) value(test_effects(m, "x", method = "bootstrap", nsim = boot, seed = i)$p.value, "bootstrap") else NA,
-        robust_se = if (is.null(robust)) NA else sqrt(vcov(robust)["x", "x"]), slope_statistic = slope, pearson = value(mean(residuals(m, "pearson")^2), "pearson"), sd_id = sqrt(m$Sigma[["id"]][1]), singular = any(m$singular), nAGQ = m$nAGQ,
+        message = message, row = row, better = better, robust_se = if (is.null(robust)) NA else sqrt(vcov(robust)["x", "x"]), slope_statistic = slope, pearson = value(mean(residuals(m, "pearson")^2), "pearson"), sd_id = sqrt(m$Sigma[["id"]][1]), singular = any(m$singular), nAGQ = m$nAGQ,
         converged = isTRUE(m$fit$converged), penalized = isTRUE(m$spec$prior$soft), rows = nrow(d), groups = nlevels(d$id), events = min(arm), empty_groups = mean(group == 0), groups_with_events = with_events, largest_share = max(w), laplace = approx, errors = paste(errors, collapse = " | "))
 }
 for (j in which) {

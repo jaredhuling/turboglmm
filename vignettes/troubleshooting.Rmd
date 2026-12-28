@@ -13,19 +13,20 @@ library(turboglmm)
 turboglmm_threads(1)
 ```
 
-A mixed model can be difficult to fit because the data contain little information about some part of it. The function `check_fit()` examines a fitted model for the most common conditions and describes each in words. This vignette explains what these conditions mean, whether the results can still be used, and what can be done.
+After a mixed model has been fitted, two questions arise if there is a message or an unusual estimate: whether the results can be used, and what should be changed. The function `check_fit()` examines a fitted model for common conditions, such as a variance that is estimated as zero or a category in which every subject has the outcome, and describes each in words. This vignette explains the conditions with small examples and shows a remedy for each.
 
 | Message or finding | Can the results be used? | Section |
-|:--|:--|:--|
+|:----------------------------------|:------------------------------------------|:------------------------|
 | A variance is estimated as zero | Yes | [Variances of zero](#variances-of-zero) |
-| Separation; estimates are infinite | Yes, with care | [Separation](#separation) |
-| Overdispersion | Not the standard errors | [Overdispersion](#overdispersion) |
-| A grouping factor has only a few levels | Yes, but the variance is imprecise | [Few groups](#few-groups) |
+| Separation; estimates are infinite | Yes, except for the Wald test of the affected coefficient | [Separation](#separation) |
+| Overdispersion | The coefficients can be used, but the standard errors are too small | [Overdispersion](#overdispersion) |
+| A p-value may be too small | The coefficient can be used, but this p-value should not be reported | [Doubtful p-values](#doubtful-p-values) |
+| A grouping factor has only a few levels | Yes, but the variance between groups is imprecise | [Few groups](#few-groups) |
 | The fit did not meet the convergence criterion | No | [Convergence](#convergence) |
-| One group determines an estimate | Depends on the reason | [Dependence on a single group](#dependence-on-a-single-group) |
-| A standard deviation is at its upper limit | Not this part of the model | [Zero inflation](#zero-inflation-that-the-data-do-not-determine) |
-| Columns were dropped | Yes | [Redundant covariates](#redundant-covariates) |
-| The fit takes a long time | | [Long computing times](#long-computing-times) |
+| One group determines an estimate | Only if it is reported that the estimate changes substantially without this group | [Dependence on a single group](#dependence-on-a-single-group) |
+| A standard deviation is at its upper limit | Not the estimates of this standard deviation and of the zero-inflation probability | [Zero inflation](#zero-inflation-that-the-data-do-not-determine) |
+| Covariates were removed | Yes | [Redundant covariates](#redundant-covariates) |
+| The fit takes a long time | Not applicable | [Long computing times](#long-computing-times) |
 
 ## Variances of zero
 
@@ -88,7 +89,48 @@ rbind(poisson = summary(poisson_fit)$coefficients$cond["x", 1:2],
       "negative binomial" = summary(negative_binomial)$coefficients$cond["x", 1:2])
 ```
 
-The standard error from the Poisson model is too small by a substantial factor. For binomial counts, `betabinomial()` has the same purpose. Overdispersion can also result from a missing covariate or a missing random effect, which should be considered first.
+The standard error from the negative binomial model is `r sprintf("%.1f", summary(negative_binomial)$coefficients$cond["x", 2] / summary(poisson_fit)$coefficients$cond["x", 2])` times as large as that from the Poisson model. A confidence interval from the Poisson model would thus be much too short. For binomial counts, `betabinomial()` has the same purpose. Overdispersion can also result from a missing covariate or a missing random effect, which should be considered first.
+
+## Doubtful p-values
+
+The p-value of a coefficient depends on assumptions about the variation in the data, and one of them concerns the effects of covariates. A model with the term `(1 | clinic)` allows the average outcome to differ between clinics, and it assumes that the effect of each covariate is the same in all of them. If the effect of a covariate differs between clinics, the observations of a clinic provide less information about the average effect than the model assumes. The standard error is then too small, and so is the p-value.
+
+In the following data, a reminder letter was sent to half of the patients of each of 20 clinics. The response is the number of kept appointments. The letter has no effect on average, but it increases the number in some clinics and decreases it in others.
+
+```{r}
+set.seed(24)
+d <- data.frame(clinic = factor(rep(1:20, each = 30)), letter = rep(0:1, 300))
+effect <- rnorm(20, sd = 0.4)
+d$kept <- rpois(600, exp(1 + rnorm(20, sd = 0.3)[d$clinic] + effect[d$clinic] * d$letter))
+same_effect <- turboglmm(kept ~ letter + (1 | clinic), d, poisson)
+round(coef(summary(same_effect)), 4)
+check_fit(same_effect)
+```
+
+The last row reports the problem, and `summary()` prints a note with the same content below its table. To find it, `check_fit()` fits the model again with a random slope for the covariate and compares the likelihoods. The remedy is to include the random slope.
+
+```{r}
+own_effect <- turboglmm(kept ~ letter + (letter | clinic), d, poisson)
+round(coef(summary(own_effect)), 4)
+```
+
+The standard error is now larger, and it describes how precisely the average effect over clinics is known. If the random slope cannot be estimated, `test_effects(same_effect, "letter", method = "flip")` provides a test that does not need the assumption of a constant effect, although it cannot yield a p-value below 0.05 with fewer than 6 groups.
+
+Two further conditions are reported in the same row. Overdispersion also makes the p-values of covariates within groups too small, and the [previous section](#overdispersion) describes its treatment. With 12 or fewer groups, a note lists the effects that the model assumes to be constant. It does not state that a p-value is wrong. It appears because so few groups rarely show whether an effect varies, so that the decision about a random slope has to be based on knowledge about the subject.
+
+A message usually indicates a real problem, but its absence is no proof that a p-value is accurate. In [simulations](accuracy.html#messages) in which the omitted variation led to error rates above 10%, the message appeared in 98% of data sets with counts or Gamma responses and more than 12 groups. With binary responses and more than 12 groups it appeared in only 64%, because binary data contain less information about the variation of an effect. It appeared in 1% of data sets if the model was correct. If an effect may plausibly differ between groups, the random slope should be part of the model from the beginning.
+
+A different reason for an inaccurate p-value is a small number of groups or events, even if the model is correct. The function `check_tests()` simulates data from the fitted model with a coefficient of zero and reports how often the test in `summary()` rejects this true hypothesis.
+
+```{r}
+set.seed(6)
+d <- data.frame(clinic = factor(rep(1:8, each = 20)), treated = rep(0:1, each = 80))
+d$infection <- rbinom(160, 1, plogis(-2.5 + rnorm(8, sd = 0.7)[d$clinic]))
+rare <- turboglmm(infection ~ treated + (1 | clinic), d, binomial)
+check_tests(rare, nsim = 300)
+```
+
+A rate near 5% supports the p-value in `summary()`. If the rate is higher, the p-value tends to be too small. If it is lower, the test has less power than it could have, which is common for rare events. The simulations follow the fitted model, so they do not reveal the omission of a random slope.
 
 ## Few groups
 
@@ -112,9 +154,9 @@ For Gaussian responses with one observation at each position, a process with a v
 
 ## Convergence
 
-turboglmm accepts a fit when the predicted remaining improvement in the log likelihood is negligible, and it tries other starting values before it issues a warning. A warning therefore usually indicates that the model is too complex for the data. The estimates should not be used in this case.
+turboglmm accepts a fit when the predicted remaining improvement in the log likelihood is negligible, and it tries other starting values before it issues a warning. A warning therefore usually indicates that the model contains variances or correlations about which the data provide almost no information, for example a random slope when most groups have only two observations. The estimates should not be used in this case.
 
-The following steps resolve most cases.
+The following steps simplify the model in the order in which we recommend trying them.
 
 1. Examine the design. Each group needs several observations for a random slope, and a covariate that hardly varies within groups cannot have a random slope.
 2. Simplify the random effects. Remove correlations first, as in `(1 + x || id)`, then random slopes, beginning with the one that has the smallest variance.
@@ -137,9 +179,9 @@ A covariate that is a linear combination of others has no separate effect. It is
 
 A message with the expected time appears if a fit may take more than two minutes, which occurs mainly when two crossed grouping factors have many levels. The following settings shorten the computation.
 
-* `nAGQ = 1` omits the comparison with quadrature. This is reasonable during model building, and the final model can be fitted with the default.
+* For models with one grouping factor, `turboglmm()` compares the usual (Laplace) approximation of the likelihood with a more accurate one, adaptive quadrature. The argument `nAGQ = 1` omits this comparison, which is reasonable during model building. The final model can be fitted with the default.
 * `turboglmm_threads(4)` uses more processor cores, and this is worthwhile with more than about 100,000 rows.
-* `control = turboglmm_control(solver = "iterative")` requests the approximate method for crossed factors with thousands of levels. It is selected automatically for very large designs.
+* `control = turboglmm_control(solver = "iterative")` requests a faster computation for crossed factors with thousands of levels. Its results have a small random error, which `summary()` reports. It is selected automatically for very large designs, and the vignette on computing time describes it.
 * `control = turboglmm_control(hessian = FALSE)` omits the standard errors of the variance parameters and the check of convergence. It is intended for simulations.
 
 ## Dependence on a single group
@@ -169,3 +211,7 @@ If a result is surprising although `check_fit()` reports no problem, the followi
 * `simulate(fit, 5)` produces data from the model, which can be compared with the observed data.
 * `check_laplace(fit)` estimates the error of the Laplace approximation for models with crossed random effects.
 * `update(fit, nAGQ = 1)` permits a direct comparison with other packages, as the vignette "From lme4 or glmmTMB to turboglmm" describes.
+
+## Disclaimer
+
+Claude assisted with the writing of this vignette under the supervision of Jared Huling, who has reviewed all of the writing and work.

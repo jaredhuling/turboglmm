@@ -13,7 +13,7 @@ library(turboglmm)
 turboglmm_threads(1)
 ```
 
-A mixed model for a binary outcome yields a log odds ratio for a treatment, but most questions about a treatment concern its effect on the probability of the outcome in a population. The function `average_effects()` estimates this quantity. When the treatment was not randomized, the estimate is only as good as the model, because the model must account for all differences between treated and untreated patients. This vignette describes how weights that balance the treatment groups can be combined with a mixed model, when this is useful, and when it can be harmful.
+A mixed model for a binary outcome yields a log odds ratio for a treatment, but most questions about a treatment concern its effect on the probability of the outcome in a population. The function `average_effects()` estimates this quantity. When the treatment was not randomized, treated and untreated patients can also differ in other characteristics, and the estimate is biased if the model does not describe the effects of these characteristics correctly. Weights that balance the characteristics between the treatment groups can reduce this bias. This vignette describes how such weights are combined with a mixed model. It also shows a situation in which weights increase the bias, namely clinics that differ in unmeasured ways, and an adjustment for it.
 
 | Setting | Recommendation |
 |:--|:--|
@@ -54,7 +54,7 @@ fit <- turboglmm(recovered ~ treated + severity + (1 | clinic), observed, binomi
 average_effects(fit, "treated")
 ```
 
-Weights address this problem from a different direction. Each patient receives a weight such that, after weighting, the treated and the untreated patients have the same distribution of severity as the whole population. Inverse probability weights are the most common choice. We define them by a function of the data, for a reason that is explained below.
+Weights can remove this bias without a correct model for recovery. They require a model for the treatment instead. Each patient receives a weight such that, after weighting, the treated and the untreated patients have the same distribution of severity as the whole population. Inverse probability weights are the most common choice. We define them by a function of the data, for a reason that is explained below.
 
 ```{r}
 inverse_probability <- function(d) {
@@ -142,3 +142,7 @@ The estimate has a causal interpretation under conditions that the data cannot v
 * All confounders were measured and are included in the model or in the weights.
 * Each patient could have received either treatment. Very large weights and a small effective number of observations suggest that this is not the case for some patients.
 * The treatment of one patient does not affect the outcome of another. This may fail for vaccines, for example, or when clinicians who treat some patients differently also change how they care for others.
+
+## Disclaimer
+
+Claude assisted with the writing of this vignette under the supervision of Jared Huling, who has reviewed all of the writing and work.

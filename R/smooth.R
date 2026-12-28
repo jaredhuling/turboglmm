@@ -86,6 +86,17 @@ one_level <- function(group, data) { data <- as.data.frame(data); for (v in all.
 curve_columns <- function(part, X) { Z <- sweep(X[, part$cols, drop = FALSE], 2L, part$scale, "*"); colnames(Z) <- part$names; Z }
 curve_design <- function(t, newdata) curve_columns(t$curve, mgcv::PredictMat(t$curve$sm, by_factor(t$curve$sm, one_level(t$group, newdata))))
 is_curve <- function(t) !is.null(t$curve)
+# Starting values in which one of the functions without a penalty has a small variance and the others have a large one. There is one
+# maximum if the fixed effects contain these functions, as with the common curve in s(x) + s(x, id, bs = "fs").
+curve_starts <- function(M, theta) {
+    part <- integer(length(M$terms)); j <- 0L
+    for (i in which(vapply(M$terms, is_curve, TRUE))) part[i] <- j <- if (M$terms[[i]]$type == "homdiag") 0L else j + 1L
+    if (max(0L, part) < 2L) return(NULL)
+    Z <- do.call(cbind, lapply(M$terms[part > 0L], `[[`, "Z")); X <- M$ox$X
+    if (is.matrix(X) && ncol(X) && all(abs(stats::lm.fit(X, Z)$residuals) < 1e-6 * max(abs(Z)))) return(NULL)
+    grid <- expand.grid(small = seq_len(max(part)), large = c(4, 10))
+    lapply(seq_len(nrow(grid)), function(k) { for (i in which(part > 0L)) { at <- M$tstart[i] + seq_len(M$npar[i]); theta[at] <- theta[at] * if (part[i] == grid$small[k]) 0.03 else grid$large[k] }; theta })
+}
 
 # Bases, transformed designs, and random-effects terms for the smooths.
 build_smooths <- function(calls, frame, env) {

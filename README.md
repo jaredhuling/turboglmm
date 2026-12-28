@@ -14,7 +14,7 @@ The package is under development, and its interface may change.
 remotes::install_github("jaredhuling/turboglmm", build_vignettes = TRUE)
 ```
 
-**Contents:** [Example](#example) · [Models and inference](#models-and-inference) · [Defaults that differ from *lme4* and *glmmTMB*](#defaults-that-differ-from-lme4-and-glmmtmb) · [Computing time](#computing-time) · [Difficult data](#models-with-little-information-about-the-random-effects) · [Limitations](#limitations) · [References](#references)
+**Contents:** [Example](#example) · [Models and inference](#models-and-inference) · [Defaults that differ from *lme4* and *glmmTMB*](#defaults-that-differ-from-lme4-and-glmmtmb) · [Computing time](#computing-time) · [Zero inflation and dispersion](#random-effects-for-zero-inflation-and-dispersion) · [Limitations](#limitations) · [References](#references)
 
 ## Example
 
@@ -109,7 +109,7 @@ plot(risk) + ggplot2::labs(x = "Period", y = "Probability of disease")
 
 The estimated probability of disease decreases from 22% in the first period to 6% in the fourth. The ratio of these probabilities is 0.27, with a 95% confidence interval from 0.12 to 0.58. The vertical lines in the figure are 95% confidence intervals. Plots are *ggplot2* objects, and labels, themes, and layers can be added to them.
 
-The function `check_fit()` reports in words whether the fit converged and whether features of the data affect its interpretation.
+The function `check_fit()` states in words whether the search for the estimates converged. It also reports conditions that affect the interpretation, such as a variance that is estimated as zero, a category in which every animal or none has the outcome, or a p-value that may be too small.
 
 
 ``` r
@@ -125,6 +125,8 @@ check_fit(fit)
 #>   errors.
 #> [ok] overdispersion
 #>   The mean squared Pearson residual is 1.13.
+#> [ok] tests of coefficients
+#>   There is no sign that the effect of period varies between groups.
 ```
 
 The following vignettes provide further guidance.
@@ -153,7 +155,7 @@ The following vignettes provide further guidance.
 | Times to an event | Cox models for `Surv(time, status)` and `Surv(start, stop, status)` with random intercepts and slopes for one grouping factor, `strata()`, tied times, and weights, estimated by adaptive quadrature. Predictions and nested or crossed random effects are not available yet |
 | Nonlinear covariate effects | The smooth terms `s()` and `t2()` of *mgcv*, including one random curve for each group, as in `s(x) + s(x, id, bs = "fs")`, with thousands of groups |
 | Estimation | Maximum likelihood or REML, which is the default for Gaussian models, with the Laplace approximation, adaptive Gauss-Hermite quadrature for one grouping factor, or a second-order correction for crossed factors (`correct_laplace()`) |
-| Tests of terms and contrasts | `test_effects()`: Wald tests with small-sample degrees of freedom (Satterthwaite or Kenward-Roger for Gaussian models, between-within for others), likelihood ratio, score, and parametric bootstrap tests, and a sign-flip score test that does not require the variances and correlations to be correct |
+| Tests of terms and contrasts | `test_effects()`: Wald tests with small-sample degrees of freedom (Satterthwaite or Kenward-Roger for Gaussian models, between-within for others), likelihood ratio, score, and parametric bootstrap tests, and a sign-flip score test that does not require the variances and correlations to be correct. `check_fit()` and `check_tests()` examine whether the p-values are reliable |
 | Effect sizes | `average_effects()`: risk differences, risk ratios, odds ratios, and slopes for a population, with standard errors |
 | Treatments that were not randomized | `average_effects()` with `balancing_weights`, an augmented inverse probability weighted (AIPW) estimator, which requires that either the model or the weights are correct and adjusts for unmeasured differences between clusters when treatment varies within them |
 | Survey data | `svyglmm()`: sampling weights at each stage of a design from `survey::svydesign()`, for nested random intercepts and slopes, with standard errors that use the strata and the primary sampling units |
@@ -214,9 +216,9 @@ Models with smooth terms can also be fitted with *mgcv*. The following times are
 
 The function `bam()` is preferable when there are few groups, and *turboglmm* requires less time when there are many. The documentation of *mgcv* notes that `gam()` does not exploit the sparsity of random effects, which is a likely reason for this pattern. In addition, *mgcv* provides many types of smooths that are not available here.
 
-## Models with little information about the random effects
+## Random effects for zero inflation and dispersion
 
-Random effects in a zero-inflation or dispersion model can be difficult to estimate, particularly when groups are small or contain mostly zeros. In these cases the Laplace approximation can be inaccurate, and software may report no likelihood or an estimate far from the maximum. We simulated 400 data sets of this type, of which 398 had enough nonzero responses to be used, and evaluated the exact log likelihood at the estimates of *turboglmm* and *glmmTMB*. The table shows for how many of the 398 data sets it was more than 0.1 below the highest value that was found. With a difference of 0.1, an estimate can deviate by up to about half a standard error.
+A random effect in the zero-inflation model describes how the probability of an additional zero varies between groups. It is difficult to estimate, particularly when groups are small or contain mostly zeros, because each group then provides almost no information about its own probability. The same applies to random effects in the model for the dispersion. In these cases the Laplace approximation can be inaccurate, and software may report no likelihood or an estimate far from the maximum. We simulated 400 data sets of this type, of which 398 had enough nonzero responses to be used, and evaluated the exact log likelihood at the estimates of *turboglmm* and *glmmTMB*. The table shows for how many of the 398 data sets it was more than 0.1 below the highest value that was found. With a difference of 0.1, an estimate can deviate by up to about half a standard error.
 
 
 
@@ -228,13 +230,13 @@ Random effects in a zero-inflation or dispersion model can be difficult to estim
 
 
 
-With the Laplace approximation the two packages are similar, and most of the improvement is due to the quadrature that *turboglmm* uses by default for these models. The settings were chosen to be difficult, and we expect smaller differences for data that are more informative. Quadrature requires more time, so that *turboglmm* can be slower than *glmmTMB*. About 95% of the fits required less than 3 seconds, and the longest one 16 seconds. The vignette on [robustness, convergence, and accuracy](https://jaredhuling.org/turboglmm/articles/accuracy.html) contains further comparisons, including those in which *turboglmm* did not attain the maximum.
+With the Laplace approximation the two packages are similar, and most of the improvement is due to the quadrature that *turboglmm* uses by default for these models. The settings were chosen to be difficult, and we expect smaller differences for data that are more informative. Quadrature requires more time, so that *turboglmm* can be slower than *glmmTMB*. About 95% of the fits required less than 3 seconds, and the longest one 16 seconds. The vignette on [robustness, convergence, and accuracy](https://jaredhuling.org/turboglmm/articles/accuracy.html) reports how often each package attained the maximum for other types of models, and it includes the data sets in which *turboglmm* did not attain it.
 
 ## Limitations
 
 * With several grouping factors, inference relies on the Laplace approximation, which can underestimate the variances for binary data with few observations per level. The function `check_laplace()` estimates the size of this effect for a given model, and `correct_laplace()` reduces the bias.
-* Some models with several grouping factors and random effects for zero inflation cannot be fitted reliably. A warning is given in this case.
-* With a few dozen binary observations, the likelihood can have several maxima, and the highest one is not always found.
+* If a model has several grouping factors and also random effects for zero inflation, the fit can be slow or end with a warning that the search did not converge. Its estimates should then not be used. A model with a constant or a covariate in `ziformula` in place of the random effect is easier to estimate.
+* In small data sets, for example with 40 binary observations, the likelihood can have several maxima, and the highest one is not always found. It was missed in 4 of 996 simulated data sets with 40 to 500 binary or count observations, which are described in the vignette on accuracy.
 * The computing time of a process in time or space increases with the cube of the number of positions in a group. Repeated measures with many groups are fast, while a single spatial field with a few thousand locations takes minutes.
 * For very large crossed designs, estimates have a small Monte Carlo error. It is usually below 1% of the standard error of each estimate, and `summary()` reports it.
 

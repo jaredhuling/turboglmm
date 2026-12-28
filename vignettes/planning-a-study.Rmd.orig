@@ -319,3 +319,7 @@ For Gaussian outcomes with a small intraclass correlation and few groups, the si
 | Required sample size | `power(plan, find = "groups")` or `power(plan, find = "per_group")` |
 | Largest acceptable correlation | `power(plan, find = "icc")` |
 | Precision as the target | `power(plan, find = "groups", width = )` |
+
+## Disclaimer
+
+Claude assisted with the writing of this vignette under the supervision of Jared Huling, who has reviewed all of the writing and work.
