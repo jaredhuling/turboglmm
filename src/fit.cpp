@@ -645,8 +645,9 @@ List engine_fit_cpp(SEXP ptr, Vec theta_aux, Vec beta, Vec prec, bool reml, bool
     }
     if (!std::isfinite(r.f)) return List::create(Named("ok") = false, Named("reason") = "no finite starting value");
     if (!direct) { pl = Polish(); pl.x = x; pl.f = r.f; pl.g = r.g; pl.decrement = r.decrement; pl.ok = r.ok; }
-    if (!direct && hessian && E.P.soft > 0 && E.P.Xs.on && !E.has_beta_hessian()) { // the Hessian of the penalty is expensive; see soft_hessian()
-        const double c = E.P.soft; E.P.soft = 0; if (E.has_beta_hessian()) fd_hessian(E, x, diff_scale(H, x), pl.H); E.P.soft = c; E.objective(x, &pl.g, 1e-16); pl.mineig = 1;
+    const auto closed_without_penalty = [&]() { const double c = E.P.soft; E.P.soft = 0; const bool yes = E.has_beta_hessian(); E.P.soft = c; return yes; }; // not with several grouping factors
+    if (!direct && hessian && E.P.soft > 0 && E.P.Xs.on && !E.has_beta_hessian() && closed_without_penalty()) { // the Hessian of the penalty is expensive; see soft_hessian()
+        const double c = E.P.soft; E.P.soft = 0; fd_hessian(E, x, diff_scale(H, x), pl.H); E.P.soft = c; E.objective(x, &pl.g, 1e-16); pl.mineig = 1;
     } else if (!direct && (hessian || E.iterative)) {
         pl = E.iterative ? polish_estimated(E, x, 30 * diff_scale(H, x), tol, newton_maxit, verbose, mc) : polish(E, x, diff_scale(H, x), tol, newton_maxit);
         if (!std::isfinite(pl.f)) { pl.x = x; pl.f = r.f; pl.g = r.g; pl.decrement = r.decrement; pl.ok = false; }
@@ -779,7 +780,7 @@ Mat engine_scores_cpp(SEXP ptr, Vec psi, Vec node, Vec lweight, Rcpp::IntegerVec
     Mat G;
     if (node.size() > 1 || E.P.cw.size()) {
         if (E.F != 1) Rcpp::stop("quadrature needs one grouping factor");
-        const UseQuadrature q(E, node, lweight); Vec g; Mat L; if (E.P.fs.multi) E.agq_frozen(psi, &g, &L); else E.agq(psi, &g, &L);
+        const UseQuadrature q(E, node, lweight); Vec g; Mat L; const double value = E.P.fs.multi ? E.agq_frozen(psi, &g, &L) : E.agq(psi, &g, &L); if (!std::isfinite(value)) Rcpp::stop("the likelihood could not be evaluated at these parameter values");
         G = Mat::Zero(L.rows(), m); for (Index j = 0; j < E.m0; ++j) G.col(cl[E.ptr0[j] / E.P.nrow]) += L.col(j);
     } else G = E.cluster_parts(psi, cl.data(), m);
     const Vec& z = E.zrow; const Vec* a = E.arow; const int p = E.P.p, nd = E.nd(), ns = E.ns(), nz = E.nz(), nc = E.nc(), o = p + E.P.ntheta;

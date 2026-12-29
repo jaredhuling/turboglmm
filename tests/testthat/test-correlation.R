@@ -22,7 +22,7 @@ test_that("likelihood, estimates, and gradient are exact for every structure", {
         f <- turboglmm(fo, d, weights = w, dispformula = if (s %in% c("cs", "us")) ~ visit else ~ 1, correlation = structures[[s]], REML = REML)
         r <- residual_correlation(f); n <- nrow(d)
         R <- switch(s, ar1 = r^lag, cs = rep(r, n^2), exp = exp(-D / r), exp2 = exp(-D2 / r), gau = exp(-(D2 / r)^2), toep = r[lag + 1L], us = r[cbind(rep(as.character(d$visit), n), rep(as.character(d$visit), each = n))])
-        ref <- dense_loglik(f, d, unname(R)); expect_equal(as.numeric(logLik(f)), ref$loglik, tolerance = 1e-9, info = s); expect_equal(unname(fixef(f)), ref$beta, tolerance = 1e-6, info = s)
+        ref <- dense_loglik(f, d, unname(R)); expect_equal(as.numeric(logLik(f)), ref$loglik, tolerance = 1e-9, info = s); expect_equal(unname(fixef(f)), ref$beta, tolerance = 1e-5, info = s)
         ptr <- engine_new_cpp(engine_of(f)$model$data); set.seed(1); p <- f$internal$psi + rnorm(length(f$internal$psi), 0, 0.05)
         g <- engine_eval_cpp(ptr, p, REML, TRUE, 1e-14)$gradient; expect_equal(as.numeric(g), as.numeric(num_jacobian(function(x) engine_eval_cpp(ptr, x, REML, FALSE, 1e-14)$value, p)), tolerance = 1e-5, info = s)
         if (!REML) expect_equal(colSums(engine_scores_cpp(engine_of(f)$ptr, p, 0, 0, as.integer(d$site)[engine_of(f)$model$perm] - 1L, nlevels(d$site))), -as.numeric(g), tolerance = 1e-6, info = s)

@@ -31,7 +31,8 @@ List cox_fit_cpp(List data, List rule, Eigen::VectorXd beta, Eigen::VectorXd the
         } else { sx = Vec::Zero(P); sa = M.d.count.cwiseQuotient(D.d_alpha.cwiseMax(1e-300)).array().log(); dec = D.g_alpha.dot(sa); } // the step of the EM algorithm for the jumps
         left = std::fabs(dec); if (ok && left < (it < 10 ? 1e-14 : it < 30 ? 1e-10 : 1e-7)) { converged = true; break; }
         double h = 1, most = 0; for (Index c = p; c < P; ++c) most = std::max(most, std::fabs(sx[c])); if (most > 1) h = 1 / most; // the elements of L change by at most 1
-        double value; for (;;) { value = M.evaluate(beta + h * sx.head(p), theta + h * sx.tail(q), alpha + h * sa); if ((std::isfinite(value) && (value >= ll - 1e-10 * (1 + std::fabs(ll)))) || h < 1e-10) break; h /= 2; }
+        const double slack = positive && left < 1e-2 ? 1e-2 : 1e-10 * (1 + std::fabs(ll)); // the gradient is that of the exact likelihood, so that close to the maximum the value can decrease by the error of the quadrature
+        double value; for (;;) { value = M.evaluate(beta + h * sx.head(p), theta + h * sx.tail(q), alpha + h * sa); if ((std::isfinite(value) && value >= ll - slack) || h < 1e-10) break; h /= 2; }
         if (h < 1e-10) { M.evaluate(beta, theta, alpha); converged = ok && left < 1e-7; break; }
         beta += h * sx.head(p); theta += h * sx.tail(q); alpha += h * sa; ll = value;
         checkUserInterrupt();
@@ -54,4 +55,45 @@ List cox_moments_cpp(List data, List rule, Eigen::VectorXd beta, Eigen::VectorXd
     CoxModel M = cox_model(data, rule); M.evaluate(beta, theta, alpha); const Index G = M.d.groups(), r = M.d.Z.cols(); Mat mean(r, G), cov(r * r, G);
     for (Index i = 0; i < G; ++i) { const Vec w = M.W.row(i); mean.col(i) = M.U[i] * w; const Mat c = M.U[i].colwise() - Vec(mean.col(i)); const Mat V = c * w.asDiagonal() * c.transpose(); cov.col(i) = Eigen::Map<const Vec>(V.data(), r * r); }
     return List::create(_["mean"] = mean, _["cov"] = cov, _["exposure"] = M.H, _["risk"] = M.m);
+}
+
+// The restricted log likelihood at given elements theta of L: the maximum of the log likelihood over beta and alpha minus half of the log determinant of their
+// information (relative to the event counts), and its gradient. Along the curve of the maxima, d(beta, alpha)/d theta = -I^{-1} I_{., theta}, so the
+// derivative of the determinant is a central difference without further iterations. `variance` is the inverse information of beta for this theta.
+// [[Rcpp::export]]
+List cox_restricted_cpp(List data, List rule, Eigen::VectorXd beta, Eigen::VectorXd theta, Eigen::VectorXd alpha, int maxit, int limit, bool gradient) {
+    CoxModel M = cox_model(data, rule); CoxDerivatives D; const Index p = M.p(), q = M.q(); double ll = M.evaluate(beta, theta, alpha); int products = 0, it = 0; bool converged = false; Mat B, S; Vec a0, g; const double none = R_NegInf;
+    const List failed = List::create(_["value"] = none, _["converged"] = false); if (!std::isfinite(ll)) return failed;
+    for (; it < maxit; ++it) {
+        M.derivatives(D); bool ok = eliminate(M, D, B, a0, S, g, products); Vec sx = Vec::Zero(p), sa; double dec;
+        if (ok) { if (p) { Eigen::LDLT<Mat> c(S.topLeftCorner(p, p)); if (c.info() != Eigen::Success) return failed; sx = c.solve(g.head(p)); } sa = a0; if (p) sa -= B.leftCols(p) * sx; dec = D.g_alpha.dot(sa) + (p ? D.g_xi.head(p).dot(sx) : 0.0); }
+        if (ok && dec < -1e-8) { ok = false; sx.setZero(); } // with too few nodes, the curvature can be indefinite, and the step would decrease the likelihood
+        if (!ok) { sa = M.d.count.cwiseQuotient(D.d_alpha.cwiseMax(1e-300)).array().log(); dec = D.g_alpha.dot(sa); }
+        if (ok && std::fabs(dec) < (it < 10 ? 1e-16 : it < 30 ? 1e-12 : 1e-8)) { converged = true; break; }
+        const double slack = std::fabs(dec) < 1e-2 ? 1e-2 : 1e-10 * (1 + std::fabs(ll)); // the gradient is that of the exact likelihood, so that close to the maximum the value can decrease by the error of the quadrature
+        double h = 1, value; for (;;) { value = M.evaluate(beta + h * sx, theta, alpha + h * sa); if ((std::isfinite(value) && value >= ll - slack) || h < 1e-6) break; h /= 2; }
+        if (h < 1e-6) { M.evaluate(beta, theta, alpha); converged = ok && std::fabs(dec) < 1e-8; break; }
+        beta += h * sx; alpha += h * sa; ll = value; checkUserInterrupt();
+    }
+    if (!converged) return failed;
+    auto determinant = [&](const CoxDerivatives& D1, const Mat& S1) { double v = M.log_det_alpha(D1.d_alpha, limit); if (p) { Eigen::LLT<Mat> c(S1.topLeftCorner(p, p)); if (c.info() != Eigen::Success) return -std::numeric_limits<double>::infinity(); v += 2 * c.matrixLLT().diagonal().array().log().sum(); } return v; };
+    const double ld = determinant(D, S); if (!std::isfinite(ld)) { List out = clone(failed); out["too_large"] = std::isnan(ld); return out; }
+    Mat V(p, p), slope(p, q); if (p) { Eigen::LLT<Mat> c(S.topLeftCorner(p, p)); V = c.solve(Mat::Identity(p, p)); slope = -c.solve(S.topRightCorner(p, q)); }
+    Mat info = S.bottomRightCorner(q, q); if (p) { info += S.bottomLeftCorner(q, p) * slope; info = (0.5 * (info + info.transpose())).eval(); } // information for theta in the maximized likelihood
+    Vec grad = Vec::Zero(q), half = Vec::Zero(q); // `half` is the gradient of half of the log determinant
+    if (gradient) {
+        const Vec g0 = g.tail(q); const Mat Ba = B; const double h = 1e-4;
+        for (Index j = 0; j < q; ++j) {
+            Vec db = slope.col(j), da = -Ba.col(p + j); if (p) da -= Ba.leftCols(p) * db; double v[2]; CoxDerivatives D1; Mat B1, S1; Vec a1, g1;
+            for (int s = 0; s < 2; ++s) { const double e = s ? h : -h; Vec t = theta; t[j] += e; if (!std::isfinite(M.evaluate(beta + e * db, t, alpha + e * da))) return failed; M.derivatives(D1); if (!eliminate(M, D1, B1, a1, S1, g1, products)) return failed; v[s] = determinant(D1, S1); }
+            half[j] = 0.5 * (v[1] - v[0]) / (2 * h); grad[j] = g0[j] - half[j];
+        }
+    }
+    return List::create(_["value"] = ll - 0.5 * ld, _["loglik"] = ll, _["gradient"] = grad, _["half"] = half, _["information"] = info, _["beta"] = beta, _["alpha"] = alpha, _["variance"] = V, _["slope"] = slope, _["converged"] = true, _["iterations"] = it, _["products"] = products);
+}
+
+// Log determinant of the information for alpha relative to the event counts, for comparisons with the matrix itself.
+// [[Rcpp::export]]
+double cox_log_det_cpp(List data, List rule, Eigen::VectorXd beta, Eigen::VectorXd theta, Eigen::VectorXd alpha, int limit) {
+    CoxModel M = cox_model(data, rule); CoxDerivatives D; M.evaluate(beta, theta, alpha); M.derivatives(D); return M.log_det_alpha(D.d_alpha, limit);
 }

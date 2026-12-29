@@ -1,0 +1,144 @@
+---
+title: "Ordinal outcomes"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Ordinal outcomes}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.path = "ordinal-figs/", fig.cap = "", fig.width = 6.2, fig.height = 3.8, dpi = 220, out.width = "100%", dev = "ragg_png")
+library(turboglmm); options(width = 90)
+f2 <- function(x) formatC(x, digits = 2, format = "f"); pct <- function(x) paste0(round(100 * x), "%")
+```
+
+*turboglmm* fits cumulative models, such as the proportional odds model, to outcomes with ordered categories. They are specified with `family = cumulative()`, and the formula, the random effects, and the functions for tests and predictions are the same as for other response distributions. This article fits a cumulative logit model to repeated ratings by the same people, reports the results as the probability of each rating, and examines the proportional odds assumption.
+
+## Ratings of soup samples
+
+The data frame `soup` in the [*ordinal*](https://CRAN.R-project.org/package=ordinal) package is from a tasting study with 185 respondents. The respondents were first familiarized with a reference product. Each of them then rated 9 or 10 samples, some of the reference product and some of a test product, without being told which was which. The six ratings are
+
+| Rating | Answer of the respondent |
+|:-:|:--|
+| 1 | Reference product, sure |
+| 2 | Reference product, not sure |
+| 3 | Reference product, a guess |
+| 4 | Not the reference product, a guess |
+| 5 | Not the reference product, not sure |
+| 6 | Not the reference product, sure |
+
+If the respondents can recognize the products, samples of the test product receive higher ratings.
+
+```{r}
+soup <- ordinal::soup
+observed <- prop.table(table(soup$PROD, soup$SURENESS), margin = 1)
+round(observed, 2)
+```
+
+Rating 6 was given to `r pct(observed["Test", "6"])` of the test samples and to `r pct(observed["Ref", "6"])` of the reference samples. The ratings of one respondent are not independent, however, because some people tend to choose high ratings for any sample. People can also differ in their ability to distinguish the products.
+
+## The cumulative logit model
+
+```{r, include = FALSE}
+fit <- turboglmm(SURENESS ~ PROD + (1 + PROD | RESP), data = soup, family = cumulative())
+b <- fixef(fit)[["PRODTest"]]; s <- sqrt(fit$Sigma$RESP[2, 2]); ci <- confint(fit, "PRODTest")
+```
+
+Let $Y_{ij}$ be the rating of sample $j$ by respondent $i$, and let $x_{ij}$ equal 1 for the test product and 0 for the reference product. The model is
+
+$$\log\frac{P(Y_{ij} > k)}{P(Y_{ij} \le k)} = (\beta + b_{1i})\,x_{ij} + b_{0i} - c_k, \qquad k = 1, \ldots, 5 .$$
+
+The thresholds $c_1 < \cdots < c_5$ describe how often each rating is used, and they do not depend on the product. The random effect $b_{0i}$ is the tendency of respondent $i$ to choose high ratings, and $b_{1i}$ is the deviation of this respondent's product effect from the average effect $\beta$. The two random effects have a bivariate normal distribution.
+
+```{r}
+fit <- turboglmm(SURENESS ~ PROD + (1 + PROD | RESP), data = soup, family = cumulative())
+summary(fit)
+```
+
+A positive coefficient means that higher ratings become more likely. For a respondent with the average product effect, the odds of a rating above any given category are $\exp(`r formatC(b, digits = 3, format = 'f')`) = `r f2(exp(b))`$ times as high for the test product as for the reference product (95% confidence interval `r f2(exp(ci[1]))` to `r f2(exp(ci[2]))`). This odds ratio is the same for each of the five thresholds, and the model is therefore also known as the proportional odds model.
+
+The respondents differ considerably. The log odds ratio has an estimated standard deviation of `r f2(s)` between respondents, compared with an average of `r f2(b)`. According to the estimated normal distribution, the effect would be negative for about `r pct(pnorm(-b / s))` of the people. A likelihood ratio test indicates that a model with the same product effect for all respondents does not describe the data as well:
+
+```{r}
+same_effect <- turboglmm(SURENESS ~ PROD + (1 | RESP), data = soup, family = cumulative())
+anova(same_effect, fit)
+```
+
+## Probabilities of the ratings
+
+An odds ratio does not show how often each rating is expected. The function `average_predictions()` returns the probability of each rating, averaged over the distribution of the random effects, so the probabilities refer to the population of respondents.
+
+```{r probabilities}
+probabilities <- average_predictions(fit, "PROD")
+plot(probabilities)
+```
+
+The differences between the products and their standard errors are obtained from `average_effects()`.
+
+```{r}
+average_effects(fit, "PROD")
+```
+
+```{r, include = FALSE}
+e <- as.data.frame(average_effects(fit, "PROD"))
+```
+
+The test product increases the probability of rating 6 by `r round(100 * e$estimate[6])` percentage points (95% confidence interval `r round(100 * e$conf.low[6])` to `r round(100 * e$conf.high[6])`), and each of the other ratings becomes less likely. The six differences add up to zero, because the probabilities of the ratings add up to one for each product.
+
+For single rows of the data, `predict(fit)` returns one column for each rating. These predictions use the estimated random effects of the respondent, and `predict(fit, newdata, marginal = TRUE)` averages over the random effects instead.
+
+## Assessment of the proportional odds assumption
+
+The model has one product effect for all thresholds. If the test product mainly changed how sure the respondents are, for example, a single odds ratio would not describe the ratings well. The predicted probabilities can first be compared with the observed proportions.
+
+```{r}
+predicted <- matrix(probabilities$estimate, nrow = 2, byrow = TRUE, dimnames = dimnames(observed))
+round(rbind(observed = observed["Ref", ], predicted = predicted["Ref", ]), 2)
+round(rbind(observed = observed["Test", ], predicted = predicted["Test", ]), 2)
+```
+
+```{r, include = FALSE}
+gap <- max(abs(observed - predicted))
+```
+
+The largest difference is `r f2(gap)`. A second check is to fit a logistic model to each of the five binary outcomes "rating above $k$". These models do not require the odds ratios to be equal, so their coefficients should be similar if the assumption is appropriate.
+
+```{r}
+thresholds <- sapply(1:5, function(k) {
+  binary <- turboglmm(as.integer(SURENESS) > k ~ PROD + (1 + PROD | RESP),
+                      data = soup, family = binomial)
+  coef(summary(binary))["PRODTest", c("Estimate", "Std. Error")]
+})
+colnames(thresholds) <- paste("above", 1:5)
+round(thresholds, 2)
+```
+
+The coefficients for the four upper thresholds lie between `r f2(min(thresholds[1, -1]))` and `r f2(max(thresholds[1, -1]))`, close to the common estimate of `r f2(b)`. The first coefficient, for a rating above 1, is smaller. It is also the least precise, because only `r pct(mean(soup$SURENESS == "1"))` of all ratings equal 1. Because the predicted probabilities differ from the observed proportions by at most `r f2(gap)`, the cumulative model seems adequate for these data.
+
+If the coefficients differ considerably, the separate logistic models can be reported for the thresholds that matter for the application. *turboglmm* does not fit cumulative models in which the effect of a covariate depends on the threshold. In the *ordinal* package, `clm()` allows such effects for data without random effects, and `clmm2()` allows them with one random intercept.
+
+## Comparison with the *ordinal* package
+
+The function `clmm()` in *ordinal* fits the same model with the Laplace approximation. With `nAGQ = 1`, which requests this approximation in *turboglmm*, the two packages return the same maximum.
+
+```{r}
+laplace <- update(fit, nAGQ = 1)
+clmm_fit <- ordinal::clmm(SURENESS ~ PROD + (1 + PROD | RESP), data = soup)
+c(turboglmm = as.numeric(logLik(laplace)), clmm = as.numeric(logLik(clmm_fit)))
+c(turboglmm = fixef(laplace)[["PRODTest"]], clmm = clmm_fit$beta[["PRODTest"]])
+```
+
+By default, *turboglmm* used adaptive quadrature with `r fit$nAGQ` points for these data, which approximates the likelihood more accurately. The log likelihood of the first model above is therefore `r f2(as.numeric(logLik(fit)))` instead of `r f2(as.numeric(logLik(laplace)))`.
+
+The names of two links require attention. In *turboglmm*, as in `MASS::polr()` and `ordinal::clm()`, `"cloglog"` refers to $P(Y \le k) = 1 - \exp\{-\exp(c_k - \eta)\}$. In version `r packageVersion("ordinal")` of *ordinal*, `clmm()` fits this model for `link = "loglog"`, and `link = "cloglog"` yields a different model. We found this by comparing `clmm()` with `clm()` for a variance close to zero, where the two functions should agree.
+
+## Options and limitations
+
+The available links are `"logit"`, `"probit"`, `"cloglog"`, and `"cauchit"`, as in `cumulative("probit")`. The formula can include nested and crossed random effects, smooth terms, and the correlation structures that are available for other response distributions. The response is usually an ordered factor. For an unordered factor, the order of its levels is used, so it should be checked before the model is fitted.
+
+REML estimation and zero inflation are not available for ordinal responses. Models for categories without an order, such as the choice between several products, are not available either.
+
+## Disclaimer
+
+Claude assisted with the writing of this vignette under the supervision of Jared Huling, who has reviewed all of the writing and work.

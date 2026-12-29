@@ -4,17 +4,17 @@ storage <- function(s) c(turboglmm_control(), sparse_x = s) # forces one kind of
 set.seed(31); n <- 1200
 ds <- data.frame(g = factor(rep(1:60, each = 20)), h = factor(sample(20, n, TRUE)), v = factor(sample(60, n, TRUE)), x = rnorm(n), tr = factor(sample(c("a", "b"), n, TRUE)), w = sample(1:3, n, TRUE))
 e <- 0.3 + 0.4 * ds$x + rnorm(60, 0, 0.4)[ds$v] + 0.3 * (ds$tr == "b") + rnorm(60, 0, 0.6)[ds$g]
-ds$b <- rbinom(n, 1, plogis(e)); ds$y <- e + rnorm(n); ds$k <- rpois(n, exp(e)); ds$p <- rgamma(n, 3, 3 / exp(e))
+ds$b <- rbinom(n, 1, plogis(e)); ds$y <- e + rnorm(n); ds$k <- rpois(n, exp(e)); ds$p <- rgamma(n, 3, 3 / exp(e)); ds$o <- rnbinom(n, mu = exp(e), size = exp(0.7 + 0.3 * ds$x)) # without overdispersion, the dispersion model has several maxima
 both <- function(...) lapply(c(FALSE, TRUE), function(s) quiet(turboglmm(..., control = storage(s))))
-expect_same <- function(f, tolerance = 1e-4) { # in standard errors; the convergence criterion allows differences of this size
+expect_same <- function(f, tolerance = 1e-4, ll = 1e-7) { # in standard errors; the convergence criterion allows differences of this size
     expect_identical(vapply(f, is_sparse_fit, TRUE), c(FALSE, TRUE)); a <- f[[1L]]; b <- f[[2L]]; ok <- !is.na(a$coefficients)
-    expect_identical(is.na(b$coefficients), !ok); expect_equal(b$loglik, a$loglik, tolerance = 1e-8)
+    expect_identical(is.na(b$coefficients), !ok); expect_equal(b$loglik, a$loglik, tolerance = ll)
     expect_lt(max(abs(a$coefficients - b$coefficients)[ok] / sqrt(diag(vcov(a)))), tolerance); expect_equal(sqrt(diag(vcov(b))), sqrt(diag(vcov(a))), tolerance = tolerance)
 }
 
 test_that("sparse and dense designs yield the same fits", {
     expect_same(both(y ~ x + v + (1 | g), ds)); expect_same(both(y ~ x + v + (1 + x | g) + (1 | h), ds, REML = FALSE)); expect_same(both(b ~ x + v + (1 | g), ds, binomial))
-    expect_same(both(b ~ x + v + (1 + x | g), ds, binomial, nAGQ = 1)); expect_same(both(b ~ x + v + (1 | g) + (1 | h), ds, binomial)); expect_same(both(k ~ x + v + (1 | g), ds, nbinom2, dispformula = ~ x))
+    expect_same(both(b ~ x + v + (1 + x | g), ds, binomial, nAGQ = 1)); expect_same(both(b ~ x + v + (1 | g) + (1 | h), ds, binomial)); expect_same(both(o ~ x + v + (1 | g), ds, nbinom2, dispformula = ~ x))
     expect_same(both(p ~ x + v + (1 | g), ds, Gamma("log"))); expect_same(both(k ~ x + v + (1 | g), ds, poisson, ziformula = ~ 1))
 })
 test_that("factors with many levels are stored as sparse matrices without a request", {
@@ -65,8 +65,12 @@ test_that("a sparse matrix can be a term of the formula", {
 })
 test_that("separation is handled with a sparse design", {
     set.seed(5); d <- data.frame(g = factor(sample(50, 2000, TRUE)), v = factor(sample(100, 2000, TRUE)), x = rnorm(2000)); d$y <- rbinom(2000, 1, plogis(-2 + 0.5 * d$x + rnorm(50, 0, 0.5)[d$g] + rnorm(100)[d$v]))
-    expect_true(any(tapply(d$y, d$v, sum) == 0)); f <- lapply(c(FALSE, TRUE), function(s) quiet(turboglmm(y ~ x + v + (1 | g), d, binomial, control = storage(s)))); expect_same(f)
+    expect_true(any(tapply(d$y, d$v, sum) == 0)); f <- lapply(c(FALSE, TRUE), function(s) quiet(turboglmm(y ~ x + v + (1 | g), d, binomial, control = storage(s)))); expect_same(f, ll = 1e-6) # the log likelihood is not stationary at the maximum of the penalized likelihood
     expect_true(f[[2L]]$spec$prior$soft); expect_lt(max(abs(f[[2L]]$coefficients)), 10); expect_message(turboglmm(y ~ x + v + (1 | g), d, binomial, control = storage(TRUE)), "separation")
+})
+test_that("standard errors are available after separation with crossed random effects", {
+    set.seed(6); d <- data.frame(g = factor(sample(50, 1500, TRUE)), h = factor(sample(20, 1500, TRUE)), v = factor(sample(60, 1500, TRUE)), x = rnorm(1500)); d$y <- rbinom(1500, 1, plogis(0.5 * d$x + rnorm(50, 0, 0.5)[d$g] + rnorm(20, 0, 0.5)[d$h])); d$y[d$v == "7"] <- 1
+    f <- lapply(c(FALSE, TRUE), function(s) quiet(turboglmm(y ~ x + v + (1 | g) + (1 | h), d, binomial, control = storage(s)))); expect_true(f[[2L]]$spec$prior$soft); expect_same(f, 1e-3, 1e-6); expect_true(all(is.finite(diag(vcov(f[[2L]])))))
 })
 test_that("the printed summary shows a limited number of coefficients", {
     f <- turboglmm(y ~ x + v + (1 | g), transform(ds, v = factor(rep_len(1:90, n)))); s <- summary(f); expect_equal(nrow(coef(s)), 91L)

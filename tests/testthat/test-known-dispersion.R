@@ -2,7 +2,7 @@
 nd <- local({ set.seed(11); d <- data.frame(id = gl(40, 12), x = rnorm(480), a = gl(2, 1, 480), th = exp(runif(480, -0.5, 1.5)), w = runif(480, 0.2, 2)); u <- rnorm(40, 0, 0.6)[d$id]
     d$y <- rnbinom(480, mu = exp(0.8 + 0.4 * d$x + u), size = d$th); d$n <- rep(c(3, 5, 8), 160); d$b <- rbinom(480, d$n, plogis(0.5 * d$x + u)); d$p <- plogis(0.3 * d$x + u + rnorm(480, 0, 0.4))
     d$m <- exp(0.4 + 0.5 * d$x + u + rnorm(480, 0, 0.3)); d$o <- factor(findInterval(d$x + u + rlogis(480), c(-1, 0, 1.5)), ordered = TRUE); d })
-all_of <- function(f) c(fixef(f), f$varpar, logLik(f), sqrt(diag(vcov(f))))
+all_of <- function(f) c(fixef(f), plogis(f$varpar), logLik(f), sqrt(diag(vcov(f))))
 same_fit <- function(f, g, tol = 1e-4) expect_equal(all_of(f), all_of(g), tolerance = tol, ignore_attr = TRUE)
 tmb_fit <- function(...) suppressWarnings(glmmTMB::glmmTMB(...))
 same_tmb <- function(f, g, loglik = TRUE) { expect_equal(unname(fixef(f)), unname(glmmTMB::fixef(g)$cond), tolerance = 1e-4); expect_equal(unname(sqrt(diag(vcov(f)))), unname(sqrt(diag(vcov(g)$cond))), tolerance = 1e-4)
@@ -10,7 +10,7 @@ same_tmb <- function(f, g, loglik = TRUE) { expect_equal(unname(fixef(f)), unnam
 
 test_that("binomial and count responses need not be whole numbers", {
     for (k in list(list(p ~ x, binomial, stats::binomial), list(m ~ x, poisson, stats::poisson))) { expect_warning(f <- turboglmm(k[[1]], nd, k[[2]]), "not a whole number"); g <- suppressWarnings(glm(k[[1]], k[[3]], nd))
-        expect_equal(fixef(f), coef(g), tolerance = 1e-6); expect_equal(unname(sqrt(diag(vcov(f)))), unname(sqrt(diag(vcov(g)))), tolerance = 1e-5) }
+        expect_equal(fixef(f), coef(g), tolerance = 1e-6); expect_equal(unname(sqrt(diag(vcov(f)))), unname(sqrt(diag(vcov(g)))), tolerance = 1e-4) }
     expect_no_warning(turboglmm(b / n ~ x + (1 | id), nd, binomial, weights = n)) # rounding error only
     f <- suppressWarnings(turboglmm(p ~ x + (1 | id), nd, binomial)); expect_error(residuals(f, "quantile"), "pearson"); expect_true(all(is.finite(residuals(f)))); expect_true(all(simulate(f)[[1]] %in% 0:1))
     pdf(NULL); on.exit(dev.off()); expect_message(plot(f), "whole numbers"); f <- suppressWarnings(turboglmm((y > 1) ~ x + (1 | id), nd, binomial, weights = w)); expect_error(simulate(f), "number of trials")

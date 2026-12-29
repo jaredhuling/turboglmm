@@ -164,9 +164,16 @@ mean_limits <- function(name, est, se, q) {
     at <- function(d) ifelse(ok, if (unit) stats::plogis(stats::qlogis(e) + d) else e * exp(d), est + sign(d) * q * se)
     list(at(-h), at(h))
 }
+# Name of the averaged quantity: a probability for each category of an ordinal response, and a mean otherwise.
+average_label <- function(x) {
+    p <- "category" %in% names(x)
+    if (attr(x, "slope")) return(if (p) "Average slope of the probability of each category" else "Average slope of the mean")
+    switch(attr(x, "compare"), none = if (p) "Average predicted probability" else "Average predicted mean", difference = if (p) "Average difference in probability" else "Average difference in the mean",
+           ratio = if (p) "Ratio of average probabilities" else "Ratio of average means", oddsratio = "Odds ratio of average probabilities")
+}
 #' @export
 print.turboglmm_average <- function(x, digits = max(3L, getOption("digits") - 3L), ...) {
-    what <- if (attr(x, "slope")) "Average slope of the mean" else switch(attr(x, "compare"), none = "Average predicted mean", difference = "Average difference in the mean", ratio = "Ratio of average means", oddsratio = "Odds ratio of average probabilities")
+    what <- average_label(x)
     cat(what, if (attr(x, "marginal")) ", averaged over the random effects" else ", for random effects of zero", "\n\n", sep = "")
     d <- as.data.frame(x); class(d) <- "data.frame"; num <- setdiff(names(d)[vapply(d, is.numeric, TRUE)], c("p.value", "df", attr(x, "variable")))
     d[num] <- lapply(d[num], function(v) format(signif(v, digits - 1L), digits = digits - 1L)); if (!is.null(d$df)) d$df <- format(d$df, digits = digits); if (!is.null(d$p.value)) d$p.value <- format.pval(d$p.value, digits = 3L)

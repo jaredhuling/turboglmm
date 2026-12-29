@@ -190,11 +190,19 @@
 #' effects are part of the hazard. The model has at present one grouping factor with at most three random coefficients, and
 #' the random effects are normally distributed.
 #'
-#' The baseline hazard has a jump at each event time. The jumps, the coefficients, and the variances are estimated together by maximum
-#' likelihood, and the integral over the random effects of each group is computed by adaptive quadrature with at least five points.
+#' The baseline hazard has a jump at each event time. The jumps, the coefficients, and the variances are estimated together, and the integral over the random effects of each group is computed by adaptive quadrature with at least five points.
 #' The package coxme uses a Laplace approximation of the partial likelihood instead, which is less accurate for groups
 #' with few events, such as litters or pairs of eyes. The estimates of the two packages therefore differ for such data. Without random effects, the estimates, the
 #' standard errors, and the log likelihood are those of `survival::coxph()`.
+#'
+#' Maximum likelihood estimates of the variances are too small on average if there are few groups, because the coefficients and the baseline hazard are
+#' estimated from the same data. By default, the variances are therefore estimated by restricted maximum likelihood, in which half of the log determinant of
+#' the information matrix of these parameters is subtracted from the log likelihood. `REML = FALSE` requests maximum likelihood, which is also used in three
+#' situations: likelihood ratio tests refit the models by maximum likelihood; the correction is omitted if the data have more than 1,000 events and more
+#' than 1,000 groups, where it is negligible; and with very few events, the restricted likelihood may have no maximum. In the last case, a message states this.
+#'
+#' For a random intercept, `summary()` prints the median hazard ratio. If two persons with the same covariates are chosen from two random groups, the hazard
+#' ratio between the person with the higher hazard and the other person has this median (Austin, Wagner, and Merlo 2017). It describes the variation between groups on the scale of a hazard ratio.
 #'
 #' Several rows for one person, for example with covariates that change over time, need the argument `id`. Dividing the time of a person into
 #' rows does not change the fit. If persons are first observed after time zero, the likelihood depends on when
@@ -230,7 +238,7 @@
 #'   formula are also available.
 #' @param subset,na.action,contrasts As in [stats::glm()].
 #' @param REML If `TRUE`, restricted maximum likelihood is used. The default is `TRUE` for
-#'   Gaussian models with the identity link, as in `lme4::lmer()`, and `FALSE` otherwise.
+#'   Gaussian models with the identity link, as in `lme4::lmer()`, and for Cox models, and `FALSE` otherwise.
 #'   For other families, `TRUE` integrates the fixed effects out of the Laplace
 #'   approximation. Functions that require a maximum likelihood fit, such as [anova()]
 #'   for models with different fixed effects, refit the model and report this in a message.
@@ -257,6 +265,8 @@
 #'   act only after entry, such as those of a clinic to which patients are referred. It is also correct if persons could enter regardless of
 #'   earlier events. Effects that act from time zero on persons who had to be free of the event until entry are not available yet.
 #' @param control Settings from [turboglmm_control()].
+#' @references Austin, P. C., Wagner, P., and Merlo, J. (2017). The median hazard ratio: a useful measure of variance and
+#'   general contextual effects in multilevel survival analysis. *Statistics in Medicine*, 36(6), 928-938.
 #' @return An object of class `turboglmm`.
 #' @examples
 #' set.seed(1)
@@ -281,8 +291,8 @@ turboglmm <- function(formula, data = NULL, family = stats::gaussian(), ziformul
                      cov = NULL, correlation = NULL, prior = NULL, start = NULL, id = NULL, entry = NULL, control = turboglmm_control()) {
     cl <- match.call()
     if (!is.null(surv <- survival_formula(formula, data))) { # Surv() specifies a Cox model
-        for (a in setdiff(names(cl)[-1L], c("formula", "data", "weights", "offset", "subset", "na.action", "contrasts", "nAGQ", "id", "entry", "control", ""))) if (a != "REML" || !identical(REML, FALSE)) no_cox(sprintf("the argument '%s'", a))
-        if (is.null(data)) data <- environment(surv); return(turboglmm_cox(cl, surv, data, contrasts, nAGQ, entry, control, parent.frame()))
+        for (a in setdiff(names(cl)[-1L], c("formula", "data", "weights", "offset", "subset", "na.action", "contrasts", "REML", "nAGQ", "id", "entry", "control", ""))) no_cox(sprintf("the argument '%s'", a))
+        if (is.null(data)) data <- environment(surv); return(turboglmm_cox(cl, surv, data, contrasts, nAGQ, entry, control, parent.frame(), REML))
     }
     if (!is.null(cl[["id"]]) || !is.null(entry)) stop("'id' and 'entry' are arguments for Cox models, whose response is Surv(time, status) or Surv(start, stop, status)", call. = FALSE)
     if (!is.null(theta <- fixed_theta(family))) { # MASS::negative.binomial(theta)
@@ -627,7 +637,10 @@ soft_scale <- function(M) 2 * sqrt(ncol(M$ox$B) / sum(M$resp$size * M$resp$wt))
 # likelihood has a finite supremum under separation, so likelihood ratio tests use
 # fits without the penalty.
 refit_ml <- function(object, quiet = FALSE) {
-    if (is_cox(object)) return(object)
+    if (is_cox(object)) {
+        if (!object$REML) return(object); if (!quiet) message("model refitted by maximum likelihood (REML = FALSE)")
+        return(fit_cox(object$spec, object$frame, object$call, object$formula, object$nAGQ, object$control, FALSE))
+    }
     soft <- isTRUE(object$spec$prior$soft)
     if (!object$REML && !soft) return(object)
     if (!quiet) message("model refitted by maximum likelihood", if (object$REML) " (REML = FALSE)" else " without the penalty")
@@ -1086,7 +1099,7 @@ is_singular_term <- function(M, i, theta) {
     if (M$terms[[i]]$known) return(abs(theta[M$tstart[i] + 1L]) < 1e-4)
     # small relative to the spread of the linear predictor, or a correlation of one
     s <- svd(L, 0L, 0L)$d
-    unit <- if (M$data$family$code %in% c(0L, 9L) && term_part(M$terms[[i]]) == "cond") stats::sd(M$resp$y) + 1e-300 else 1
+    unit <- if (term_part(M$terms[[i]]) == "cond" && !is.null(M$unit)) M$unit else 1 # see unit_of()
     min(s) < 1e-4 * max(unit, max(s))
 }
 

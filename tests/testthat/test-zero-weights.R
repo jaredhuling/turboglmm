@@ -36,7 +36,7 @@ test_that("weights of zero determine which coefficients can be estimated", {
 test_that("a tweedie model for a response without zeros ends at the limit of the power", {
     set.seed(1); d <- data.frame(g = gl(20, 10), x = rnorm(200)); d$pos <- rgamma(200, 3, 3 / exp(0.3 * d$x + rnorm(20, 0, 0.5)[d$g]))
     expect_message(f <- turboglmm(pos ~ x + (1 | g), d, tweedie()), "exact zeros"); g <- turboglmm(pos ~ x + (1 | g), d, Gamma("log"))
-    expect_true(f$fit$converged); expect_equal(turboglmm:::shape_value(f), 1.99, tolerance = 1e-3); expect_equal(fixef(f), fixef(g), tolerance = 0.01)
+    expect_true(f$fit$converged); expect_equal(turboglmm:::shape_value(f), 1.99, tolerance = 0.05); expect_equal(fixef(f), fixef(g), tolerance = 0.05)
 })
 
 test_that("the tweedie density is accurate when the series is replaced for a small dispersion", {

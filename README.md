@@ -136,6 +136,7 @@ The following vignettes provide further guidance.
 | `vignette("turboglmm")` | Introduction: tests with few groups, effects on the probability scale, crossed random effects, smooth terms and curves for each group |
 | `vignette("coming-from-lme4")` | Corresponding calls in *lme4* and *glmmTMB*, and the reasons that results can differ |
 | `vignette("treatment-effects")` | Treatment effects, with balancing weights for treatments that were not randomized |
+| `vignette("ordinal")` | Ratings and other ordered categories: cumulative models, probabilities of the categories, and assessment of proportional odds |
 | `vignette("survey-weights")` | Mixed models for survey data: the weighted likelihood, its assumptions, and when it is not accurate |
 | `vignette("planning-a-study")` | Power, smallest detectable effect, and sample size for studies with grouped data or repeated measurements |
 | `vignette("troubleshooting")` | Messages about a fit, their causes, and remedies |
@@ -146,7 +147,8 @@ The following vignettes provide further guidance.
 
 | Modeling need | Scope |
 |:--|:--|
-| Response distributions | Gaussian, t, binomial, beta-binomial, beta, ordered beta for proportions that include 0 and 1, Poisson, negative binomial (two forms), zero-truncated counts, Gamma, lognormal, inverse Gaussian, Tweedie, and ordinal |
+| Response distributions | Gaussian, t, binomial, beta-binomial, beta, ordered beta for proportions that include 0 and 1, Poisson, negative binomial (two forms), zero-truncated counts, Gamma, lognormal, inverse Gaussian, and Tweedie |
+| Ordinal outcomes | Cumulative logit, probit, complementary log-log, and Cauchy models for ordered categories (`family = cumulative()`), with any of the random effects below, the probability of each category, and treatment effects on these probabilities |
 | Random effects | Nested, crossed, and multivariate, with unstructured, diagonal, compound symmetric, autoregressive, and Toeplitz covariance matrices, or a known covariance between levels (`cov`) |
 | Processes in time and space | For all response distributions, random effects at irregular times or spatial coordinates with exponential, squared-exponential, or Matérn correlation, such as `exp(time \| id)` and `mat(x + y \| 1)`, with predictions at new times and locations |
 | Many correlated coefficients | Reduced-rank covariance matrices such as `rr(0 + species \| site, d = 2)`, for the joint analysis of many species, items, or outcomes, with loadings and scores from `latent_factors()` |

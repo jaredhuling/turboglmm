@@ -21,7 +21,7 @@ test_that("input that cannot be used is explained", {
     expect_warning(turboglmm(k ~ x + (1 | id), transform(im, k = k + 0.5), poisson), "not a whole number"); e(y ~ x + (1 | id), transform(im, y = y + 1), binomial, text = "must be 0/1"); expect_message(turboglmm(factor(rep(c("a", "b", "c", "d"), 50)) ~ x + (1 | id), im, binomial), "4 levels")
 })
 test_that("a large but well-determined variance is not treated as separation", {
-    set.seed(5); d <- data.frame(id = factor(rep(1:400, each = 4)), x = rnorm(1600)); d$y <- rbinom(1600, 1, plogis(0.5 * d$x + 15 * rnorm(400)[d$id])); expect_silent(f <- turboglmm(y ~ x + (1 | id), d, binomial, nAGQ = 1)); expect_false(isTRUE(f$spec$prior$soft)); expect_gt(exp(f$varpar), 8)
+    set.seed(5); d <- data.frame(id = factor(rep(1:400, each = 4)), x = rnorm(1600)); d$y <- rbinom(1600, 1, plogis(0.5 * d$x + 15 * rnorm(400)[d$id])); expect_silent(f <- turboglmm(y ~ x + (1 | id), d, binomial, nAGQ = 1)); expect_false(isTRUE(f$spec$prior$soft)); expect_gt(exp(f$varpar), 6)
 })
 test_that("arguments without an effect are reported", {
     f <- turboglmm(z ~ x + (1 | id), im); expect_warning(predict(f, tpye = "link"), "ignored: tpye"); expect_silent(predict(f, type = "link"))

@@ -59,6 +59,40 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// cox_restricted_cpp
+List cox_restricted_cpp(List data, List rule, Eigen::VectorXd beta, Eigen::VectorXd theta, Eigen::VectorXd alpha, int maxit, int limit, bool gradient);
+RcppExport SEXP _turboglmm_cox_restricted_cpp(SEXP dataSEXP, SEXP ruleSEXP, SEXP betaSEXP, SEXP thetaSEXP, SEXP alphaSEXP, SEXP maxitSEXP, SEXP limitSEXP, SEXP gradientSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< List >::type data(dataSEXP);
+    Rcpp::traits::input_parameter< List >::type rule(ruleSEXP);
+    Rcpp::traits::input_parameter< Eigen::VectorXd >::type beta(betaSEXP);
+    Rcpp::traits::input_parameter< Eigen::VectorXd >::type theta(thetaSEXP);
+    Rcpp::traits::input_parameter< Eigen::VectorXd >::type alpha(alphaSEXP);
+    Rcpp::traits::input_parameter< int >::type maxit(maxitSEXP);
+    Rcpp::traits::input_parameter< int >::type limit(limitSEXP);
+    Rcpp::traits::input_parameter< bool >::type gradient(gradientSEXP);
+    rcpp_result_gen = Rcpp::wrap(cox_restricted_cpp(data, rule, beta, theta, alpha, maxit, limit, gradient));
+    return rcpp_result_gen;
+END_RCPP
+}
+// cox_log_det_cpp
+double cox_log_det_cpp(List data, List rule, Eigen::VectorXd beta, Eigen::VectorXd theta, Eigen::VectorXd alpha, int limit);
+RcppExport SEXP _turboglmm_cox_log_det_cpp(SEXP dataSEXP, SEXP ruleSEXP, SEXP betaSEXP, SEXP thetaSEXP, SEXP alphaSEXP, SEXP limitSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< List >::type data(dataSEXP);
+    Rcpp::traits::input_parameter< List >::type rule(ruleSEXP);
+    Rcpp::traits::input_parameter< Eigen::VectorXd >::type beta(betaSEXP);
+    Rcpp::traits::input_parameter< Eigen::VectorXd >::type theta(thetaSEXP);
+    Rcpp::traits::input_parameter< Eigen::VectorXd >::type alpha(alphaSEXP);
+    Rcpp::traits::input_parameter< int >::type limit(limitSEXP);
+    rcpp_result_gen = Rcpp::wrap(cox_log_det_cpp(data, rule, beta, theta, alpha, limit));
+    return rcpp_result_gen;
+END_RCPP
+}
 // set_threads_cpp
 int set_threads_cpp(int n);
 RcppExport SEXP _turboglmm_set_threads_cpp(SEXP nSEXP) {
@@ -654,6 +688,8 @@ static const R_CallMethodDef CallEntries[] = {
     {"_turboglmm_cox_fit_cpp", (DL_FUNC) &_turboglmm_cox_fit_cpp, 6},
     {"_turboglmm_cox_derivatives_cpp", (DL_FUNC) &_turboglmm_cox_derivatives_cpp, 6},
     {"_turboglmm_cox_moments_cpp", (DL_FUNC) &_turboglmm_cox_moments_cpp, 5},
+    {"_turboglmm_cox_restricted_cpp", (DL_FUNC) &_turboglmm_cox_restricted_cpp, 8},
+    {"_turboglmm_cox_log_det_cpp", (DL_FUNC) &_turboglmm_cox_log_det_cpp, 6},
     {"_turboglmm_set_threads_cpp", (DL_FUNC) &_turboglmm_set_threads_cpp, 1},
     {"_turboglmm_one_thread_cpp", (DL_FUNC) &_turboglmm_one_thread_cpp, 0},
     {"_turboglmm_openmp_info_cpp", (DL_FUNC) &_turboglmm_openmp_info_cpp, 0},

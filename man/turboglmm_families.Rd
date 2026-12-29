@@ -65,6 +65,8 @@ The truncated count families are for positive counts, and they specify a hurdle 
 when combined with \code{ziformula}. For these families \eqn{\mu} is the mean before truncation.
 The family \code{cumulative} is for an ordered factor and assumes
 \eqn{P(Y \le k) = F(c_k - \eta)}, where \eqn{F} is the inverse link.
+With the complementary log-log link, \eqn{F(x) = 1 - \exp(-\exp(x))}, as in \code{MASS::polr()} and \code{ordinal::clm()}. The function
+\code{ordinal::clmm()} (version 2023.12-4.1) uses this function for \code{link = "loglog"} instead.
 }
 \details{
 The family \code{ordbeta} is for proportions that can equal 0 and 1 (Kubinec 2023). With \eqn{F} the inverse logit,

@@ -169,15 +169,21 @@ plot.turboglmm_average <- function(x, ...) {
     compare <- attr(x, "compare"); v <- attr(x, "variable"); d <- as.data.frame(x); class(d) <- "data.frame"; means <- compare == "none"
     main <- if (!means) "contrast" else if (!is.null(v)) v else NULL; rest <- setdiff(names(d)[seq_len(match("estimate", names(d)) - 1L)], c(main, "category", "model.only"))
     if (is.null(main) && length(rest)) { main <- rest[1L]; rest <- rest[-1L] } # averages by subgroup only
-    d$main <- if (is.null(main)) factor("All observations") else { a <- as.character(d[[main]]); if (means && isTRUE(attr(x, "numeric")) && length(unique(a)) > 2L) as.numeric(a) else factor(a, if (means) unique(a) else rev(unique(a))) } # the axes of effects are exchanged, so that the first contrast is at the top
+    # An ordinal response: the categories are on the axis. The values of the variable are colors, and a single contrast is named in the title of the axis.
+    one_contrast <- if (!means && !is.null(d$contrast) && length(unique(d$contrast)) == 1L) unique(d$contrast); flip <- !means
+    if (!is.null(d$category) && !length(rest)) {
+        if (means && !is.null(main) && !(isTRUE(attr(x, "numeric")) && length(unique(d[[main]])) > 2L)) { rest <- main; main <- "category" }
+        else if (length(one_contrast)) { main <- "category"; flip <- FALSE } else one_contrast <- NULL
+    } else one_contrast <- NULL
+    d$main <- if (is.null(main)) factor("All observations") else { a <- as.character(d[[main]]); if (means && isTRUE(attr(x, "numeric")) && length(unique(a)) > 2L) as.numeric(a) else factor(a, if (flip) rev(unique(a)) else unique(a)) } # the axes of effects are exchanged, so that the first contrast is at the top
     curve <- is.numeric(d$main); limits <- ggplot2::aes(ymin = .data$conf.low, ymax = .data$conf.high); by <- if (length(rest)) rest[1L]; if (!is.null(by)) d$by <- factor(d[[by]], unique(d[[by]])); if (!is.null(d$category)) d$category <- factor(d$category, unique(d$category))
     side <- ggplot2::position_dodge(width = if (is.null(by)) 0 else 0.4); one <- if (is.null(by)) list(color = plot_colors[1L]) else list(); layer <- function(f, ...) do.call(f, c(list(...), one))
     p <- ggplot2::ggplot(d, if (is.null(by)) ggplot2::aes(.data$main, .data$estimate) else ggplot2::aes(.data$main, .data$estimate, color = .data$by, group = .data$by)) +
         (if (!means) ggplot2::geom_hline(yintercept = if (compare == "difference") 0 else 1, color = "gray60")) +
         (if (curve) list(if (is.null(by)) ggplot2::geom_ribbon(limits, fill = plot_colors[1L], alpha = 0.2) else ggplot2::geom_ribbon(limits, alpha = 0.1, linetype = 0), layer(ggplot2::geom_line, linewidth = 0.8))
-         else list(layer(ggplot2::geom_linerange, mapping = limits, position = side, linewidth = 0.8), layer(ggplot2::geom_point, position = side, size = 2.4))) + (if (!is.null(by)) color_scale(by, nlevels(d$by))) + (if (!is.null(d$category)) ggplot2::facet_wrap(~ category)) +
-        ggplot2::labs(x = if (means) main, y = if (attr(x, "slope")) "Average slope of the mean" else switch(compare, none = "Average predicted mean", difference = "Average difference in the mean", ratio = "Ratio of average means", oddsratio = "Odds ratio of average probabilities")) + plot_theme()
-    if (means) p else p + ggplot2::coord_flip() + (if (compare != "difference") ggplot2::scale_y_log10())
+         else list(layer(ggplot2::geom_linerange, mapping = limits, position = side, linewidth = 0.8), layer(ggplot2::geom_point, position = side, size = 2.4))) + (if (!is.null(by)) color_scale(by, nlevels(d$by))) + (if (!is.null(d$category) && !identical(main, "category")) ggplot2::facet_wrap(~ category)) +
+        ggplot2::labs(x = if (!flip) main, y = paste0(average_label(x), if (length(one_contrast)) sprintf(" (%s)", one_contrast))) + plot_theme()
+    p + (if (flip) ggplot2::coord_flip()) + (if (!means && compare != "difference") ggplot2::scale_y_log10())
 }
 
 #' @rdname power

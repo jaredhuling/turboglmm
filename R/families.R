@@ -54,6 +54,8 @@ make_family <- function(name, link) {
 #' when combined with `ziformula`. For these families \eqn{\mu} is the mean before truncation.
 #' The family `cumulative` is for an ordered factor and assumes
 #' \eqn{P(Y \le k) = F(c_k - \eta)}, where \eqn{F} is the inverse link.
+#' With the complementary log-log link, \eqn{F(x) = 1 - \exp(-\exp(x))}, as in `MASS::polr()` and `ordinal::clm()`. The function
+#' `ordinal::clmm()` (version 2023.12-4.1) uses this function for `link = "loglog"` instead.
 #'
 #' The family `ordbeta` is for proportions that can equal 0 and 1 (Kubinec 2023). With \eqn{F} the inverse logit,
 #' \eqn{P(Y = 0) = F(c_1 - \eta)}, \eqn{P(Y = 1) = F(\eta - c_2)}, and values in between follow the beta

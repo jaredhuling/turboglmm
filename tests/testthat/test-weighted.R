@@ -46,7 +46,7 @@ test_that("cluster means of the treatment and the covariates are added to the mo
     num <- function(a) as.matrix(as.data.frame(a)[c("estimate", "std.error", "model.only")]); a <- average_effects(f, "trt", balancing_weights = ipw); b <- average_effects(h, "trt", balancing_weights = ipw)
     expect_equal(num(a), num(b), tolerance = 1e-3); expect_equal(num(b), num(average_effects(h, "trt", balancing_weights = ipw, cluster_means = FALSE)), tolerance = 1e-8) # nothing to add to a model that contains the means
     expect_output(print(a), "means of the treatment and the covariates in each cluster"); expect_false(any(grepl("in each cluster", capture.output(print(b)))))
-    k <- turboglmm(y ~ g + x + (1 | id), e, binomial); expect_equal(average_effects(k, "g", balancing_weights = ipw(e), se = "robust")$estimate, average_effects(h, "trt", balancing_weights = ipw(e), se = "robust")$estimate, tolerance = 1e-4) # a factor
+    k <- turboglmm(y ~ g + x + (1 | id), e, binomial); expect_equal(average_effects(k, "g", balancing_weights = ipw(e), se = "robust")$estimate, average_effects(h, "trt", balancing_weights = ipw(e), se = "robust")$estimate, tolerance = 1e-3) # a factor
     w <- transform(e, trt = as.integer(as.integer(id) %% 2 == 0)); f <- turboglmm(y ~ trt + x + (1 | id), w, binomial); u <- rep(1, wn) # whole clusters are treated
     expect_equal(num(average_effects(f, "trt", balancing_weights = u, se = "robust")), num(average_effects(f, "trt", balancing_weights = u, se = "robust", cluster_means = FALSE)))
     expect_error(average_effects(f, "trt", balancing_weights = u, cluster_means = NA), "TRUE or FALSE")

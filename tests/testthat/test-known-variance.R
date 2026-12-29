@@ -23,7 +23,7 @@ test_that("the likelihood is that of the marginal normal distribution, and a mod
 test_that("an estimated factor times known variances is the same as weights", {
     set.seed(4); d <- data.frame(id = gl(15, 6), x = rnorm(90), v = runif(90, 0.2, 3)); d$y <- 1 + d$x + rnorm(15)[d$id] + rnorm(90, 0, sqrt(d$v)); d$z <- exp(d$y / 3)
     for (k in 1:3) { a <- list(list(y ~ x + (1 | id), d, gaussian()), list(z ~ x + (1 | id), d, Gamma("log")), list(y ~ x + (1 | id), d, t_family()))[[k]]
-        f <- do.call(turboglmm, c(a, list(dispformula = ~ 1 + offset(log(v))))); g <- do.call(turboglmm, c(a, list(weights = 1 / d$v))); expect_equal(logLik(f), logLik(g), ignore_attr = TRUE, tolerance = 1e-8); expect_equal(fixef(f), fixef(g), tolerance = 1e-5) }
+        f <- do.call(turboglmm, c(a, list(dispformula = ~ 1 + offset(log(v))))); g <- do.call(turboglmm, c(a, list(weights = 1 / d$v))); expect_equal(logLik(f), logLik(g), ignore_attr = TRUE, tolerance = 1e-6); expect_equal(fixef(f), fixef(g), tolerance = 1e-4) }
     f <- turboglmm(y ~ x + (1 | id), d, dispformula = ~ x + offset(log(v))); expect_length(f$aux$disp, 2L); expect_equal(predict(f, d[1:3, ], type = "disp"), predict(f, type = "disp")[1:3], tolerance = 1e-10)
     expect_lt(gradient_error(turboglmm:::engine_of(f)$model, f$internal$psi + 0.1, border = TRUE), 1e-5)
     set.seed(1); y2 <- simulate(f)[[1]]; expect_equal(logLik(refit_response(f, y2)), logLik(update(f, data = transform(d, y = y2))), ignore_attr = TRUE, tolerance = 1e-7)

@@ -993,16 +993,17 @@ public:
             return x;
         };
         double p = -ll + pen(u, beta);
-        bool have = false;
-        for (int it = 0; it < maxit; ++it) {
+        bool have = false; double share = 0.1; int cautious = 0; // steps with negative curvature do not count towards maxit
+        for (int it = 0; it < maxit && cautious < 200; factored_modified ? ++cautious : ++it) {
             if (!(have && P.fs.constant_weight())) {
                 factored_modified = false;
                 if (!factorize(w)) {
-                    // Negative curvature away from the mode: use a positive definite
-                    // majorizing set of weights for this step.
+                    // Negative curvature away from the mode: the weights are averaged with positive weights. The share of the positive weights is
+                    // the smallest of the values tried that yields a positive definite matrix, because large weights imply short steps.
                     factored_modified = true;
                     const Vec wp = positive_weights();
-                    if (!factorize(wp)) return kInf;
+                    for (;; share = std::min(1.0, 2 * share)) { if (share >= 1) { if (!factorize(wp)) return kInf; break; } if (factorize((1 - share) * w + share * wp)) break; }
+                    share = std::max(0.01, share / 2);
                 }
                 have = true;
             }
@@ -1424,7 +1425,8 @@ public:
     // and these are the gradients of their own likelihoods.
     Mat cluster_parts(const Vec& psi, const int* cl, int m) {
         if (iterative) throw std::runtime_error("this calculation is not available with the iterative solver");
-        Vec g; border = false; keep_rows = true; likelihood(psi, &g, 1e-16); keep_rows = false;
+        Vec g; border = false; keep_rows = true; const double value = likelihood(psi, &g, 1e-16); keep_rows = false;
+        if (!std::isfinite(value)) throw std::runtime_error("the likelihood could not be evaluated at these parameter values"); // the rows are not filled
         int Kt = 0; Index G2 = 0; for (const auto& f : P.fac) { Kt += f.K; G2 += Index(f.Kzc) * f.Kc; }
         Mat out = Mat::Zero(G2, m); std::vector<double> r(Kt + 1);
         if (F > 0) for (Index i = 0; i < P.n; ++i) {

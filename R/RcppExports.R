@@ -13,6 +13,14 @@ cox_moments_cpp <- function(data, rule, beta, theta, alpha) {
     .Call(`_turboglmm_cox_moments_cpp`, data, rule, beta, theta, alpha)
 }
 
+cox_restricted_cpp <- function(data, rule, beta, theta, alpha, maxit, limit, gradient) {
+    .Call(`_turboglmm_cox_restricted_cpp`, data, rule, beta, theta, alpha, maxit, limit, gradient)
+}
+
+cox_log_det_cpp <- function(data, rule, beta, theta, alpha, limit) {
+    .Call(`_turboglmm_cox_log_det_cpp`, data, rule, beta, theta, alpha, limit)
+}
+
 set_threads_cpp <- function(n) {
     .Call(`_turboglmm_set_threads_cpp`, n)
 }

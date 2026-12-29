@@ -11,6 +11,7 @@
 // The parameters are xi = (beta, elements of L) and alpha. The rows are sorted by group.
 #include <RcppEigen.h>
 #include <cmath>
+#include <limits>
 #include <vector>
 #include "parallel.h"
 
@@ -123,7 +124,64 @@ public:
         return rz <= 1e-12 * b0;
     }
 
+    // Sum over the rows a, ..., b - 1 of c[r, k] V[r, s] for each jump k and column s.
+    Eigen::MatrixXd group_risk(Index a, Index b, const Eigen::MatrixXd& V) const {
+        const Index nt = d.jump.size() - 1, S = V.cols(); Eigen::MatrixXd out(d.jumps(), S);
+        for (Index s = 0; s < S; ++s) {
+            Eigen::VectorXd full = Eigen::VectorXd::Zero(nt + 1), part = Eigen::VectorXd::Zero(nt);
+            for (Index r = a; r < b; ++r) { const double v = V(r - a, s); if (d.event[r]) { full[d.to[r] - 1] += v; part[d.to[r] - 1] += v; } else full[d.to[r]] += v; full[d.from[r]] -= v; }
+            double c = 0; for (Index t = nt - 1; t >= 0; --t) { c += full[t + 1]; for (int k = d.jump[t]; k < d.jump[t + 1]; ++k) out(k, s) = c + d.share[k] * part[t]; }
+        }
+        return out;
+    }
+    // Log determinant of D^{-1/2} I_alpha D^{-1/2}, where D contains the event counts and I_alpha = diag(d_alpha) - T T'. The columns of T for group i are
+    // lambda_k sum_r c_rk w_r {E_rs - m_r} W_is^{1/2} for the nodes s. For a random intercept they are proportional to each other, so that one column remains.
+    // The matrix has the order of the number of jumps K, or that of the number of columns if this is smaller. NaN if both exceed `limit`.
+    double log_det_alpha(const Eigen::VectorXd& d_alpha, Index limit) const {
+        const Index K = d.jumps(), G = d.groups(), Q = log_weights.size(); bool plain = d.Z.cols() == 1; double pairs = 0;
+        for (Index i = 0; i < G; ++i) { const Index a = d.group[i], k = d.group[i + 1] - a; pairs += double(k) * k; if (plain && k && (d.Z.col(0).segment(a, k).array() != d.Z(a, 0)).any()) plain = false; }
+        const Eigen::ArrayXd scale = lambda.array() / d.count.array().sqrt(); const Eigen::ArrayXd diag = d_alpha.array() / d.count.array();
+        // values w_r (E_rs - m_r) W_is^{1/2} of the rows of a group
+        auto rows = [&](Index i) {
+            const Index a = d.group[i], k = d.group[i + 1] - a; const auto w = d.wt.segment(a, k).array(); Eigen::MatrixXd C;
+            if (plain) { C.resize(k, 1); if (!k) return C; Index j; m.segment(a, k).maxCoeff(&j); const double c = m[a + j]; const double v = c > 0 ? (W.row(i).transpose().array() * (E.row(a + j).transpose().array() / c - 1).square()).sum() : 0; C.col(0) = w * m.segment(a, k).array() * std::sqrt(v); }
+            else { C = E.middleRows(a, k); C.colwise() -= m.segment(a, k); C = (w.matrix().asDiagonal() * C * W.row(i).transpose().cwiseSqrt().asDiagonal()).eval(); }
+            return C; };
+        Index R = plain ? G : K + 1; std::vector<Eigen::MatrixXd> T;
+        if (!plain && K > 0 && (K > limit || double(G) * 4 < K)) { // columns of each group without those that are numerically dependent
+            T.resize(G); R = 0;
+            for (Index i = 0; i < G; ++i) {
+                const Eigen::MatrixXd B = scale.matrix().asDiagonal() * group_risk(d.group[i], d.group[i + 1], rows(i)); Eigen::SelfAdjointEigenSolver<Eigen::MatrixXd> e(B.transpose() * B); const Eigen::VectorXd& v = e.eigenvalues(); Index keep = 0;
+                for (Index s = 0; s < Q; ++s) keep += v[s] > 1e-13; T[i] = B * e.eigenvectors().rightCols(keep); R += keep; if (R > limit && K > limit) return NAN_VALUE();
+            }
+        }
+        if (std::min(K, R) > limit) return NAN_VALUE();
+        Eigen::MatrixXd A;
+        if (R < K) {
+            Eigen::MatrixXd B(K, R); Index at = 0;
+            if (T.empty()) parallel_chunks(G, std::max<Index>(1, (G + 63) / 64), threads, [&](Index lo, Index hi, int) { for (Index i = lo; i < hi; ++i) B.col(i) = scale.matrix().cwiseProduct(group_risk(d.group[i], d.group[i + 1], rows(i)).col(0)); });
+            else for (const Eigen::MatrixXd& t : T) { B.middleCols(at, t.cols()) = t; at += t.cols(); }
+            B = (diag.sqrt().inverse().matrix().asDiagonal() * B).eval(); A = Eigen::MatrixXd::Identity(R, R); A.selfadjointView<Eigen::Lower>().rankUpdate(B.transpose(), -1);
+            return diag.log().sum() + log_det(A);
+        }
+        A = Eigen::MatrixXd::Zero(K, K);
+        if (pairs * (Q + 9) < 0.5 * double(K) * K * G * (plain ? 1 : Q)) { // a row is a combination of up to three cumulative sums, so the products of pairs of rows are collected before the sums
+            const Index nt = d.jump.size() - 1; Eigen::MatrixXd S = Eigen::MatrixXd::Zero(2 * nt + 1, 2 * nt + 1);
+            auto parts = [&](Index r, Index* at, double* c) { int n = 0; if (d.event[r]) { at[n] = d.to[r] - 1; c[n++] = 1; at[n] = nt + d.to[r]; c[n++] = 1; } else { at[n] = d.to[r]; c[n++] = 1; } at[n] = d.from[r]; c[n++] = -1; return n; };
+            for (Index i = 0; i < G; ++i) {
+                const Eigen::MatrixXd C = rows(i), P = C * C.transpose(); const Index a = d.group[i], k = C.rows(); Index u[3], v[3]; double cu[3], cv[3];
+                for (Index x = 0; x < k; ++x) { const int nu = parts(a + x, u, cu); for (Index y = 0; y < k; ++y) { const int nv = parts(a + y, v, cv); for (int e = 0; e < nu; ++e) for (int f = 0; f < nv; ++f) S(u[e], v[f]) += cu[e] * cv[f] * P(x, y); } }
+            }
+            auto sums = [&](const Eigen::MatrixXd& M) { Eigen::MatrixXd out(K, M.cols()); parallel_chunks(M.cols(), std::max<Index>(1, (M.cols() + 63) / 64), threads, [&](Index lo, Index hi, int) { for (Index c = lo; c < hi; ++c) { double z = 0; for (Index t = nt - 1; t >= 0; --t) { z += M(t + 1, c); for (int j = d.jump[t]; j < d.jump[t + 1]; ++j) out(j, c) = z + d.share[j] * M(nt + 1 + t, c); } } }); return out; };
+            const Eigen::MatrixXd half = sums(S).transpose(); A = -(scale.matrix().asDiagonal() * sums(half) * scale.matrix().asDiagonal());
+        } else for (Index i = 0; i < G; ++i) { const Eigen::MatrixXd B = scale.matrix().asDiagonal() * group_risk(d.group[i], d.group[i + 1], rows(i)); A.selfadjointView<Eigen::Lower>().rankUpdate(B, -1); }
+        A.diagonal().array() += diag; return log_det(A);
+    }
+
 private:
+    static double NAN_VALUE() { return std::numeric_limits<double>::quiet_NaN(); }
+    static double log_det(const Eigen::MatrixXd& A) { Eigen::LLT<Eigen::MatrixXd> c(A); if (c.info() != Eigen::Success) return -std::numeric_limits<double>::infinity(); return 2 * c.matrixLLT().diagonal().array().log().sum(); }
+
     // Adaptive quadrature for one group: the nodes are placed at the mode of the conditional density of u and scaled by its curvature.
     void group(Index i, const Eigen::MatrixXd& ZL, const Eigen::VectorXd& eta) {
         const Index a = d.group[i], k = d.group[i + 1] - a, r = ZL.cols(), Q = log_weights.size(); const Eigen::MatrixXd A = ZL.middleRows(a, k); Eigen::VectorXd u = modes.col(i);

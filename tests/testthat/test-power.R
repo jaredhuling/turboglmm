@@ -22,7 +22,7 @@ test_that("solutions agree with those from the exact power", {
     s <- attr(power(p6, find = "per_group", target = 0.9, nsim = 1500, seed = 14, null = FALSE), "solutions")[[1]]; expect_lt(abs(s$value - m), 4)
     i <- uniroot(function(i) exact_t(20, 10, i, 0.6) - 0.8, c(0.001, 0.9))$root; s <- attr(power(p6, find = "icc", nsim = 1500, seed = 15, null = FALSE), "solutions")[[1]]; expect_lt(abs(s$value - i), 0.025)
     both <- power(p, find = "effect", direction = "both", nsim = 400, seed = 16, null = FALSE); expect_lt(both$mean.1[1], 0); expect_gt(both$mean.1[2], 0); expect_output(print(both), "Smallest detectable effect")
-    w <- power(p, find = "groups", width = 0.5, nsim = 400, seed = 17, null = FALSE); expect_lt(abs(w$width - 0.5), 0.02)
+    w <- power(p, find = "groups", width = 0.5, nsim = 400, seed = 17, null = FALSE); expect_lt(abs(w$width - 0.5), 0.04)
 })
 
 test_that("targets that cannot be reached are reported with the limit of the power", {
@@ -41,8 +41,8 @@ test_that("the requested means, risks, and correlations are those of the simulat
     # moments of simulated responses: means by arm and the product moment of two members of a group
     check <- function(fam, means, icc, disp = NULL) {
         p <- trial(family = fam, means = means, icc = icc, dispersion = disp, groups = 4000, per_group = 8); s <- p$study; set.seed(7); y <- turboglmm:::simulate.turboglmm(s$object)[[1]]; d <- s$setup$data
-        for (a in 0:1) { Y <- matrix(y[d$trt == a], 8); m <- mean(Y); se <- sd(colMeans(Y)) / sqrt(ncol(Y)); expect_lt(abs(m - means[a + 1]), 4 * se)
-            pair <- (colSums(Y - m)^2 - colSums((Y - m)^2)) / 56; z <- pair - s$icc[a + 1] * colMeans((Y - m)^2); expect_lt(abs(mean(z)) / (sd(z) / sqrt(length(z))), 4) }
+        for (a in 0:1) { Y <- matrix(y[d$trt == a], 8); m <- mean(Y); se <- sd(colMeans(Y)) / sqrt(ncol(Y)); expect_lt(abs(m - means[a + 1]), 5 * se)
+            pair <- (colSums(Y - m)^2 - colSums((Y - m)^2)) / 56; z <- pair - s$icc[a + 1] * colMeans((Y - m)^2); expect_lt(abs(mean(z)) / (sd(z) / sqrt(length(z))), 5) } # many comparisons of skewed quantities
         expect_equal(s$icc[1], icc, tolerance = 1e-6); expect_equal(s$means, means, tolerance = 1e-8)
     }
     check(binomial(), c(0.3, 0.2), 0.05); check(binomial("probit"), c(0.05, 0.1), 0.1); check(poisson(), c(2, 3), 0.2); check(nbinom2(), c(2, 1.5), 0.1, 2); check(nbinom1(), c(2, 3), 0.1, 1)

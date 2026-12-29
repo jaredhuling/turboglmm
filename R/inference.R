@@ -263,7 +263,7 @@ drop1.turboglmm <- function(object, scope, test = c("Chisq", "none"), ...) {
     if (missing(scope)) scope <- stats::drop.scope(object$spec$fixed) else if (!is.character(scope)) scope <- attr(stats::terms(stats::update.formula(object$spec$fixed, scope)), "term.labels")
     fits <- lapply(scope, function(s) {
         sp <- object$spec; sp$fixed <- stats::update.formula(sp$fixed, stats::as.formula(paste("~ . -", s))); environment(sp$fixed) <- environment(object$spec$fixed)
-        if (is_cox(object)) return(fit_cox(sp, object$frame, object$call, sp$fixed, object$nAGQ, object$control))
+        if (is_cox(object)) return(fit_cox(sp, object$frame, object$call, sp$fixed, object$nAGQ, object$control, FALSE))
         fit_model(build_model(sp, object$frame), sp, object$frame, object$call, sp$fixed, FALSE, object$nAGQ, object, object$control)
     })
     all <- c(list(object), fits); ll <- vapply(all, `[[`, 0, "loglik"); np <- vapply(all, `[[`, 1, "npar")

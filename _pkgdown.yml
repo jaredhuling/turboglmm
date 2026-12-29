@@ -21,6 +21,7 @@ articles:
   contents:
   - coming-from-lme4
   - treatment-effects
+  - ordinal
   - survey-weights
   - planning-a-study
   - troubleshooting

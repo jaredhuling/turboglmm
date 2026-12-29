@@ -35,17 +35,17 @@ test_that("the log likelihood and its derivatives agree with a reference and wit
 })
 test_that("the fit equals that of the expanded Poisson model with Breslow ties", {
     d <- clustered(7103, 15, 5, grid = 8); d$r <- seq_len(nrow(d)); u <- sort(unique(d$time[d$status == 1])); e <- merge(d, data.frame(at = u)); e <- e[e$at <= e$time, ]; e$y <- as.integer(e$status == 1 & e$at == e$time); e$at <- factor(e$at)
-    f <- turboglmm(Surv(time, status) ~ x + trt + (1 | g), d, nAGQ = 15, control = turboglmm_control(ties = "breslow")); p <- turboglmm(y ~ 0 + at + x + trt + (1 | g), e, poisson, nAGQ = 15)
-    expect_equal(fixef(f), fixef(p)[c("x", "trt")], tolerance = 1e-5); expect_equal(f$varpar, p$varpar, tolerance = 1e-5); expect_equal(vcov(f), vcov(p)[c("x", "trt"), c("x", "trt")], tolerance = 1e-4); expect_equal(unname(sqrt(diag(f$vcov_varpar))), unname(sqrt(diag(p$vcov_varpar))), tolerance = 1e-4)
-    expect_equal(f$cox$log.jump, unname(fixef(p)[seq_along(u)]), tolerance = 1e-5); expect_equal(ranef(f)$g[[1]], ranef(p)$g[[1]], tolerance = 1e-5); expect_equal(as.numeric(attr(ranef(f)$g, "postVar")), as.numeric(attr(ranef(p)$g, "postVar")), tolerance = 1e-4)
-    f2 <- turboglmm(Surv(time, status) ~ x + (1 | g), d, nAGQ = 15, control = turboglmm_control(ties = "breslow")); p2 <- turboglmm(y ~ 0 + at + x + (1 | g), e, poisson, nAGQ = 15); expect_equal(as.numeric(logLik(f) - logLik(f2)), as.numeric(logLik(p) - logLik(p2)), tolerance = 1e-5)
+    f <- turboglmm(Surv(time, status) ~ x + trt + (1 | g), d, nAGQ = 15, REML = FALSE, control = turboglmm_control(ties = "breslow")); p <- turboglmm(y ~ 0 + at + x + trt + (1 | g), e, poisson, nAGQ = 15)
+    expect_equal(fixef(f), fixef(p)[c("x", "trt")], tolerance = 1e-5); expect_equal(exp(f$varpar), exp(p$varpar), tolerance = 2e-4); expect_equal(vcov(f), vcov(p)[c("x", "trt"), c("x", "trt")], tolerance = 1e-4); expect_equal(unname(sqrt(diag(f$vcov_varpar))), unname(sqrt(diag(p$vcov_varpar))), tolerance = 1e-4)
+    expect_equal(f$cox$log.jump, unname(fixef(p)[seq_along(u)]), tolerance = 1e-5); expect_equal(ranef(f)$g[[1]], ranef(p)$g[[1]], tolerance = 1e-4); expect_equal(as.numeric(attr(ranef(f)$g, "postVar")), as.numeric(attr(ranef(p)$g, "postVar")), tolerance = 1e-4)
+    f2 <- turboglmm(Surv(time, status) ~ x + (1 | g), d, nAGQ = 15, REML = FALSE, control = turboglmm_control(ties = "breslow")); p2 <- turboglmm(y ~ 0 + at + x + (1 | g), e, poisson, nAGQ = 15); expect_equal(as.numeric(logLik(f) - logLik(f2)), as.numeric(logLik(p) - logLik(p2)), tolerance = 1e-5)
 })
 test_that("dividing rows, their order, and the units of covariates do not change the fit, and integer weights equal repeated rows", {
-    d <- clustered(7104); d$id <- seq_len(nrow(d)); d$start <- 0; f <- turboglmm(Surv(time, status) ~ x + trt + strata(clinic) + (1 + x | g), d); set.seed(7105)
+    d <- clustered(7104); d$id <- seq_len(nrow(d)); d$start <- 0; f <- turboglmm(Surv(time, status) ~ x + trt + strata(clinic) + (1 + x | g), d, REML = FALSE); set.seed(7105)
     cut <- d$time * runif(nrow(d)); a <- d; a$time <- cut; a$status <- 0L; b <- d; b$start <- cut; s <- rbind(a, b)[sample(2 * nrow(d)), ]
-    g <- turboglmm(Surv(start, time, status) ~ x + trt + strata(clinic) + (1 + x | g), s, id = id); for (v in c("coefficients", "vcov", "varpar", "vcov_varpar", "loglik")) expect_equal(g[[v]], f[[v]], tolerance = 1e-7); expect_equal(ranef(g)$g, ranef(f)$g, tolerance = 1e-6, ignore_attr = TRUE)
+    g <- turboglmm(Surv(start, time, status) ~ x + trt + strata(clinic) + (1 + x | g), s, id = id, REML = FALSE); for (v in c("coefficients", "vcov", "varpar", "vcov_varpar", "loglik")) expect_equal(g[[v]], f[[v]], tolerance = 1e-7); expect_equal(ranef(g)$g, ranef(f)$g, tolerance = 1e-6, ignore_attr = TRUE)
     expect_equal(summary(g)$coefficients, summary(f)$coefficients, tolerance = 1e-6); expect_equal(g$cox$log.jump, f$cox$log.jump, tolerance = 1e-6)
-    z <- d; z$x <- 1e4 * z$x + 7e5; h <- turboglmm(Surv(time, status) ~ x + trt + strata(clinic) + (1 | g), z); k <- turboglmm(Surv(time, status) ~ x + trt + strata(clinic) + (1 | g), d); expect_equal(unname(fixef(h)) * c(1e4, 1), unname(fixef(k)), tolerance = 1e-6); expect_equal(logLik(h), logLik(k), tolerance = 1e-9)
+    z <- d; z$x <- 1e4 * z$x + 7e5; h <- turboglmm(Surv(time, status) ~ x + trt + strata(clinic) + (1 | g), z, REML = FALSE); k <- turboglmm(Surv(time, status) ~ x + trt + strata(clinic) + (1 | g), d, REML = FALSE); expect_equal(unname(fixef(h)) * c(1e4, 1), unname(fixef(k)), tolerance = 1e-6); expect_equal(logLik(h), logLik(k), tolerance = 1e-9)
     ctl <- turboglmm_control(ties = "breslow"); d$w <- rep(1:3, length.out = nrow(d)); r <- d[rep(seq_len(nrow(d)), d$w), ]; w <- turboglmm(Surv(time, status) ~ x + trt + (1 | g), d, weights = w, control = ctl); r <- turboglmm(Surv(time, status) ~ x + trt + (1 | g), r, control = ctl)
     for (v in c("coefficients", "vcov", "varpar", "vcov_varpar")) expect_equal(w[[v]], r[[v]], tolerance = 1e-7); expect_equal(as.numeric(logLik(w)), as.numeric(logLik(r)), tolerance = 1e-9)
 })
@@ -62,7 +62,7 @@ test_that("special cases are fitted", {
 })
 test_that("models and data that are not supported are explained", {
     d <- clustered(7109, 10, 4); d$h <- factor(rep(1:5, 8)); d$start <- d$time / 2; f <- function(form, ...) turboglmm(form, d, ...)
-    expect_error(f(Surv(time, status) ~ x + (1 | g), family = poisson), "'family' is not available for Cox"); expect_error(f(Surv(time, status) ~ x + (1 | g), REML = TRUE), "REML"); expect_error(f(Surv(time, status) ~ x + (1 | g) + (1 | h)), "nested and crossed")
+    expect_error(f(Surv(time, status) ~ x + (1 | g), family = poisson), "'family' is not available for Cox"); expect_error(f(Surv(time, status) ~ x + (1 | g), REML = 2), "REML"); expect_error(f(Surv(time, status) ~ x + (1 | g) + (1 | h)), "nested and crossed")
     expect_error(f(Surv(time, status) ~ x + (1 | g), nAGQ = 1), "at least 5"); expect_error(f(Surv(time, status) ~ x + cluster(g)), "random effect such as"); expect_error(f(Surv(time, status) ~ x + frailty(g)), "instead of frailty"); expect_error(f(Surv(time, status) ~ x * strata(h)), "interactions with strata")
     expect_error(f(Surv(start, time, status) ~ x + (1 | g)), "with the argument 'id'"); expect_s3_class(f(Surv(start, time, status) ~ x), "turboglmm"); expect_error(f(Surv(start, time, status) ~ x + (1 | g), entry = "from_zero"), "not available yet"); expect_output(print(f(Surv(start, time, status) ~ x + (1 | g), entry = "from_entry")), "40 of 40 persons")
     expect_error(f(Surv(time, status) ~ x + cs(1 + x | g)), "structure"); expect_error(f(x ~ trt + (1 | g), id = g), "arguments for Cox"); d$status <- 0; expect_error(f(Surv(time, status) ~ x + (1 | g)), "no events"); if (requireNamespace("mgcv", quietly = TRUE)) { d$status <- 1; expect_error(f(Surv(time, status) ~ s(x) + (1 | g)), "smooth") }
@@ -72,4 +72,38 @@ test_that("functions without a method for Cox models stop with a message", {
     calls <- expression(predict(f), predict(f, d), residuals(f), residuals(f, "quantile"), fitted(f), simulate(f), plot(f), plot_groups(f, "x"), average_effects(f, "trt"), average_predictions(f, "trt"), check_laplace(f), correct_laplace(f), influence(f), hatvalues(f), cluster_robust(f), bootstrap(f, nsim = 2), confint(f, method = "profile"), confint(f, method = "boot", nsim = 2),
         test_effects(f, "x", method = "lr"), test_effects(f, "x", method = "score"), test_effects(f, "x", method = "flip"), test_effects(f, "x", method = "bootstrap", nsim = 2), test_random(f), refit_response(f, d$time), smooth_terms(f), latent_factors(f), residual_correlation(f), power(f, nsim = 2))
     for (e in as.list(calls)) { m <- tryCatch({ eval(e); "no error" }, error = conditionMessage); expect_match(m, "Cox models", info = deparse1(e)) }
+})
+
+# Restricted likelihood: the log determinant is computed without the matrix for the jumps, and the gradient with a numerical derivative of that determinant.
+test_that("the restricted likelihood and its gradient agree with dense calculations", {
+    skip_if_not_installed("numDeriv")
+    for (ties in c("efron", "breslow")) for (slope in c(FALSE, TRUE)) for (size in list(c(5, 12), c(25, 2))) { # fewer groups than event times, and more
+        d <- clustered(7120, size[1], size[2], grid = 12); f <- turboglmm(if (slope) Surv(time, status) ~ x + trt + strata(clinic) + (1 + x | g) else Surv(time, status) ~ x + trt + strata(clinic) + (1 | g), d, REML = FALSE, control = turboglmm_control(ties = ties)) |> suppressWarnings()
+        M <- turboglmm:::model_of(f)$model; J <- cox_jumps(cox_response(f$frame[[1]], NULL, NULL), factor(d$clinic), ties); D <- turboglmm:::cox_design(M, J, factor(d$clinic), rep(1, nrow(d)))$data; rule <- turboglmm:::cox_rule(if (slope) 15L else 41L, ncol(D$Z))
+        th <- if (slope) c(0.8, 0.3, 0.5) else 0.8; K <- length(J$at); a <- log(J$count / 10) + sin(seq_len(K)) / 5; o <- turboglmm:::cox_derivatives_cpp(D, rule, c(0.4, -0.2), th, a, TRUE)
+        exact <- as.numeric(determinant(o$I_alpha / sqrt(tcrossprod(J$count)))$modulus); expect_equal(turboglmm:::cox_log_det_cpp(D, rule, c(0.4, -0.2), th, a, 1000L), exact, tolerance = 1e-10)
+        if (!slope && K > size[1]) expect_equal(turboglmm:::cox_log_det_cpp(D, rule, c(0.4, -0.2), th, a, K - 1L), exact, tolerance = 1e-10) # the matrix with the order of the number of groups
+        r <- function(v, g = FALSE) turboglmm:::cox_restricted_cpp(D, rule, c(0.4, -0.2), v, a, 100L, 1000L, g); z <- r(th, TRUE); expect_true(z$converged); o <- turboglmm:::cox_derivatives_cpp(D, rule, z$beta, th, z$alpha, TRUE); expect_lt(max(abs(o$score_alpha)), 1e-6); b <- 1:2
+        full <- rbind(cbind(o$I_xi[b, b], t(o$I_alpha_xi[, b])), cbind(o$I_alpha_xi[, b], o$I_alpha)); expect_equal(z$value, o$loglik - as.numeric(determinant(full)$modulus) / 2 + sum(log(J$count)) / 2, tolerance = 1e-9)
+        expect_equal(as.numeric(z$gradient), numDeriv::grad(function(v) r(v)$value, th), tolerance = 2e-3); expect_equal(z$variance, solve(full)[b, b], tolerance = 1e-8) # quadrature error
+    }
+})
+test_that("restricted maximum likelihood is the default and increases the standard deviation with few groups", {
+    d <- clustered(7121, 10, 20); f <- turboglmm(Surv(time, status) ~ x + trt + (1 | g), d); m <- update(f, REML = FALSE); expect_true(f$REML); expect_false(m$REML); expect_true(f$fit$converged); expect_gt(f$Sigma[[1]][1], m$Sigma[[1]][1]); expect_gt(vcov(f)["trt", "trt"], vcov(m)["trt", "trt"])
+    expect_output(print(f), "fit by REML"); expect_output(print(m), "fit by maximum likelihood"); expect_false(turboglmm(Surv(time, status) ~ x, d)$REML)
+    # the maximum over the standard deviation, and the variance of the coefficients, which includes the uncertainty of the standard deviation
+    J <- cox_jumps(cox_response(f$frame[[1]], NULL, NULL), factor(rep(1, 200)), "efron"); D <- turboglmm:::cox_design(turboglmm:::model_of(f)$model, J, factor(rep(1, 200)), rep(1, 200)); r <- function(s) turboglmm:::cox_restricted_cpp(D$data, turboglmm:::cox_rule(21L, 1L), c(0, 0), s, log(J$count / 100), 100L, 1000L, FALSE)
+    o <- optimize(function(s) r(s)$value, c(0.1, 4), maximum = TRUE, tol = 1e-8); expect_equal(exp(f$varpar[[1]]), o$maximum, tolerance = 1e-4); s <- o$maximum; h <- 1e-2; v <- -h^2 / (r(s + h)$value + r(s - h)$value - 2 * r(s)$value); slope <- (r(s + h)$beta - r(s - h)$beta) / (2 * h)
+    B <- as.matrix(D$B)[1:2, ]; expect_equal(unname(vcov(f)), unname(B %*% (r(s)$variance + v * tcrossprod(slope)) %*% t(B)), tolerance = 1e-3); expect_equal(sqrt(f$vcov_varpar[[1]]), sqrt(v) / s, tolerance = 1e-3)
+    expect_message(a <- anova(f, turboglmm(Surv(time, status) ~ x + (1 | g), d)), "maximum likelihood"); expect_equal(a$Chisq[2], 2 * as.numeric(logLik(m) - logLik(turboglmm(Surv(time, status) ~ x + (1 | g), d, REML = FALSE))), tolerance = 1e-6)
+})
+test_that("the median hazard ratio is that of two randomly chosen groups", {
+    d <- clustered(7122, 30, 8); f <- turboglmm(Surv(time, status) ~ x + (1 | g), d); h <- turboglmm:::median_hazard_ratio(f); s <- sqrt(f$Sigma[[1]][1]); set.seed(1); u <- matrix(rnorm(4e5, sd = s), 2)
+    expect_equal(h[1, "estimate"], median(exp(abs(u[1, ] - u[2, ]))), tolerance = 0.01, ignore_attr = TRUE); expect_equal(unname(h[1, 2:3]), unname(exp(sqrt(2) * qnorm(0.75) * confint(f, component = "varpar")[1, ])), tolerance = 1e-6)
+    expect_output(print(summary(f)), "Median hazard ratio"); expect_null(turboglmm:::median_hazard_ratio(turboglmm(Surv(time, status) ~ x + (1 + x || g), d)))
+})
+test_that("data with few events or few event times are explained", {
+    d <- clustered(7123, 12, 10); d$status[d$trt == 1] <- 0; expect_warning(turboglmm(Surv(time, status) ~ x + trt + (1 | g), d), "no events occurred in the rows with trt = 1")
+    d$status[d$g != "1"] <- 0; expect_error(turboglmm(Surv(time, status) ~ x + (1 | g), d), "only one level of 'g' has events")
+    e <- clustered(7124, 20, 10, grid = 0.5); expect_match(paste(check_fit(turboglmm(Surv(time, status) ~ x + (1 | g), e))$detail, collapse = " "), "cloglog")
 })

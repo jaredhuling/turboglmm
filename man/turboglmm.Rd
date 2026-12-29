@@ -57,7 +57,7 @@ formula are also available.}
 \item{subset, na.action, contrasts}{As in \code{\link[stats:glm]{stats::glm()}}.}
 
 \item{REML}{If \code{TRUE}, restricted maximum likelihood is used. The default is \code{TRUE} for
-Gaussian models with the identity link, as in \code{lme4::lmer()}, and \code{FALSE} otherwise.
+Gaussian models with the identity link, as in \code{lme4::lmer()}, and for Cox models, and \code{FALSE} otherwise.
 For other families, \code{TRUE} integrates the fixed effects out of the Laplace
 approximation. Functions that require a maximum likelihood fit, such as \code{\link[=anova]{anova()}}
 for models with different fixed effects, refit the model and report this in a message.}
@@ -315,11 +315,19 @@ give each stratum its own baseline hazard. A coefficient is the logarithm of a h
 effects are part of the hazard. The model has at present one grouping factor with at most three random coefficients, and
 the random effects are normally distributed.
 
-The baseline hazard has a jump at each event time. The jumps, the coefficients, and the variances are estimated together by maximum
-likelihood, and the integral over the random effects of each group is computed by adaptive quadrature with at least five points.
+The baseline hazard has a jump at each event time. The jumps, the coefficients, and the variances are estimated together, and the integral over the random effects of each group is computed by adaptive quadrature with at least five points.
 The package coxme uses a Laplace approximation of the partial likelihood instead, which is less accurate for groups
 with few events, such as litters or pairs of eyes. The estimates of the two packages therefore differ for such data. Without random effects, the estimates, the
 standard errors, and the log likelihood are those of \code{survival::coxph()}.
+
+Maximum likelihood estimates of the variances are too small on average if there are few groups, because the coefficients and the baseline hazard are
+estimated from the same data. By default, the variances are therefore estimated by restricted maximum likelihood, in which half of the log determinant of
+the information matrix of these parameters is subtracted from the log likelihood. \code{REML = FALSE} requests maximum likelihood, which is also used in three
+situations: likelihood ratio tests refit the models by maximum likelihood; the correction is omitted if the data have more than 1,000 events and more
+than 1,000 groups, where it is negligible; and with very few events, the restricted likelihood may have no maximum. In the last case, a message states this.
+
+For a random intercept, \code{summary()} prints the median hazard ratio. If two persons with the same covariates are chosen from two random groups, the hazard
+ratio between the person with the higher hazard and the other person has this median (Austin, Wagner, and Merlo 2017). It describes the variation between groups on the scale of a hazard ratio.
 
 Several rows for one person, for example with covariates that change over time, need the argument \code{id}. Dividing the time of a person into
 rows does not change the fit. If persons are first observed after time zero, the likelihood depends on when
@@ -355,4 +363,8 @@ if (requireNamespace("survival", quietly = TRUE)) {
   female <- subset(survival::rats, sex == "f")
   turboglmm(survival::Surv(time, status) ~ rx + (1 | litter), data = female)
 }
+}
+\references{
+Austin, P. C., Wagner, P., and Merlo, J. (2017). The median hazard ratio: a useful measure of variance and
+general contextual effects in multilevel survival analysis. \emph{Statistics in Medicine}, 36(6), 928-938.
 }

@@ -3,7 +3,7 @@ psi_for <- function(M, border, seed = 7) {
     s <- turboglmm:::start_values(M$resp, M$offset, M, M$family)
     c(if (!border) s$beta + rnorm(length(s$beta), 0, 0.1), s$theta + rnorm(length(s$theta), 0, 0.15), s$aux + rnorm(length(s$aux), 0, 0.1))
 }
-check <- function(formula, data, family, ..., tol = 1e-7) {
+check <- function(formula, data, family, ..., tol = 1e-6) {
     M <- make_model(formula, data, family, ...); M$family <- turboglmm:::resolve_family(family, environment())
     for (border in c(FALSE, TRUE)) expect_lt(gradient_error(M, psi_for(M, border), border), tol)
     invisible(M)

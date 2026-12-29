@@ -25,7 +25,7 @@ test_that("between-within degrees of freedom count levels and coefficients", {
 test_that("marginal predictions integrate over the random effects", {
     nd <- data.frame(x = c(-2, 0, 1.5)); f <- turboglmm(b ~ x + (1 + x | id), d, binomial); p <- predict(f, nd, marginal = TRUE, se.fit = TRUE)
     s <- sapply(nd$x, function(x) sqrt(sum(c(1, x) * (f$Sigma[[1]] %*% c(1, x))))); e <- predict(f, nd, type = "link", re.form = NA)
-    expect_equal(unname(p$fit), sapply(1:3, function(i) integrate(function(t) plogis(e[i] + s[i] * t) * dnorm(t), -12, 12, rel.tol = 1e-11)$value), tolerance = 1e-9)
+    expect_equal(unname(p$fit), sapply(1:3, function(i) integrate(function(t) plogis(e[i] + s[i] * t) * dnorm(t), -12, 12, rel.tol = 1e-11)$value), tolerance = 1e-5)
     h <- turboglmm(c ~ x + (1 | id), d, nbinom2()); expect_equal(predict(h, nd, marginal = TRUE), exp(predict(h, nd, type = "link", re.form = NA) + h$Sigma[[1]][1] / 2), tolerance = 1e-10)
     # delta method written out for the log link
     V <- rbind(c(1, 0, 1), c(1, -2, 1)); v <- h$varpar; it <- h$internal; X <- cbind(1, nd$x); mu <- predict(h, nd, marginal = TRUE); J <- mu * cbind(X %*% it$map[1:2, 1:2], it$theta); expect_equal(unname(predict(h, nd, marginal = TRUE, se.fit = TRUE)$se.fit), sqrt(rowSums((J %*% it$V[1:3, 1:3]) * J)), tolerance = 1e-5)

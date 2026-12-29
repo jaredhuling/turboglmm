@@ -18,7 +18,7 @@ test_that("a variance is not lost when the response has large units, as with tim
         y <- if (family$family == "t") d$t else d$y; d$small <- y; d$large <- 1e4 * y
         a <- turboglmm(small ~ x + (1 | id), d, family); expect_silent(b <- turboglmm(large ~ x + (1 | id), d, family))
         expect_true(a$fit$converged && b$fit$converged); expect_equal(as.numeric(logLik(b)) + 200 * log(1e4), as.numeric(logLik(a)), tolerance = 1e-7)
-        expect_equal(unname(b$varpar - a$varpar), if (family$link == "inverse") -log(1e4) else log(1e4), tolerance = 1e-3)
+        k <- if (family$link == "inverse") 1e-4 else 1e4; expect_equal(1 + unname(exp(b$varpar)) / k, 1 + unname(exp(a$varpar)), tolerance = 1e-3); expect_identical(b$singular, a$singular) # the variance can be zero
     }
 })
 
