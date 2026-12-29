@@ -150,6 +150,28 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// glm_start_cpp
+Rcpp::NumericVector glm_start_cpp(Rcpp::NumericMatrix X, Rcpp::NumericVector y, Rcpp::NumericVector w, Rcpp::NumericVector offset, int family, int link, double lower, double upper, Vec eta, Vec b, double tol, int maxit);
+RcppExport SEXP _turboglmm_glm_start_cpp(SEXP XSEXP, SEXP ySEXP, SEXP wSEXP, SEXP offsetSEXP, SEXP familySEXP, SEXP linkSEXP, SEXP lowerSEXP, SEXP upperSEXP, SEXP etaSEXP, SEXP bSEXP, SEXP tolSEXP, SEXP maxitSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Rcpp::NumericMatrix >::type X(XSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type y(ySEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type w(wSEXP);
+    Rcpp::traits::input_parameter< Rcpp::NumericVector >::type offset(offsetSEXP);
+    Rcpp::traits::input_parameter< int >::type family(familySEXP);
+    Rcpp::traits::input_parameter< int >::type link(linkSEXP);
+    Rcpp::traits::input_parameter< double >::type lower(lowerSEXP);
+    Rcpp::traits::input_parameter< double >::type upper(upperSEXP);
+    Rcpp::traits::input_parameter< Vec >::type eta(etaSEXP);
+    Rcpp::traits::input_parameter< Vec >::type b(bSEXP);
+    Rcpp::traits::input_parameter< double >::type tol(tolSEXP);
+    Rcpp::traits::input_parameter< int >::type maxit(maxitSEXP);
+    rcpp_result_gen = Rcpp::wrap(glm_start_cpp(X, y, w, offset, family, link, lower, upper, eta, b, tol, maxit));
+    return rcpp_result_gen;
+END_RCPP
+}
 // gaussian_eta_cpp
 Rcpp::NumericVector gaussian_eta_cpp(List data, Vec beta, Vec u, List Lambda);
 RcppExport SEXP _turboglmm_gaussian_eta_cpp(SEXP dataSEXP, SEXP betaSEXP, SEXP uSEXP, SEXP LambdaSEXP) {
@@ -640,6 +662,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_turboglmm_independent_columns_cpp", (DL_FUNC) &_turboglmm_independent_columns_cpp, 2},
     {"_turboglmm_positive_inverse_cpp", (DL_FUNC) &_turboglmm_positive_inverse_cpp, 2},
     {"_turboglmm_weighted_solve_cpp", (DL_FUNC) &_turboglmm_weighted_solve_cpp, 3},
+    {"_turboglmm_glm_start_cpp", (DL_FUNC) &_turboglmm_glm_start_cpp, 12},
     {"_turboglmm_gaussian_eta_cpp", (DL_FUNC) &_turboglmm_gaussian_eta_cpp, 4},
     {"_turboglmm_orthogonal_columns_cpp", (DL_FUNC) &_turboglmm_orthogonal_columns_cpp, 1},
     {"_turboglmm_memory_gb_cpp", (DL_FUNC) &_turboglmm_memory_gb_cpp, 0},

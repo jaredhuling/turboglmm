@@ -4,6 +4,7 @@
 #include <memory>
 #include "engine.h"
 #include "optimizer.h"
+#include "glm_start.h"
 double installed_memory(); // memory.cpp
 using namespace fgmm;
 using Rcpp::List; using Rcpp::Named; using Rcpp::as;
@@ -192,6 +193,13 @@ Rcpp::NumericVector weighted_solve_cpp(SEXP X, Vec w, Vec z) {
     SparseRows R; read_sparse(X, R); const int p = R.p; Mat A = Mat::Zero(p, p); R.crossproduct(w.data(), A, effective_threads()); Vec b = Vec::Zero(p); for (Index i = 0; i < R.n; ++i) R.add(i, w[i] * z[i], b.data());
     const double ridge = 1e-8 * A.diagonal().mean(); A.diagonal().array() += ridge; if (!dense_cholesky(A, effective_threads())) return Rcpp::NumericVector(0);
     A.triangularView<Eigen::Lower>().solveInPlace(b); A.triangularView<Eigen::Lower>().transpose().solveInPlace(b); return Rcpp::wrap(b);
+}
+// Starting values of the fixed effects, see glm_start.h. eta contains the linear predictors of the starting means and b coefficients with
+// valid means. Returns an empty vector if no valid update is found.
+// [[Rcpp::export]]
+Rcpp::NumericVector glm_start_cpp(Rcpp::NumericMatrix X, Rcpp::NumericVector y, Rcpp::NumericVector w, Rcpp::NumericVector offset, int family, int link, double lower, double upper, Vec eta, Vec b, double tol, int maxit) {
+    const Index n = X.nrow(); const GlmStart G{GlmStart::MapMat(X.begin(), n, X.ncol()), GlmStart::MapArr(y.begin(), n), GlmStart::MapArr(w.begin(), n), GlmStart::MapArr(offset.begin(), n), family, link, effective_threads(), lower, upper};
+    const Vec out = G.fit(eta, b, tol, maxit); return Rcpp::NumericVector(out.data(), out.data() + out.size());
 }
 // Linear predictor of a Gaussian model from the rows of its data.
 // [[Rcpp::export]]

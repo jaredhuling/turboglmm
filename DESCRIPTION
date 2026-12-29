@@ -24,7 +24,6 @@ SystemRequirements: OpenMP (optional)
 Depends:
     R (>= 4.1.0)
 Imports:
-    fastglm (>= 0.1.4),
     ggplot2 (>= 3.4.0),
     grDevices,
     grid,

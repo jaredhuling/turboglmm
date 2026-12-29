@@ -476,6 +476,25 @@ unit_of <- function(family, y) {
 }
 # Coefficients of the linear predictor closest to z.
 constant_mean <- function(E, z) { X <- E$ox$X; if (is_sparse(X)) weighted_solve_cpp(X, rep(1, length(z)), z) else as.numeric(crossprod(X, z)) / length(z) }
+# Coefficients of the generalized linear model without random effects, from its usual starting means (glm_start.h). NULL if no valid
+# coefficients are found.
+glm_start <- function(X, y, w, offset, family, tol = 1e-7, maxit = 30L) {
+    name <- family$family; link <- family$link
+    if (name == "Gamma" && any(y <= 0) || name == "poisson" && any(y < 0) || name == "gaussian" && link != "identity" && any(y <= 0)) return(NULL)
+    valid <- function(e, m) all(is.finite(e)) && all(is.finite(m)) && isTRUE(family$valideta(e)) && isTRUE(family$validmu(m))
+    eta <- family$linkfun(switch(name, poisson = y + 0.1, quasibinomial = (w * y + 0.5) / (w + 1), y))
+    # valid values of the linear predictor, if they are limited
+    range <- if (link == "identity" && name == "quasibinomial") c(0, 1) else if (name == "poisson" && link %in% c("identity", "sqrt") || name == "Gamma" && link %in% c("identity", "inverse")) c(0, Inf) else c(-Inf, Inf)
+    b <- glm_start_cpp(X, as.double(y), as.double(w), as.double(offset), c(gaussian = 0L, quasibinomial = 1L, poisson = 2L, Gamma = 3L)[[name]], link_codes[[link]], range[1L], range[2L], eta, constant_start(X, y, w, offset, family, valid), tol, maxit)
+    if (length(b)) b
+}
+# Coefficients of a constant mean if the design has a constant column, otherwise zero. With offsets, several constants are tried.
+constant_start <- function(X, y, w, offset, family, valid) {
+    b <- numeric(ncol(X)); j <- Find(function(j) X[1L, j] != 0 && all(X[, j] == X[1L, j]), which(X[1L, ] == X[nrow(X), ])); if (is.null(j)) return(b)
+    a <- family$linkfun(sum(w * y) / sum(w)); r <- range(offset); if (!is.finite(a)) return(b)
+    for (z in a - unique(c(0, sum(w * offset) / sum(w), mean(r), r))) { e <- z + r; if (valid(e, family$linkinv(e))) { b[j] <- z / X[1L, j]; break } }
+    b
+}
 start_values <- function(resp, offset, E, family, gram = NULL, zeros = FALSE) {
     n <- length(resp$y); limit <- 50000L; name <- family$family; d <- E$data
     if (!is.null(gram)) { # the same formulas as below, from the crossproducts of gram.h
@@ -522,11 +541,9 @@ start_values <- function(resp, offset, E, family, gram = NULL, zeros = FALSE) {
         yy <- if (base == "prob") pmin(pmax(y / pmax(resp$size, 1e-300), 0), 1) else y
         ww <- if (base == "prob") resp$size else resp$wt
         keep <- pos & ww > 0
-        # a plain GLM from fastglm; its failure is not a failure of the mixed model
-        b <- if (is_sparse(X)) tryCatch(sparse_start(column_storage(X[keep, , drop = FALSE]), yy[keep], ww[keep], offset[keep], fam0), error = function(e) NULL)
-        fit <- if (!is_sparse(X)) tryCatch(suppressWarnings(fastglm::fastglmPure(X[keep, , drop = FALSE], yy[keep], family = fam0,
-                                          weights = ww[keep], offset = offset[keep], method = 2L, maxit = 30L)), error = function(e) NULL)
-        if (!is.null(fit)) b <- as.numeric(fit$coefficients)
+        # a plain GLM; its failure is not a failure of the mixed model
+        b <- tryCatch(if (is_sparse(X)) sparse_start(column_storage(X[keep, , drop = FALSE]), yy[keep], ww[keep], offset[keep], fam0)
+                      else glm_start(X[keep, , drop = FALSE], yy[keep], ww[keep], offset[keep], fam0), error = function(e) NULL)
         if (is.null(b)) b <- NA
         if (length(b) != p || any(!is.finite(b)) || max(abs(b)) > 50 * unit_of(family, y)) {
             z <- tryCatch(lin(switch(base, count = y + 0.5, prob = (y + 0.5) / (resp$size + 1), positive = y, real = if (family$link == "identity") y else pmax(y, 0.1 * mean(abs(y))))), error = function(e) y)

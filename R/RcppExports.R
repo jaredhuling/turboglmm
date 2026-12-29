@@ -45,6 +45,10 @@ weighted_solve_cpp <- function(X, w, z) {
     .Call(`_turboglmm_weighted_solve_cpp`, X, w, z)
 }
 
+glm_start_cpp <- function(X, y, w, offset, family, link, lower, upper, eta, b, tol, maxit) {
+    .Call(`_turboglmm_glm_start_cpp`, X, y, w, offset, family, link, lower, upper, eta, b, tol, maxit)
+}
+
 gaussian_eta_cpp <- function(data, beta, u, Lambda) {
     .Call(`_turboglmm_gaussian_eta_cpp`, data, beta, u, Lambda)
 }

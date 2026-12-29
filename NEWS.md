@@ -2,6 +2,7 @@
 
 This is the first development version. The README lists the available models and the defaults that differ from those of lme4 and glmmTMB.
 
+* The packages fastglm, bigmemory, and BH are no longer required, so that installation from source is faster. The part of the fastglm algorithm that computes starting values is now included in this package, and the estimates are unchanged.
 * The default degrees of freedom for non-Gaussian responses were too small, often 1, if every group has one row, as in `cbind(events, n - events) ~ treatment + (1 | id)`, or if a model has a random intercept for each observation. They were also too small if few groups have several rows. The p-values were then too large and the confidence intervals too wide.
 * Models without fixed effects and with a transformed response, such as `log(y) ~ (1 | id)`, are fitted correctly. Previously, the untransformed response was included as a covariate without a message, so that `log(y) ~ y + (1 | id)` was fitted. Formulas with an explicit intercept, as in `log(y) ~ 1 + (1 | id)`, and formulas with covariates were not affected. The intercept is also removed in `y ~ (1 | id) - 1`, where it had been kept.
 * Models with one curve for each group and no common curve, as in `y ~ s(x, id, bs = "fs")`, are fitted from additional starting values, because their likelihood often has two maxima. Previously, the lower one was returned in 200 of 1,200 simulated data sets, compared with 3 now. See the vignette on accuracy.
