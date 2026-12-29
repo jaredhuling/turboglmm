@@ -17,7 +17,7 @@ The package is under development, and its interface may change.
 remotes::install_github("jaredhuling/turboglmm", build_vignettes = TRUE)
 ```
 
-**Contents:** [Example](#example) · [Models and inference](#models-and-inference) · [Defaults that differ from *lme4* and *glmmTMB*](#defaults-that-differ-from-lme4-and-glmmtmb) · [Computing time](#computing-time) · [Zero inflation and dispersion](#random-effects-for-zero-inflation-and-dispersion) · [Limitations](#limitations) · [References](#references)
+**Contents:** [Example](#example) · [Models](#models) · [Tests, effects, and predictions](#tests-effects-and-predictions) · [Vignettes](#vignettes) · [Defaults that differ from *lme4* and *glmmTMB*](#defaults-that-differ-from-lme4-and-glmmtmb) · [Computing time](#computing-time) · [Zero inflation and dispersion](#random-effects-for-zero-inflation-and-dispersion) · [Limitations](#limitations) · [References](#references)
 
 ## Example
 
@@ -58,7 +58,76 @@ The function `check_fit()` states in words whether the search for the estimates 
 check_fit(fit)
 ```
 
-The following vignettes provide further guidance.
+## Models
+
+The outcome determines the `family`, and the remaining structure of the model is specified by terms of the formula or by additional arguments of `turboglmm()`.
+
+### Outcomes
+
+| Outcome | Specification |
+|:--|:--|
+| Continuous | `gaussian()`, or `t_family()` if there are outliers |
+| Positive | `Gamma()`, `lognormal()`, `inverse.gaussian()` |
+| Nonnegative, including exact zeros | `tweedie()` |
+| Binary, or number of successes | `binomial()`, or `betabinomial()` with overdispersion |
+| Ordered categories | `cumulative()` with a logit, probit, complementary log-log, or Cauchy link |
+| Counts | `poisson()`, or `nbinom2()` and `nbinom1()` with overdispersion |
+| Counts without zeros | `truncated_poisson()`, `truncated_nbinom2()`, `truncated_nbinom1()` |
+| Proportions | `beta_family()`, or `ordbeta()` if 0 and 1 can occur |
+| Time to an event | Cox model, with the response `Surv(time, status)` or `Surv(start, stop, status)` |
+
+### Random effects and correlation
+
+| Structure | Example |
+|:--|:--|
+| Random intercepts and slopes | `(1 + time \| patient)` |
+| Nested groups | `(1 \| school/class)` |
+| Crossed groups | `(1 \| student) + (1 \| item)` |
+| Several coefficients with a structured covariance matrix | `diag()`, `cs()`, `ar1()`, `toep()`, as in `cs(0 + treatment \| clinic)` |
+| Process at irregular times | `exp(time \| patient)` |
+| Spatial process | `mat(x + y \| 1)` |
+| Many species, items, or outcomes, with a reduced-rank covariance matrix | `rr(0 + species \| site, d = 2)` |
+| Related levels, such as members of a family | `(1 \| person)` with `cov = list(person = K)` for a known matrix `K` |
+| Correlated residuals in Gaussian models | `correlation = ~ ar1(time \| patient)` |
+
+### Other parts of a model
+
+| Part | Example |
+|:--|:--|
+| Nonlinear effects of covariates | `s(x)` and `t2(x, z)`, as in *mgcv* |
+| One curve for each group | `s(x) + s(x, group, bs = "fs")` |
+| Excess zeros | `ziformula = ~ x + (1 \| group)` |
+| Dispersion or residual variance that depends on covariates | `dispformula = ~ x + (1 \| group)` |
+| Different baseline hazards in a Cox model | `strata(hospital)` |
+| Sampling weights of a survey | `svyglmm()` with a design from `survey::svydesign()` |
+
+Most of these parts can be combined, but some outcomes have fewer options:
+
+* Cox models have random intercepts and slopes for nested and crossed groups, and `cov`. Smooth terms and structured or reduced-rank covariance matrices are not available for them.
+* Ordinal models can include smooth terms and all types of random effects, but not zero inflation or a dispersion model.
+* Zero inflation is available for counts, binary outcomes, and proportions, and for Gamma and lognormal models. A dispersion model requires a distribution with a dispersion parameter.
+
+Combinations that are not available stop with a message.
+
+The parameters are estimated by maximum likelihood or REML, and REML is the default for Gaussian and Cox models. The likelihood is computed by adaptive Gauss-Hermite quadrature or by the Laplace approximation. The function `turboglmm_many()` fits the same model to each column of a matrix of responses.
+
+## Tests, effects, and predictions
+
+| Purpose | Function |
+|:--|:--|
+| Effects on the scale of the outcome, such as risk differences and risk ratios | `average_effects()`, `average_predictions()` |
+| Effects of treatments that were not randomized | `average_effects()` with `balancing_weights` |
+| Tests of coefficients, terms, and contrasts | `summary()`, `test_effects()`, `anova()` |
+| Tests of random effects | `test_random()` |
+| Confidence intervals | `confint()`, `bootstrap()` |
+| Cluster-robust standard errors | `cluster_robust()` |
+| Predictions and estimates for single groups | `predict()`, `ranef()`, `plot_groups()` |
+| Assessment of a model | `check_fit()`, `check_tests()`, `test_proportional()`, `influence()`, `plot()` |
+| Power and sample size | `plan_study()`, `power()` |
+
+Tests use small-sample degrees of freedom by default. The available methods include Satterthwaite and Kenward-Roger degrees of freedom for Gaussian models, likelihood ratio tests, and the parametric bootstrap. Fitted models can also be used with *car*, *emmeans*, *marginaleffects*, *performance*, *DHARMa*, and *broom*.
+
+## Vignettes
 
 | Vignette | Content |
 |:--|:--|
@@ -72,31 +141,6 @@ The following vignettes provide further guidance.
 | `vignette("troubleshooting")` | Messages about a fit, their causes, and remedies |
 | `vignette("speed")` | Computing time and memory in comparison with *glmmTMB* and *lme4*, and settings for large data |
 | `vignette("accuracy")` | How often the maximum is found, the accuracy of the approximations, and error rates of tests |
-
-## Models and inference
-
-| Modeling need | Scope |
-|:--|:--|
-| Response distributions | Gaussian, t, binomial, beta-binomial, beta, ordered beta for proportions that include 0 and 1, Poisson, negative binomial (two forms), zero-truncated counts, Gamma, lognormal, inverse Gaussian, and Tweedie |
-| Ordinal outcomes | Cumulative logit, probit, complementary log-log, and Cauchy models for ordered categories (`family = cumulative()`), with any of the random effects below, the probability of each category, and treatment effects on these probabilities |
-| Random effects | Nested, crossed, and multivariate, with unstructured, diagonal, compound symmetric, autoregressive, and Toeplitz covariance matrices, or a known covariance between levels (`cov`) |
-| Processes in time and space | For all response distributions, random effects at irregular times or spatial coordinates with exponential, squared-exponential, or Matérn correlation, such as `exp(time \| id)` and `mat(x + y \| 1)`, with predictions at new times and locations |
-| Many correlated coefficients | Reduced-rank covariance matrices such as `rr(0 + species \| site, d = 2)`, for the joint analysis of many species, items, or outcomes, with loadings and scores from `latent_factors()` |
-| Correlated residuals | For Gaussian models, `correlation` with autoregressive, exponential, squared-exponential, Matérn, compound symmetric, Toeplitz, and unstructured correlation, for repeated measures, irregular times, and spatial coordinates |
-| Excess zeros and unequal dispersion | Separate models for the zero-inflation probability (`ziformula`) and the dispersion (`dispformula`), each with fixed and random effects |
-| Times to an event | Cox models for `Surv(time, status)` and `Surv(start, stop, status)` with nested and crossed random effects, `strata()`, late entry, tied times, and weights, estimated by adaptive quadrature for one grouping factor and by the Laplace approximation for several. Survival probabilities, expected numbers of recurrent events, and their averages over a population. A test and plot of proportional hazards. |
-| Nonlinear covariate effects | The smooth terms `s()` and `t2()` of *mgcv*, including one random curve for each group, as in `s(x) + s(x, id, bs = "fs")`, with thousands of groups |
-| Estimation | Maximum likelihood or REML, which is the default for Gaussian models, with the Laplace approximation, adaptive Gauss-Hermite quadrature for one grouping factor, or a second-order correction for crossed factors (`correct_laplace()`) |
-| Tests of terms and contrasts | `test_effects()`: Wald tests with small-sample degrees of freedom (Satterthwaite or Kenward-Roger for Gaussian models, between-within for others), likelihood ratio, score, and parametric bootstrap tests, and a sign-flip score test that does not require the variances and correlations to be correct. `check_fit()` and `check_tests()` examine whether the p-values are reliable |
-| Effect sizes | `average_effects()`: risk differences, risk ratios, odds ratios, and slopes for a population, with standard errors |
-| Treatments that were not randomized | `average_effects()` with `balancing_weights`, an augmented inverse probability weighted (AIPW) estimator, which requires that either the model or the weights are correct and adjusts for unmeasured differences between clusters when treatment varies within them |
-| Survey data | `svyglmm()`: sampling weights at each stage of a design from `survey::svydesign()`, for nested random intercepts and slopes, with standard errors that use the strata and the primary sampling units |
-| Tests of random effects | `test_random()`, with a reference distribution that accounts for the boundary at zero |
-| Intervals and standard errors | Wald, profile likelihood (including standard deviations and correlations), and bootstrap intervals; cluster-robust standard errors |
-| Predictions and assessment | Conditional and marginal predictions with standard errors, simulation, quantile residuals, and diagnostic plots |
-| Influence of single groups | `influence()`: changes of the estimates and Cook's distance when each group is left out |
-| Many responses | `turboglmm_many()` fits one model to each column of a matrix |
-| Other packages | Methods for *car*, *emmeans*, *marginaleffects*, *performance*, *DHARMa*, and *broom*-style summaries |
 
 ## Defaults that differ from *lme4* and *glmmTMB*
 
