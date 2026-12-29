@@ -55,3 +55,16 @@ test_that("quadrature with a square-root link is centered at the highest mode of
         l <- vapply(list(1, 5, 25, "auto"), function(q) as.numeric(logLik(turboglmm(y ~ x1 + x2 + (1 | id), d, poisson("sqrt"), nAGQ = q))), 0); expect_lt(diff(range(l)), 1)
     }
 })
+test_that("a parameter about which the data contain no information does not affect the standard errors of the others", {
+    # the curvature of the last parameter is zero, but rounding error leaves a value in its row
+    H <- diag(c(48.56, 48.56, 10.96, 0)); H[1, 2] <- H[2, 1] <- 1.44; H[3, 4] <- H[4, 3] <- 1.3e-12; f <- turboglmm:::safe_inverse
+    V <- f(H); expect_equal(V[1:3, 1:3], solve(H[1:3, 1:3])); expect_true(is.finite(V[4, 4]) && V[4, 4] > 1e8); expect_equal(V[4, 1:3], c(0, 0, 0))
+    expect_true(all(is.finite(f(matrix(0, 1, 1))))); H <- crossprod(matrix(c(2, 1, 0, 1, 3, 1, 0, 1, 1e-4), 3)); expect_equal(f(H), solve(H), tolerance = 1e-6)
+    # beta-binomial and binomial models are the same with one trial per observation
+    set.seed(4); d <- data.frame(g = gl(20, 10), x = rep(0:1, each = 100)); worst <- 0
+    for (i in 1:20) {
+        d$y <- rbinom(200, 1, plogis(-0.4 + 0.5 * d$x + rnorm(20, 0, 0.3)[d$g])); a <- turboglmm(y ~ x + (1 | g), d, betabinomial()); b <- turboglmm(y ~ x + (1 | g), d, binomial())
+        expect_equal(as.numeric(logLik(a)), as.numeric(logLik(b)), tolerance = 1e-3); expect_true(all(is.finite(vcov(a)))); if (b$Sigma[[1L]][1L] > 1e-6) worst <- max(worst, abs(sqrt(diag(vcov(a)) / diag(vcov(b))) - 1))
+    }
+    expect_lt(worst, 0.1)
+})

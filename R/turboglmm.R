@@ -939,7 +939,15 @@ num_jacobian <- function(f, x) {
 # standard errors of unaffected coefficients stay correct.
 safe_inverse <- function(H) {
     if (!length(H)) return(H)
-    d <- sqrt(pmax(abs(diag(H)), 1e-300)); R <- H / tcrossprod(d)
+    # At a minimum, |H_ij| <= sqrt(H_ii H_jj). Where this fails clearly, the smaller of the two curvatures is zero up to rounding
+    # error, as for the dispersion of a beta-binomial model with one trial per observation, and so is the rest of its row.
+    h <- abs(diag(H)); over <- which(abs(H) > 2 * sqrt(tcrossprod(h)), arr.ind = TRUE); over <- over[over[, 1L] != over[, 2L], , drop = FALSE]
+    none <- unique(c(which(h == 0), ifelse(h[over[, 1L]] <= h[over[, 2L]], over[, 1L], over[, 2L])))
+    if (length(none)) {
+        V <- matrix(0, nrow(H), ncol(H)); V[-none, -none] <- safe_inverse(H[-none, -none, drop = FALSE])
+        V[cbind(none, none)] <- 1e9 / pmax(h[none], 1e-12); return(V)
+    }
+    d <- sqrt(pmax(h, 1e-300)); R <- H / tcrossprod(d)
     if (any(!is.finite(R))) return(matrix(NA_real_, nrow(H), ncol(H))) # only for fits that failed
     if (nrow(H) > 60L) { # much faster than the decomposition below; the limit for small eigenvalues is 1e-9 there
         V <- positive_inverse_cpp(R, 1e-9); if (!length(V)) V <- positive_inverse_cpp(R + diag(1e-9, nrow(R)), 5e-10)
