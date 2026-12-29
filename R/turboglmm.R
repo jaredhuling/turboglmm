@@ -227,7 +227,7 @@
 #' `type = "survival"` the probability of no event up to the given `times`. [average_predictions()] and [average_effects()] average these probabilities over the persons in the data and over the
 #' random effects. [test_proportional()] tests the assumption of proportional hazards and shows how the coefficients change over time.
 #'
-#' Residuals, cluster-robust standard errors, and functions based on simulation are not available for Cox models yet and stop with a message.
+#' Residuals, cluster-robust standard errors, and functions based on simulation are not available for Cox models yet and stop with a message. `vignette("cox-models")` contains worked examples.
 #' @section Relation to other packages:
 #' The Laplace approximation can use either the observed or the expected
 #' information of the random effects. This package and glmmTMB use the observed

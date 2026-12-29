@@ -22,6 +22,7 @@ articles:
   - coming-from-lme4
   - treatment-effects
   - ordinal
+  - cox-models
   - survey-weights
   - planning-a-study
   - troubleshooting

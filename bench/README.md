@@ -46,3 +46,11 @@ Each simulated data set has its own seed. Other package versions or another comp
 ## Other vignettes
 
 The scripts `study/speed_*.R` belong to the speed vignette, and `survey.R` belongs to the vignette on survey weights. The comments at the beginning of each script describe how it is run.
+
+## Vignette on Cox models
+
+The script `study/cox_groups.R` compares *turboglmm* and *coxme* in 3,000 simulated data sets. Its arguments are the number of data sets for each design, the number of processes, and the file for the results.
+
+```sh
+Rscript study/cox_groups.R 1000 4 results/cox_groups.rds
+```

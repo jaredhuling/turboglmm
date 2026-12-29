@@ -79,5 +79,5 @@ test_proportional(fit)
 \dontshow{\}) # examplesIf}
 }
 \seealso{
-\code{\link[=turboglmm]{turboglmm()}} for Cox models, \link{turboglmm_families} for cumulative models, and \code{vignette("ordinal")}.
+\code{\link[=turboglmm]{turboglmm()}} for Cox models, \link{turboglmm_families} for cumulative models, \code{vignette("ordinal")}, and \code{vignette("cox-models")}.
 }

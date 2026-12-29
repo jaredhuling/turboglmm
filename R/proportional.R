@@ -31,7 +31,7 @@
 #' @param ... Not used.
 #' @return A data frame of class `turboglmm_proportional` with one row for each term and one for all terms together. The attribute `"estimates"` contains
 #'   the coefficients at each event time (at most 200) or threshold, with standard errors and confidence limits, and the attribute `"common"` contains the estimates under the assumption.
-#' @seealso [turboglmm()] for Cox models, [turboglmm_families] for cumulative models, and `vignette("ordinal")`.
+#' @seealso [turboglmm()] for Cox models, [turboglmm_families] for cumulative models, `vignette("ordinal")`, and `vignette("cox-models")`.
 #' @examplesIf requireNamespace("survival", quietly = TRUE)
 #' library(survival)
 #' fit <- turboglmm(Surv(tstart, tstop, status) ~ treat + age + (1 | id), cgd, id = id)

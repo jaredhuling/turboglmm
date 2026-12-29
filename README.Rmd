@@ -66,6 +66,7 @@ The following vignettes provide further guidance.
 | `vignette("coming-from-lme4")` | Corresponding calls in *lme4* and *glmmTMB*, and the reasons that results can differ |
 | `vignette("treatment-effects")` | Treatment effects, with balancing weights for treatments that were not randomized |
 | `vignette("ordinal")` | Ratings and other ordered categories: cumulative models, probabilities of the categories, and assessment of proportional odds |
+| `vignette("cox-models")` | Times to an event: hazard ratios within groups, survival probabilities, proportional hazards, random effects compared with strata and clustered standard errors, recurrent events |
 | `vignette("survey-weights")` | Mixed models for survey data: the weighted likelihood, its assumptions, and when it is not accurate |
 | `vignette("planning-a-study")` | Power, smallest detectable effect, and sample size for studies with grouped data or repeated measurements |
 | `vignette("troubleshooting")` | Messages about a fit, their causes, and remedies |

@@ -352,7 +352,7 @@ a warning is given if few events were observed early. This option is available f
 \code{type = "survival"} the probability of no event up to the given \code{times}. \code{\link[=average_predictions]{average_predictions()}} and \code{\link[=average_effects]{average_effects()}} average these probabilities over the persons in the data and over the
 random effects. \code{\link[=test_proportional]{test_proportional()}} tests the assumption of proportional hazards and shows how the coefficients change over time.
 
-Residuals, cluster-robust standard errors, and functions based on simulation are not available for Cox models yet and stop with a message.
+Residuals, cluster-robust standard errors, and functions based on simulation are not available for Cox models yet and stop with a message. \code{vignette("cox-models")} contains worked examples.
 }
 
 \section{Relation to other packages}{

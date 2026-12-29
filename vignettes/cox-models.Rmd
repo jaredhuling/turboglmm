@@ -1,0 +1,359 @@
+---
+title: "Cox models with random effects"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Cox models with random effects}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+
+
+*turboglmm* fits Cox proportional hazards models with random effects to the times until an event in grouped data, such as patients of the same clinic, the two eyes of a patient, or repeated infections of the same person. The response is a `Surv()` object from the [*survival*](https://CRAN.R-project.org/package=survival) package, and the baseline hazard is left unspecified, as in `coxph()`. This article estimates the effect of laser treatment on the loss of vision. The effect is reported as a hazard ratio and as a difference between probabilities, and the results are compared with those of stratification and of clustered standard errors. The later sections describe recurrent events, nested and crossed random effects, persons who enter a study late, and the accuracy of the estimates.
+
+## A trial of laser treatment
+
+
+
+The data frame `retinopathy` in the *survival* package is from a trial with 197 patients who had diabetic retinopathy with a high risk of losing their vision. One eye of each patient was chosen at random and treated with a laser, and the other eye was not treated. The event is the loss of vision in an eye, defined as a visual acuity below 5/200 at two visits in a row. The variable `futime` is the time in months until the loss of vision or the end of follow-up. The shortest time in which the event could be recorded was 6.5 months, and it has been subtracted from all times.
+
+
+``` r
+library(turboglmm)
+library(survival)
+
+eyes <- survival::retinopathy
+eyes$treatment <- factor(eyes$trt, levels = 0:1, labels = c("none", "laser"))
+head(eyes[c("id", "treatment", "type", "futime", "status")], 4)
+#>   id treatment     type futime status
+#> 1  5     laser    adult  46.23      0
+#> 2  5      none    adult  46.23      0
+#> 3 14     laser juvenile  42.50      0
+#> 4 14      none juvenile  31.30      1
+```
+
+Vision was lost in 101 of the untreated eyes and in 54 of the treated eyes. The two eyes of a patient share the severity of the disease and other characteristics of the patient that affect the risk, so their times cannot be treated as independent.
+
+## The model and its hazard ratio
+
+Let $x_{ij}$ equal 1 if eye $j$ of patient $i$ was treated and 0 otherwise. The hazard of losing vision at time $t$ is
+
+$$h_{ij}(t) = h_0(t)\,\exp(\beta x_{ij} + b_i), \qquad b_i \sim N(0, \sigma^2).$$
+
+The baseline hazard $h_0(t)$ can have any form. The random effect $b_i$ multiplies the hazard of both eyes of patient $i$ by the same factor $\exp(b_i)$, and the standard deviation $\sigma$ describes how much the patients differ.
+
+
+``` r
+fit <- turboglmm(Surv(futime, status) ~ treatment + (1 | id), data = eyes)
+summary(fit)
+#> Cox mixed model fit by REML (Adaptive Gauss-Hermite Quadrature, nAGQ = 11)
+#>   ['turboglmm']
+#> z-tests, because the covariates vary within groups
+#> Formula: Surv(futime, status) ~ treatment + (1 | id)
+#>    Data: eyes
+#> 
+#> REML criterion at convergence: 1701.2
+#> 
+#> Random effects:
+#>  Groups Name        Variance Std.Dev.
+#>  id     (Intercept) 1.066    1.033   
+#> Median hazard ratio between two levels of id: 2.68 (95% CI 1.99 to 4.11)
+#> Number of events: 155, rows: 394, groups:  id, 197
+#> 
+#> Fixed effects (log hazard ratios within groups):
+#>                Estimate Hazard Ratio Std. Error  df t value Pr(>|t|)    
+#> treatmentlaser  -0.9431       0.3894     0.1845 Inf  -5.112 3.19e-07 ***
+#> ---
+#> Signif. codes:  0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1
+```
+
+
+
+The hazard ratio compares the two eyes of the same patient. The hazard of a treated eye is 0.39 times that of the untreated eye (95% confidence interval 0.27 to 0.56).
+
+The standard deviation of the random effects is 1.03 on the scale of the log hazard. The *median hazard ratio* in the output expresses the same variation as a ratio. Suppose that two patients are chosen at random and that their eyes received the same treatment. The hazard of the patient at higher risk divided by that of the other patient has a median of 2.7 ([Austin, Wagner, and Merlo 2017](https://doi.org/10.1002/sim.7188)). For comparison, the hazard of an untreated eye is $1/0.39 = 2.6$ times that of the treated eye of the same patient. The differences between patients are therefore about as large as the effect of the treatment.
+
+## Probability of retaining vision
+
+The function `average_predictions()` estimates the probability that no event has occurred by the given times. Here, this is the probability that an eye has retained its vision. The probabilities are averaged over the distribution of the random effects, so they refer to a population of patients like those in the trial.
+
+
+``` r
+retained <- average_predictions(fit, "treatment", times = seq(0, 60, by = 2))
+plot(retained) + ggplot2::labs(x = "Months", y = "Probability of retained vision")
+```
+
+<img src="cox-figs/probabilities-1.png" alt="Estimated probability of retained vision over 60 months with 95% confidence bands. The curve for treated eyes is above that for untreated eyes at all times, and the two confidence bands do not overlap after the first months." width="100%" />
+
+The difference between the two curves at a given time and its standard error are obtained from `average_effects()`.
+
+
+``` r
+average_effects(fit, "treatment", times = c(12, 36, 60))
+#> Difference in the average survival probability, averaged over the random effects
+#> 
+#>      contrast time estimate std.error conf.low conf.high statistic  df  p.value
+#>  laser - none   12    0.121    0.0237   0.0746     0.167      5.11 Inf 3.30e-07
+#>  laser - none   36    0.206    0.0374   0.1330     0.279      5.52 Inf 3.46e-08
+#>  laser - none   60    0.230    0.0420   0.1480     0.313      5.49 Inf 4.03e-08
+#> 
+#> 95% confidence intervals
+```
+
+
+
+The estimated probability of retaining vision for 60 months is 44% without treatment and 67% with treatment, a difference of 23 percentage points (95% confidence interval 15 to 31).
+
+For single eyes, `predict(fit, type = "survival", times = 60)` uses the estimated random effect of the patient. With `marginal = TRUE`, the prediction is averaged over the random effects, which is appropriate for a patient who is not in the data.
+
+## Treatment effects by type of diabetes
+
+
+
+The variable `type` states whether diabetes was diagnosed before the age of 20 (`juvenile`) or later (`adult`). An interaction allows the hazard ratio of the treatment to differ between the two types.
+
+
+``` r
+bytype <- turboglmm(Surv(futime, status) ~ treatment * type + (1 | id), data = eyes)
+average_effects(bytype, "treatment", times = 60, by = "type")
+#> Difference in the average survival probability, averaged over the random effects
+#> 
+#>      contrast     type time estimate std.error conf.low conf.high statistic  df  p.value
+#>  laser - none juvenile   60    0.129    0.0547   0.0216     0.236      2.35 Inf   0.0186
+#>  laser - none    adult   60    0.357    0.0605   0.2380     0.476      5.90 Inf 3.61e-09
+#> 
+#> 95% confidence intervals
+```
+
+The estimated increase in the probability of retaining vision for 60 months is 13 percentage points for patients with juvenile diabetes and 36 percentage points for patients with adult diabetes. The hazard ratios are 0.59 and 0.21. A likelihood ratio test provides evidence that they differ (p = 0.006):
+
+
+``` r
+same <- turboglmm(Surv(futime, status) ~ treatment + type + (1 | id), data = eyes)
+anova(same, bytype)
+#> models refitted by maximum likelihood (REML = FALSE) so that their likelihoods are comparable
+#> Likelihood ratio tests
+#> 
+#> same: Surv(futime, status) ~ treatment + type + (1 | id)
+#> bytype: Surv(futime, status) ~ treatment * type + (1 | id)
+#>        npar    AIC    BIC  logLik  Chisq Df Pr(>Chisq)   
+#> same      3 1706.4 1715.5 -850.20                        
+#> bytype    4 1700.7 1712.9 -846.37 7.6736  1   0.005603 **
+#> ---
+#> Signif. codes:  0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1
+```
+
+The variances were estimated by restricted maximum likelihood (REML). Restricted likelihoods of models with different covariates are not comparable, and `anova()` therefore refits both models by maximum likelihood, as the message states. The following sections return to the model with a common hazard ratio, because its single coefficient is easier to compare between methods.
+
+## Assessment of the proportional hazards assumption
+
+The model assumes that the hazard ratio of the treatment within a patient is the same at all times. The function `test_proportional()` tests this assumption against a log hazard ratio that changes with time. Without random effects, the test is that of `cox.zph()` in the *survival* package.
+
+
+``` r
+proportional <- test_proportional(fit)
+proportional
+#> Test of proportional hazards
+#> 
+#>           Chisq df p.value
+#> treatment 1.076  1     0.3
+#> 
+#> Function of time in the test: 1 - Kaplan-Meier estimate
+#> 
+#> Coefficients (log hazard ratios) at early, middle, and late event times,
+#> with standard errors in parentheses
+#>                constant    time 1.97   time 13.97   time 43.03
+#> treatmentlaser    -0.93 -0.85 (0.34) -0.99 (0.37) -1.27 (0.35)
+```
+
+
+
+
+``` r
+plot(proportional) + ggplot2::labs(x = "Months")
+```
+
+<img src="cox-figs/proportional-1.png" alt="Estimated log hazard ratio of laser treatment over time with a 95% confidence band. The curve is close to the dashed line at the common estimate for most of the follow-up, is somewhat higher in the first year, and is lower after 40 months, where the band is wide." width="100%" />
+
+The test provides no evidence that the hazard ratio changes (p = 0.30). The curve shows the estimated log hazard ratio over time with 95% confidence limits, the dashed line is the estimate of the model, and the marks at the bottom are the event times. The estimates after 40 months are lower than the common value, but only 20 of the 155 events occurred in this period, and the confidence limits are wide. A large p-value does not show that the hazard ratio is constant, because the test may not detect moderate changes in data with few events. The plot and its confidence limits indicate which changes are compatible with the data.
+
+## Random effects, strata, and clustered standard errors
+
+
+
+Two other methods are common for grouped times to an event. A stratified model gives each group its own baseline hazard. The other method fits a Cox model without random effects and computes standard errors that allow for dependence within groups, which are known as clustered or robust standard errors. They are available in `coxph()` but not in *turboglmm*.
+
+
+``` r
+turboglmm(Surv(futime, status) ~ treatment + strata(id), data = eyes)
+coxph(Surv(futime, status) ~ treatment, data = eyes, cluster = id)
+```
+
+
+
+|Method                    | Hazard ratio| 95% interval| Log hazard ratio| Standard error|
+|:-------------------------|------------:|------------:|----------------:|--------------:|
+|Random effects            |         0.39| 0.27 to 0.56|            -0.94|           0.18|
+|Strata                    |         0.38| 0.26 to 0.57|            -0.96|           0.20|
+|Clustered standard errors |         0.46| 0.34 to 0.61|            -0.78|           0.15|
+
+
+
+The stratified model estimates the same quantity as the model with random effects, the hazard ratio between the two eyes of a patient, without an assumption about the distribution of the differences between patients. The estimate uses only the patients for whom one eye lost its vision while the other was still under observation. This was the case for 117 patients. The treated eye was affected first in 28 of them and the untreated eye in 83, and both eyes were affected at the same recorded time in 6. If these 6 patients are counted once for each eye, the ratio of the numbers is $(28 + 6)/(83 + 6) = 0.38$, which is the estimated hazard ratio. The standard error is larger than with random effects, because comparisons between patients are not used. For the same reason, the effect of a variable that is constant within patients, such as the type of diabetes, cannot be estimated with strata.
+
+The Cox model without random effects estimates a different quantity. It compares treated and untreated eyes in the whole population, and its hazard ratio of 0.46 is closer to 1. This is expected when patients differ in their risk, even if the hazard ratio is the same for each patient. Untreated eyes of patients at high risk lose their vision early, so the untreated eyes that remain under observation belong increasingly to patients at low risk. The same selection occurs more slowly among the treated eyes. The hazards of the two groups of remaining eyes therefore tend to become more similar, and the hazard ratio in the population tends to move toward 1 over time. The estimate is thus an average over the follow-up period and depends on its length.
+
+The choice depends on the question and on the data:
+
+* Random effects are suitable if the comparison within groups is of interest, if the variation between groups is to be estimated, or if predictions for groups are needed. They can also be used when a treatment is given to whole groups, such as clinics, in which case the hazard ratio compares two groups with the same value of the random effect. The model assumes that the random effects are independent of the covariates. Randomization of the treatment ensures this, whereas in an observational study patients at high risk may be treated more often.
+* Strata are suitable if the treatment varies within groups. They do not require independence between the treatment and the risk of the group, and the baseline hazards of the groups can differ in form as well as in level. The estimates are less precise, particularly if the groups are small.
+* Clustered standard errors are suitable if the hazard ratio in the population is of interest and there are many groups, because these standard errors tend to be too small with few groups.
+
+The probabilities in the previous sections refer to the population as well, because they are averaged over the random effects. A model with random effects can therefore be used to report both the effect within a patient and the difference in the population.
+
+## Recurrent events
+
+
+
+The data frame `cgd` in the *survival* package is from a placebo-controlled trial of gamma interferon in 128 patients with chronic granulomatous disease, an inherited disorder of the immune system. The events are serious infections, and a patient can have several. Each row describes a period of a patient's follow-up in days, from `tstart` to `tstop`, and `status` equals 1 if the period ended with an infection.
+
+
+``` r
+head(cgd[c("id", "treat", "tstart", "tstop", "status")], 4)
+#>   id   treat tstart tstop status
+#> 1  1  rIFN-g      0   219      1
+#> 2  1  rIFN-g    219   373      1
+#> 3  1  rIFN-g    373   414      0
+#> 4  2 placebo      0     8      1
+```
+
+The argument `id` identifies the rows of the same person. The random effect describes that some patients are more susceptible to infections than others.
+
+
+``` r
+infection <- turboglmm(Surv(tstart, tstop, status) ~ treat + (1 | id), data = cgd, id = id)
+infection
+#> Cox mixed model fit by REML (Adaptive Gauss-Hermite Quadrature, nAGQ = 11)
+#>   ['turboglmm']
+#> Formula: Surv(tstart, tstop, status) ~ treat + (1 | id)
+#>    Data: cgd
+#> 
+#> REML criterion at convergence: 653.3
+#> 
+#> Random effects:
+#>  Groups Name        Variance Std.Dev.
+#>  id     (Intercept) 0.7549   0.8688  
+#> Median hazard ratio between two levels of id: 2.29 (95% CI 1.68 to 3.73)
+#> Number of events: 76, persons: 128, rows: 203, groups:  id, 128
+#> 
+#> Fixed Effects:
+#> treatrIFN-g 
+#>      -1.072
+```
+
+
+
+With `type = "events"`, the averages are expected numbers of events up to the given times.
+
+
+``` r
+average_predictions(infection, "treat", times = 365, type = "events")
+#> Average expected number of events, averaged over the random effects
+#> 
+#>    treat time estimate std.error conf.low conf.high
+#>  placebo  365    1.220     0.251    0.816     1.830
+#>   rIFN-g  365    0.419     0.113    0.245     0.715
+#> 
+#> 95% confidence intervals
+average_effects(infection, "treat", times = 365, type = "events", compare = "ratio")
+#> Ratio of average expected numbers of events, averaged over the random effects
+#> 
+#>          contrast time estimate std.error conf.low conf.high statistic  df p.value
+#>  rIFN-g / placebo  365    0.342     0.322    0.181     0.647     -3.33 126 0.00113
+#> 
+#> 95% confidence intervals; standard errors are for the logarithm
+```
+
+The expected number of infections in the first year is 1.22 with placebo and 0.42 with gamma interferon. Their ratio, 0.34, equals the hazard ratio of the model. For a patient with random effect $b_i$, the expected number up to time $t$ is $H_0(t)\exp(\beta x_i + b_i)$, where $H_0(t)$ is the integral of the baseline hazard from 0 to $t$. The average of $\exp(b_i)$ is the same for both treatments and cancels from the ratio. For recurrent events, the hazard ratio is therefore also the ratio of the expected numbers in the population, in contrast to the hazard ratio for a single event.
+
+The model assumes that an infection does not change the later hazard of the patient. A covariate for the number of previous infections could describe such a change. Covariates that change over time are specified in the same way as recurrent events, with one row for each period in which the covariates are constant and `status` equal to 0 for the periods that end without an event.
+
+## Nested and crossed random effects
+
+
+
+The patients of this trial were treated in 13 centers. The term `(1 | center / id)` specifies random effects for the centers and for the patients within the centers.
+
+
+``` r
+nested <- turboglmm(Surv(tstart, tstop, status) ~ treat + (1 | center / id), data = cgd, id = id)
+VarCorr(nested)
+#>  Groups    Name        Variance Std.Dev.
+#>  id:center (Intercept) 0.6177   0.786   
+#>  center    (Intercept) 0.04397  0.2097
+anova(infection, nested)
+#> models refitted with the Laplace approximation so that their likelihoods are comparable
+#> Likelihood ratio tests
+#> 
+#> infection: Surv(tstart, tstop, status) ~ treat + (1 | id)
+#> nested: Surv(tstart, tstop, status) ~ treat + (1 | center/id)
+#> 
+#> Note: a test that sets a variance to zero is conservative (see ?anova.turboglmm)
+#>           npar    AIC    BIC  logLik  Chisq Df Pr(>Chisq)
+#> infection    2 658.04 662.70 -327.02                     
+#> nested       3 659.92 666.92 -326.96 0.1185  1     0.7306
+```
+
+The estimated standard deviation between centers is 0.21, compared with 0.79 between the patients of a center. The likelihood ratio test does not provide evidence that the risk of infection differed between the centers (p = 0.73). A test that sets a variance to zero is conservative, but the p-value here is large enough that this does not affect the conclusion. Crossed random effects are specified as in *lme4*, for example `(1 | patient) + (1 | surgeon)`. The argument `cov` accepts a known covariance matrix between the levels of a grouping factor, such as a matrix of genetic relationships.
+
+## Late entry
+
+In some studies, persons are first observed some time after time zero. An example is a study in which time is measured from diagnosis and patients join months or years later. A person can then contribute to the comparison only from the time of entry, which is specified by the first argument of `Surv(entry_time, time, status)`. If the model has random effects, the likelihood also depends on when these effects start to act, and the argument `entry` must be specified.
+
+* With `entry = "from_entry"`, the random effects act only after entry. An example is the effect of a clinic to which patients are referred when they join the study.
+* With `entry = "from_zero"`, the random effects act from time zero, and only persons without an event could enter. An example is a genetic risk shared by the members of a family. Families at high risk are then less likely to be observed, because their members more often had the event before entry, and the likelihood corrects for this selection.
+
+The data do not show which of the two situations applies, so *turboglmm* stops with an explanation if the argument is missing. The correction with `"from_zero"` requires that some persons were observed from about time zero, because the hazard before entry could not be estimated otherwise. Its assumptions and its accuracy in simulated data are described in the section on Cox models of `?turboglmm`.
+
+## Estimation and accuracy
+
+
+
+The coefficients and the baseline hazard are estimated by maximizing the likelihood in which the random effects have been integrated out. With one grouping factor and at most three random effects for each group, this integral is computed by adaptive Gauss-Hermite quadrature. For nested and crossed random effects, the Laplace approximation is used. The variances are estimated by REML, because maximum likelihood estimates of variances are too small on average if there are few groups.
+
+The [*coxme*](https://CRAN.R-project.org/package=coxme) package fits the same model with the Laplace approximation and by maximum likelihood. We compared version 2.2.22 of this package with *turboglmm* in simulated data of three kinds, with 1,000 data sets each. The baseline hazard was constant and equal to 1, the log hazard ratio of the treatment was 0.5, and the random effects were normally distributed. The censoring times were uniform between 0.2 and 2, so that about two thirds of the persons had an event.
+
+| Design | Groups | Persons in each group | Treatment | SD of the random effects |
+|:--|--:|--:|:--|--:|
+| Pairs | 200 | 2 | one person of each pair | 1 |
+| Clinics | 50 | 8 | whole clinics | 0.5 |
+| Few clinics | 10 | 40 | whole clinics | 0.5 |
+
+The next table contains the average estimates and the percentage of 95% confidence intervals for the log hazard ratio that included the true value of 0.5. Ideally, the averages equal the true values and the percentage is 95. With 1,000 data sets, a percentage of 95 has a standard error of about 0.7.
+
+
+
+|Design      |Package     | Log hazard ratio (true value 0.5)| True SD| Average SD| Intervals that include 0.5|
+|:-----------|:-----------|---------------------------------:|-------:|----------:|--------------------------:|
+|Pairs       |*turboglmm* |                              0.50|       1|       1.01|                      95.0%|
+|            |*coxme*     |                              0.48|       1|       0.90|                      95.0%|
+|Clinics     |*turboglmm* |                              0.51|     0.5|       0.49|                      93.7%|
+|            |*coxme*     |                              0.50|     0.5|       0.47|                      93.1%|
+|Few clinics |*turboglmm* |                              0.50|     0.5|       0.49|                      95.7%|
+|            |*coxme*     |                              0.50|     0.5|       0.45|                      90.3%|
+
+
+
+The average log hazard ratios of both packages were close to 0.5. The largest deviation was that of *coxme* for pairs, 0.48. The estimated standard deviations of *coxme* were about 10% too small for pairs, where the Laplace approximation is less accurate because each group has at most two events, and for few clinics, where maximum likelihood estimates are too small. Those of *turboglmm* were within 3% of the true values. With 10 clinics, 90.3% of the intervals of *coxme* and 95.7% of those of *turboglmm* included the true value. In addition to the larger standard deviation, *turboglmm* uses a t distribution with degrees of freedom based on the number of groups if a covariate is constant within groups, whereas *coxme* uses the normal distribution. The simulation has normal random effects and proportional hazards within groups, so it does not show how either package performs if these assumptions are violated. The code is in the file [`cox_groups.R`](https://github.com/jaredhuling/turboglmm/blob/main/bench/study/cox_groups.R) of the repository.
+
+For the retinopathy data, *coxme* estimates a standard deviation of 0.88 and a hazard ratio of 0.41, compared with 1.03 and 0.39 above.
+
+## Options and limitations
+
+Tied event times are treated with Efron's method, and `turboglmm_control(ties = "breslow")` requests Breslow's method. The formula can contain `strata()` terms together with random effects, for example to allow a different baseline hazard for each hospital while patients have random intercepts. Survival probabilities are available for times up to the longest follow-up in the data. For later times, `predict()` and `average_predictions()` stop with an explanation, because the baseline hazard cannot be estimated without a parametric model.
+
+Smooth terms, residuals, and functions that rely on simulation, such as `bootstrap()`, are not available for Cox models. The package does not fit models for competing risks or models with a parametric baseline hazard.
+
+## Disclaimer
+
+Claude assisted with the writing of this vignette under the supervision of Jared Huling, who has reviewed all of the writing and work.
