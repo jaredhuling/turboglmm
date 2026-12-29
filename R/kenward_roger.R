@@ -23,6 +23,8 @@ kr_components <- function(object, rows) {
             list(cpp = list(kind = 1L, cor = if (ar) 0L else 4L, kern = max(t$engine$kernel, 0L), lev = cut(t$f), pos = t$coords[t$index[rows], , drop = FALSE]), psi = c(th[1L]^2, if (ar) tanh(th[2L]) else th[2L]),
                  unit = c(1, 1), linear = 1L, flat = FALSE, value = local({ ar <- ar; function(p) list(v = p[1L], par = matrix(if (ar) p[2L] else exp(p[2L]))) }))
         } else if (t$known) list(cpp = list(kind = 2L, lev = as.integer(t$index)[rows] - 1L, K = tcrossprod(t$extra)), psi = th[1L]^2, unit = 1, linear = 1L, flat = TRUE, value = function(p) list(v = p))
+        else if (!is.null(t$Q)) { f <- factor(as.integer(t$f)[rows]); o <- as.integer(levels(f)); E <- Matrix::sparseMatrix(i = o, j = seq_along(o), x = 1, dims = c(nrow(t$Q), length(o)))
+            list(cpp = list(kind = 2L, lev = as.integer(f) - 1L, K = as.matrix(Matrix::solve(Matrix::forceSymmetric(t$Q), E)[o, , drop = FALSE])), psi = th[1L]^2, unit = 1, linear = 1L, flat = TRUE, value = function(p) list(v = p)) }
         else c(list(cpp = list(kind = 0L, lev = cut(t$f), Z = unname(t$Z[rows, , drop = FALSE]))), kr_structure(M, i, theta))
     }
     # residuals: one variance or a model for it, and possibly a correlation

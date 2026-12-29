@@ -64,7 +64,8 @@ static Engine* new_gram(const List& data) {
     const Eigen::Map<Vec> y = as<Eigen::Map<Vec>>(data["y"]), wt = as<Eigen::Map<Vec>>(data["wt"]), offset = as<Eigen::Map<Vec>>(data["offset"]);
     std::vector<Engine::GramFactor> fac;
     for (int f = 0; f < factors.size(); ++f) {
-        const List g = factors[f]; const Rcpp::NumericMatrix Z = g["Z"]; const Rcpp::IntegerVector lev = g["lev"]; Factor h; // no copies, because the types match
+        const List g = factors[f]; if (g.containsElementNamed("Q")) return nullptr;
+        const Rcpp::NumericMatrix Z = g["Z"]; const Rcpp::IntegerVector lev = g["lev"]; Factor h; // no copies, because the types match
         h.m = as<int>(g["m"]); h.K = h.Kc = h.Kz = h.Kzc = Z.ncol(); if (g.containsElementNamed("K") && as<int>(g["K"]) != h.K) return nullptr;
         h.Lambda = Mat::Zero(h.K, h.K); fac.push_back({lev.begin(), Z.begin(), h.m, h.K}); P.fac.push_back(h);
     }
@@ -109,15 +110,22 @@ SEXP engine_new_cpp(List data, bool compress = false, bool crossproducts = true)
         h.m = as<int>(g["m"]); h.Z = as<Mat>(g["Z"]); h.Kz = h.Kzc = static_cast<int>(h.Z.cols()); h.K = g.containsElementNamed("K") ? as<int>(g["K"]) : h.Kz;
         h.lev = as<std::vector<int>>(g["lev"]);
         if (P.parts.size()) part.push_back(as<std::vector<int>>(g["part"]));
+        if (g.containsElementNamed("Q")) { h.Q = as<SpMat>(g["Q"]); P.hidden = true; }
         h.Kc = h.K; P.fac.push_back(std::move(h));
     }
+    if (P.hidden) { // see `Q` in engine.h; the rows with the same levels of all factors are adjacent
+        Factor h; h.K = 1; h.lev.assign(P.n, 0); h.Z.resize(P.n, 0); P.solver = 1;
+        for (Index i = 1; i < P.n; ++i) { bool same = true; for (const auto& g : P.fac) same = same && g.lev[i] == g.lev[i - 1]; h.lev[i] = h.lev[i - 1] + !same; }
+        h.m = h.lev[P.n - 1] + 1; P.fac.insert(P.fac.begin(), std::move(h)); if (P.parts.size()) part.insert(part.begin(), std::vector<int>());
+    }
+    const int shift = P.hidden;
     List terms = data["terms"];
     // the first column of a position term marks the rows that contain its predictor
-    for (int t = 0; t < terms.size(); ++t) { List g = terms[t]; if (as<int>(g["type"]) == POSITION) { Factor& h = P.fac[as<int>(g["factor"])]; const int zc = as<int>(g["zcol"]); h.Kc = std::min(h.Kc, as<int>(g["col"])); h.Kzc = std::min(h.Kzc, zc); h.Z.col(zc).setOnes(); } }
+    for (int t = 0; t < terms.size(); ++t) { List g = terms[t]; if (as<int>(g["type"]) == POSITION) { Factor& h = P.fac[as<int>(g["factor"]) + shift]; const int zc = as<int>(g["zcol"]); h.Kc = std::min(h.Kc, as<int>(g["col"])); h.Kzc = std::min(h.Kzc, zc); h.Z.col(zc).setOnes(); } }
     if (P.parts.size()) expand_rows(P, part);
     for (int t = 0; t < terms.size(); ++t) {
         List g = terms[t]; CovTerm c;
-        c.type = as<int>(g["type"]); c.k = as<int>(g["k"]); c.factor = as<int>(g["factor"]); c.col = as<int>(g["col"]); c.zcol = as<int>(g["zcol"]);
+        c.type = as<int>(g["type"]); c.k = as<int>(g["k"]); c.factor = as<int>(g["factor"]) + shift; c.col = as<int>(g["col"]); c.zcol = as<int>(g["zcol"]);
         c.extra = as<Mat>(g["extra"]); c.start = P.ntheta; P.ntheta += c.npar();
         P.terms.push_back(c);
         if (c.type == POSITION) {
@@ -278,7 +286,7 @@ List engine_eval_cpp(SEXP ptr, Vec psi, bool border, bool gradient, double tol) 
 // [[Rcpp::export]]
 void engine_set_state_cpp(SEXP ptr, Vec u, Vec beta) {
     Engine& E = *Rcpp::XPtr<Engine>(ptr);
-    if (u.size() == E.q) E.u = u;
+    if (E.P.hidden) { if (u.size() == E.q2) E.u.tail(E.q2) = u; } else if (u.size() == E.q) E.u = u;
     if (beta.size() == E.P.p) E.beta = beta;
 }
 
@@ -287,10 +295,10 @@ static Mat inverse_of(const Eigen::LLT<Mat>& L, int nt) { if (L.rows() < 200) re
 static List state(Engine& E, const Vec& psi) {
     Vec g; const double f = E.gram ? E.gram_value(psi, &g, true) : E.objective(psi, &g, 1e-20);
     Mat half; if (E.border && E.P.p && E.KX.rows()) { half = E.KX.transpose(); E.Cllt.matrixL().solveInPlace(half); } // covariance from the fixed effects: half'half
-    List Lam(E.F), cv(E.F); std::vector<std::vector<double>> pb(E.pt.size()), pv(E.pt.size()); // by level and position
-    for (int k = 0; k < E.F; ++k) {
+    const int hidden = E.P.hidden; List Lam(E.F - hidden), cv(E.F - hidden); std::vector<std::vector<double>> pb(E.pt.size()), pv(E.pt.size()); // by level and position
+    for (int k = hidden; k < E.F; ++k) {
         const Factor& h = E.P.fac[k];
-        Lam[k] = Rcpp::wrap(h.Lambda.topLeftCorner(h.Kzc, h.Kc));
+        Lam[k - hidden] = Rcpp::wrap(h.Lambda.topLeftCorner(h.Kzc, h.Kc));
         // conditional covariance of b for each level, Kzc x Kzc x m
         const int Kc = h.Kc, Kr = h.Kzc; Rcpp::NumericVector a(Rcpp::Dimension(Kr, Kr, h.m));
         for (Index l = 0; l < h.m; ++l) {
@@ -303,11 +311,11 @@ static List state(Engine& E, const Vec& psi) {
                 pb[t].insert(pb[t].end(), b.data(), b.data() + n); pv[t].insert(pv[t].end(), v.data(), v.data() + n);
             }
         }
-        cv[k] = a;
+        cv[k - hidden] = a;
     }
     Vec eta = E.rc.on ? E.raw_eta() : E.eta; Mat aux(E.P.parts.size() ? E.P.nobs : 0, E.P.parts.size()); // random parts of the other predictors
     if (E.P.fs.multi) { eta.resize(E.P.nobs); for (Index i = 0; i < E.P.nobs; ++i) { eta[i] = E.eta[i * E.P.nrow]; for (int d = 1; d < E.P.D; ++d) aux(i, d - 1) = E.eta[i * E.P.nrow + d]; } }
-    return List::create(Named("value") = f, Named("gradient") = g, Named("u") = E.u, Named("beta") = E.beta, Named("eta") = eta, Named("eta_random") = aux,
+    return List::create(Named("value") = f, Named("gradient") = g, Named("u") = hidden ? Vec(E.u.tail(E.q2)) : E.u, Named("beta") = E.beta, Named("eta") = eta, Named("eta_random") = aux,
                         Named("Lambda") = Lam, Named("condvar") = cv,
                         Named("cov_beta") = E.border && E.P.p ? inverse_of(E.Cllt, E.threads()) : Mat(0, 0),
                         Named("cuts") = E.cuts, Named("p_mode") = f, Named("whitened") = E.rc.on ? E.s : Vec(), Named("position_sd") = [&] { Vec o(E.pt.size()); for (size_t t = 0; t < E.pt.size(); ++t) o[t] = E.pt[t].sd; return o; }(), Named("position_b") = Rcpp::wrap(pb), Named("position_v") = Rcpp::wrap(pv));
@@ -665,7 +673,7 @@ List engine_fit_cpp(SEXP ptr, Vec theta_aux, Vec beta, Vec prec, bool reml, bool
 
 struct UseQuadrature {
     Engine& E;
-    UseQuadrature(Engine& e, const Vec& node, const Vec& lweight) : E(e) { E.placed = false; E.border = false; E.gh_node = node; E.gh_lw = lweight; }
+    UseQuadrature(Engine& e, const Vec& node, const Vec& lweight) : E(e) { if (node.size() > 1 && E.F != 1) Rcpp::stop("quadrature is available only for one grouping factor with independent levels"); E.placed = false; E.border = false; E.gh_node = node; E.gh_lw = lweight; }
     ~UseQuadrature() { E.placed = false; E.gh_node.resize(0); E.gh_lw.resize(0); }
 };
 
@@ -806,6 +814,17 @@ Mat engine_scores_cpp(SEXP ptr, Vec psi, Vec node, Vec lweight, Rcpp::IntegerVec
     return -out;
 }
 
+// Variances of the random effects with a known inverse covariance matrix for sigma = 1, that is, the diagonal of Q^{-1}, for each
+// factor with such a matrix.
+// [[Rcpp::export]]
+List engine_prior_variance_cpp(SEXP ptr) {
+    Engine& E = *Rcpp::XPtr<Engine>(ptr); if (!E.P.hidden) return List();
+    E.border = false; if (!E.factorize(Vec::Zero(E.P.n))) Rcpp::stop("a matrix in 'cov_inverse' is not positive definite");
+    E.selected_inverse(); List out(E.F - 1);
+    for (int f = 1; f < E.F; ++f) if (E.P.fac[f].Q.size()) { Vec v(E.P.fac[f].m); for (Index l = 0; l < v.size(); ++l) v[l] = E.sinv(E.P.fac[f].off + l, E.P.fac[f].off + l); out[f - 1] = v; }
+    return out;
+}
+
 // Standard normal values z, one row per observation in the engine's order, with the correlation of
 // the residuals at the variance parameters psi (used with the fixed effects integrated out).
 // [[Rcpp::export]]
@@ -827,7 +846,7 @@ Mat rescor_values_cpp(int type, int k, Vec par) {
 // [[Rcpp::export]]
 Vec engine_correction_cpp(SEXP ptr, Mat psi, Mat eps) {
     Engine& E = *Rcpp::XPtr<Engine>(ptr);
-    const RMat e = eps; Vec out(psi.cols());
+    RMat e = eps; Vec out(psi.cols()); if (E.P.hidden) { e = RMat::Zero(E.q, eps.cols()); e.bottomRows(E.q2) = eps; }
     for (Index j = 0; j < psi.cols(); ++j) { out[j] = E.laplace_correction(psi.col(j), e); Rcpp::checkUserInterrupt(); }
     return out;
 }
@@ -841,7 +860,8 @@ List engine_newrow_cpp(SEXP ptr, List Z, List lev, bool slopes = true) {
     Engine& E = *Rcpp::XPtr<Engine>(ptr);
     if (E.F == 0) Rcpp::stop("no random effects");
     std::vector<Mat> z(E.F); std::vector<Rcpp::IntegerVector> l(E.F);
-    for (int f = 0; f < E.F; ++f) { z[f] = as<Mat>(Z[f]) * E.P.fac[f].Lambda; l[f] = as<Rcpp::IntegerVector>(lev[f]); }
+    const int hidden = E.P.hidden; if (hidden) { const R_xlen_t m = as<Rcpp::IntegerVector>(lev[0]).size(); z[0] = Mat::Zero(m, 1); l[0] = Rcpp::IntegerVector(m, -1); }
+    for (int f = hidden; f < E.F; ++f) { z[f] = as<Mat>(Z[f - hidden]) * E.P.fac[f].Lambda; l[f] = as<Rcpp::IntegerVector>(lev[f - hidden]); }
     const Index n = z[0].rows(); const int p = E.P.p;
     Vec v(n); Mat D = Mat::Zero(slopes ? n : 0, p);
     const Index bs = 32;
@@ -872,7 +892,8 @@ Vec row_variance_cpp(SEXP ptr, List Z, List lev, SEXP X, Mat V, Mat rest, Mat G)
     const Index n = rest.rows(); if (!G.size()) G = -E.KX;
     if (G.rows() != E.q || G.cols() != p || V.rows() != p + r) Rcpp::stop("internal error: dimensions in row_variance_cpp()");
     std::vector<Mat> z(E.F); std::vector<Rcpp::IntegerVector> l(E.F); std::vector<const int*> lp(E.F); std::vector<char> used(E.q, 0);
-    for (int f = 0; f < E.F; ++f) { z[f] = as<Mat>(Z[f]) * E.P.fac[f].Lambda; l[f] = as<Rcpp::IntegerVector>(lev[f]); lp[f] = l[f].begin(); }
+    const int hidden = E.P.hidden; if (hidden) { z[0] = Mat::Zero(n, 1); l[0] = Rcpp::IntegerVector(n, -1); lp[0] = l[0].begin(); }
+    for (int f = hidden; f < E.F; ++f) { z[f] = as<Mat>(Z[f - hidden]) * E.P.fac[f].Lambda; l[f] = as<Rcpp::IntegerVector>(lev[f - hidden]); lp[f] = l[f].begin(); }
     const auto first = [&](int f, Index i) { return (f == 0 ? Index(0) : E.q0 + E.P.fac[f].off) + Index(lp[f][i]) * E.P.fac[f].K; };
     for (int f = 0; f < E.F; ++f) for (Index i = 0; i < n; ++i) if (lp[f][i] >= 0) for (int a = 0; a < E.P.fac[f].K; ++a) used[first(f, i) + a] = 1;
     std::vector<Index> at(E.q, -1), rows; for (Index k = 0; k < E.q; ++k) if (used[k]) { at[k] = rows.size(); rows.push_back(k); }

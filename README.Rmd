@@ -87,7 +87,7 @@ The outcome determines the `family`, and the remaining structure of the model is
 | Process at irregular times | `exp(time \| patient)` |
 | Spatial process | `mat(x + y \| 1)` |
 | Many species, items, or outcomes, with a reduced-rank covariance matrix | `rr(0 + species \| site, d = 2)` |
-| Related levels, such as members of a family | `(1 \| person)` with `cov = list(person = K)` for a known matrix `K` |
+| Related levels, such as members of a family | `(1 \| person)` with `cov = list(person = K)` for a known matrix `K`, or `cov_inverse` for its sparse inverse |
 | Correlated residuals in Gaussian models | `correlation = ~ ar1(time \| patient)` |
 
 ### Other parts of a model
@@ -103,7 +103,7 @@ The outcome determines the `family`, and the remaining structure of the model is
 
 Most of these parts can be combined, but some outcomes have fewer options:
 
-* Cox models have random intercepts and slopes for nested and crossed groups, and `cov`. Smooth terms and structured or reduced-rank covariance matrices are not available for them.
+* Cox models have random intercepts and slopes for nested and crossed groups, and `cov`. Smooth terms, structured or reduced-rank covariance matrices, and `cov_inverse` are not available for them.
 * Ordinal models can include smooth terms and all types of random effects, but not zero inflation or a dispersion model.
 * Zero inflation is available for counts, binary outcomes, and proportions, and for Gamma and lognormal models. A dispersion model requires a distribution with a dispersion parameter.
 

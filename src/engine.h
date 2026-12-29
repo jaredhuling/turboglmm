@@ -72,6 +72,7 @@ struct Factor {
     std::vector<int> optr, obs;  // rows by level (factors 1, ...)
     Mat Lambda;                  // Kz x K, the identity in the columns after Kc
     std::vector<int> lo, hi;     // rows of the nonzero elements of each column of Lambda
+    SpMat Q;                     // inverse covariance matrix of u between the levels, or empty for the identity; K = 1. See below
 };
 
 // Random effects in several linear predictors. Let predictor 0 be eta and let parts[d - 1]
@@ -82,6 +83,12 @@ struct Factor {
 // Every observation therefore becomes D + D(D - 1)/2 rows with fixed designs g_d and
 // g_d + g_e and scalar weights, and all matrix computations are those of the model with one
 // predictor. Such weights can be negative although M is positive definite.
+//
+// Known inverse covariance matrix between the levels of a factor. With b = sigma u and u ~ N(0, Q^{-1}),
+//   -log L ~= -loglik(u) + u'Q u / 2 + log det(H) / 2 - log det(Q) / 2,   H = T'WT + Q.
+// H has the nonzero pattern of Q and of the rows of the data. Factor 0 has a block diagonal H and cannot have such
+// a matrix. The model therefore receives a first factor without coefficients in the model (`hidden`), with one level for each combination
+// of the levels of the other factors. Its rows of T are zero, so that u = 0 and its part of H is the identity.
 struct Problem {
     Index n = 0; int p = 0;      // rows of the designs of eta and the random effects
     Index nobs = 0;              // observations; n = nobs * nrow
@@ -90,6 +97,7 @@ struct Problem {
     std::vector<std::vector<int>> part; // predictor of each column of each factor
     double max_sd = 8;           // see wall()
     double max_gb = 16;          // memory allowed for the system of the crossed factors
+    bool hidden = false;         // is factor 0 the one described above?
     int solver = 0;              // 0: by predicted time and memory, 1: direct, 2: iterative
     Vec y, size, wt, offset;
     RMat X; SparseRows Xs;       // the design of the fixed effects is one of the two; see fixed_design.h
@@ -277,6 +285,7 @@ public:
     SpMat Sinv_sp;                   // full symmetric selected inverse
     std::vector<int> lp_map;
     Mat S, Sinv;
+    Vec pivot0;                      // squared pivots of the factorization of Q and the identity matrices, see init_prior()
     std::vector<double> A, B;        // Cholesky factors of A_j; W_j = B_j L_j^{-T}, column-major r_j x K0
     std::vector<double> H00, H20;    // blocks of H^{-1}
     double logdet_u = 0, logdet_c = 0;
@@ -367,8 +376,28 @@ public:
         H00.resize(q0 * K0); H20.resize(rrow.size() * K0); Vwork.resize(B.size());
         u = Vec::Zero(q); beta = Vec::Zero(P.p);
         eta.resize(n); s.resize(n); w.resize(n); dw.resize(n);
+        if (P.hidden) init_prior();
         for (Index i = 0; i < P.y.size(); ++i) if (P.fs.fam != ORDINAL)
             P.constant += (P.cw.size() ? P.cw[P.fac[0].lev[i]] : 1) * data_constant(P.fs.fam, Obs{P.y[i], P.size[i], P.wt[i]}, P.fs.pseudo);
+    }
+
+    // Factorizes H without data, which gives log det(Q). The pivots of H are at least as large if all weights are positive.
+    void init_prior() {
+        const bool b = border; border = false; const bool ok = factorize(Vec::Zero(P.n)); border = b;
+        if (!ok) throw std::runtime_error("a matrix in 'cov_inverse' is not positive definite");
+        P.constant += 0.5 * logdet_u; pivot0 = pivots();
+    }
+    Vec pivots() const { // squared pivots of factors 1, 2, ..., in the order of the factorization
+        if (!sparse) return S.diagonal().array().square();
+        const SpMat& L = sllt.matrixL().nestedExpression(); Vec x(q2);
+        for (Index c = 0; c < q2; ++c) { const double l = L.valuePtr()[L.outerIndexPtr()[c]]; x[c] = l * l; }
+        return x;
+    }
+    // out = (prior precision) x
+    Vec prior_times(const Vec& x) const {
+        Vec out = x;
+        if (P.hidden) for (int f = 1; f < F; ++f) if (P.fac[f].Q.size()) out.segment(q0 + P.fac[f].off, P.fac[f].m).noalias() = P.fac[f].Q * x.segment(q0 + P.fac[f].off, P.fac[f].m);
+        return out;
     }
 
     // Dense storage of S unless a sparse factor is clearly cheaper.
@@ -384,6 +413,7 @@ public:
             const int f = cfac[c]; const Factor& g = P.fac[f];
             const Index lev0 = g.off + ((c - g.off) / g.K) * g.K;
             for (Index r = c; r < lev0 + g.K; ++r) { mark[r] = static_cast<int>(c); rows.push_back(static_cast<int>(r)); }
+            if (g.Q.size()) for (SpMat::InnerIterator it(g.Q, c - g.off); it; ++it) if (it.row() > c - g.off) { const Index r = g.off + it.row(); mark[r] = static_cast<int>(c); rows.push_back(static_cast<int>(r)); }
             for (Index k = cptr[c]; k < cptr[c + 1]; ++k)
                 for (Index r = rptr[cj[k]] + cpos[k]; r < rptr[cj[k] + 1]; ++r)
                     if (mark[rrow[r]] != c) { mark[rrow[r]] = static_cast<int>(c); rows.push_back(rrow[r]); }
@@ -645,7 +675,7 @@ public:
     void schur_column(Index c, const Vec& wt, double* col) {
         const int f = cfac[c]; const Factor& g = P.fac[f];
         const Index rel = c - g.off, l = rel / g.K; const int a = static_cast<int>(rel % g.K);
-        col[c] += 1;
+        if (g.Q.size()) { for (SpMat::InnerIterator it(g.Q, rel); it; ++it) if (it.row() >= rel) col[g.off + it.row()] += it.value(); } else col[c] += 1;
         for (int k = g.optr[l]; k < g.optr[l + 1]; ++k) {
             const int i = g.obs[k];
             const double* t = g.T.data() + Index(i) * g.K;
@@ -988,7 +1018,7 @@ public:
             if (!std::isfinite(ll)) return kInf;
         }
         const auto pen = [&](const Vec& uu, const Vec& bb) {
-            double x = 0.5 * uu.squaredNorm();
+            double x = 0.5 * (P.hidden ? uu.dot(prior_times(uu)) : uu.squaredNorm());
             if (border && P.beta_prec > 0) x += 0.5 * P.beta_prec * (P.beta_pen.array() * bb.array().square()).sum();
             return x;
         };
@@ -1007,7 +1037,7 @@ public:
                 }
                 have = true;
             }
-            tmultiply(s, gu); gu -= u;
+            tmultiply(s, gu); if (P.hidden) gu -= prior_times(u); else gu -= u;
             if (border && P.p) { gb = xt(s); if (P.beta_prec > 0) gb.array() -= P.beta_prec * P.beta_pen.array() * beta.array(); }
             else gb = Vec::Zero(P.p);
             solve_full(gu, gb, du, db);
@@ -1289,6 +1319,7 @@ public:
     // and so all pivots, are at least 1. Points with a pivot below `guard` are rejected.
     double guard = 0;
     double smallest_pivot() const {
+        if (P.hidden) return pivots().cwiseQuotient(pivot0).minCoeff();
         double x = kInf;
         for (Index j = 0; j < m0; ++j) for (int c = 0; c < K0; ++c) { const double l = A[j * K0 * K0 + c * (K0 + 1)]; x = std::min(x, l * l); }
         if (q2 > 0 && !sparse) x = std::min(x, S.diagonal().array().square().minCoeff());

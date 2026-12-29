@@ -154,7 +154,7 @@ unname_rows <- function(Z) { rownames(Z) <- NULL; attr(Z, "assign") <- attr(Z, "
 
 # Builds the random-effects terms: raw designs, the transformation A between the
 # raw and the internal scale (b = A b_internal), and grouping factors.
-make_terms <- function(bars, data, cov = NULL) {
+make_terms <- function(bars, data, cov = NULL, cov_inverse = NULL) {
     bars <- unlist(lapply(bars, function(b) if (identical(b$type, "curve")) curve_terms(b, data) else list(b)), recursive = FALSE)
     out <- vector("list", length(bars))
     for (i in seq_along(bars)) {
@@ -196,6 +196,11 @@ make_terms <- function(bars, data, cov = NULL) {
             out[[i]]$type <- "fixed"; out[[i]]$fname <- paste0(b$name, " (known covariance)")
             next
         }
+        Q <- NULL
+        if (!is.null(cov_inverse[[b$name]])) { # the levels are those of the matrix, including levels without data
+            if (k != 1L || names_k != "(Intercept)") stop(sprintf("an inverse covariance matrix for '%s' requires the term (1 | %s)", b$name, b$name), call. = FALSE)
+            Q <- check_inverse(cov_inverse[[b$name]], levels_g, b$name); g <- factor(levels_g[g], levels = rownames(Q)); levels_g <- levels(g)
+        }
         ZZ <- crossprod(Z) / nrow(Z); rms <- sqrt(diag(ZZ)); rms[!(rms > 0)] <- 1
         A <- if (type %in% c("us", "diag") && (k == 1L || type == "diag")) diag(1 / rms, k)
              else if (type == "us") {
@@ -211,11 +216,32 @@ make_terms <- function(bars, data, cov = NULL) {
              } else if (type == "rr") diag(sqrt(colSums(Z != 0) / pmax(colSums(Z^2), 1e-300)), k) # scale of the nonzero elements
              else diag(1 / sqrt(mean(rms^2)), k)
         out[[i]] <- c(b, list(k = k, names = names_k, xlev = m$xlev, tt = m$tt, known = FALSE, extra = extra, A = A, Z = Z, f = g, levels = levels_g))
-        out[[i]]$type <- type; out[[i]]$fname <- b$name
+        out[[i]]$type <- type; out[[i]]$fname <- b$name; if (!is.null(Q)) { out[[i]]$Q <- Q; out[[i]]$fname <- paste0(b$name, " (inverse covariance)") }
     }
     for (i in seq_along(out)) if (term_part(out[[i]]) != "cond") out[[i]]$name <- paste0(out[[i]]$part, "~", out[[i]]$name)
     out
 }
+
+# An inverse covariance matrix as a sparse matrix with all elements stored, after checks of its names and symmetry.
+check_inverse <- function(Q, used, name) {
+    no <- function(...) stop(sprintf("the matrix for '%s' in 'cov_inverse' %s", name, sprintf(...)), call. = FALSE)
+    if (is.data.frame(Q) || length(dim(Q)) != 2L || nrow(Q) != ncol(Q)) no("must be a square matrix, such as a sparse matrix of the package Matrix")
+    nm <- if (is.null(rownames(Q))) colnames(Q) else rownames(Q)
+    if (is.null(nm) || anyDuplicated(nm)) no("needs row names that identify each level once")
+    if (!is.null(colnames(Q)) && !identical(as.character(colnames(Q)), as.character(nm))) no("has different row and column names")
+    if (length(out <- setdiff(used, nm))) no("has no row for %d level%s in the data, such as '%s'", length(out), if (length(out) > 1L) "s" else "", out[1L])
+    Q <- methods::as(methods::as(methods::as(Matrix::Matrix(Q, sparse = TRUE), "dMatrix"), "generalMatrix"), "CsparseMatrix"); dimnames(Q) <- NULL
+    if (!all(is.finite(Q@x))) no("has values that are missing or not finite")
+    if (max(abs((d <- Q - Matrix::t(Q))@x), 0) > 1e-8 * max(abs(Q@x))) no("is not symmetric")
+    if (any(Matrix::diag(Q) <= 0)) no("is not positive definite")
+    Q <- methods::as(methods::as(Matrix::drop0((Q + Matrix::t(Q)) / 2), "generalMatrix"), "CsparseMatrix"); dimnames(Q) <- list(nm, nm); Q
+}
+# Are the levels of the grouping factor of a term dependent?
+dependent_levels <- function(t) t$known || !is.null(t$Q)
+# Is the likelihood a product of integrals of dimension 3 or less over the levels of one factor?
+quadrature_possible <- function(M) length(M$factors) == 1L && M$factors[[1L]]$K <= 3L && all(vapply(M$terms, function(t) is.null(t$Q), TRUE))
+# Draws from N(0, Q^{-1}), one for each level. With Q = P'LL'P, these are P'L^{-T}z for standard normal z.
+draw_inverse <- function(Q) { C <- Matrix::Cholesky(Matrix::forceSymmetric(Q), LDL = FALSE); as.numeric(Matrix::solve(C, Matrix::solve(C, stats::rnorm(nrow(Q)), system = "Lt"), system = "Pt")) }
 
 raw_design <- function(t) {
     if (is_position(t)) return(matrix(0, nrow(t$Z), t$k)) # these columns are computed in the engine
@@ -365,6 +391,8 @@ engine_data <- function(resp, offset, X, Xdisp, Xzi, terms, family, prior, corre
         # the crossproducts of a Gaussian model do not depend on the order of the rows; see sort_model()
         later <- !sorted && name == "gaussian" && family$link == "identity" && is.null(correlation) && !length(parts) && ncol(od$X) <= 1L && !any(vapply(terms, is_position, TRUE))
         sorted <- sorted || later; perm <- if (sorted) seq_len(n) else order(factors[[1L]]$lev)
+        # with an inverse covariance matrix, the rows with the same levels of all factors are adjacent; see `Q` in engine.h
+        if (any(vapply(terms, function(t) !is.null(t$Q), TRUE))) { perm <- do.call(order, lapply(factors, `[[`, "lev")); sorted <- !is.unsorted(perm); later <- FALSE }
     } else { perm <- seq_len(n); sorted <- TRUE; later <- FALSE }
     # correlated residuals also need the rows of a group together, in the order of their positions
     rescor <- if (is.null(correlation)) NULL else correlation(if (length(factors)) factors[[1L]]$lev else rep(1L, n))
@@ -378,7 +406,7 @@ engine_data <- function(resp, offset, X, Xdisp, Xzi, terms, family, prior, corre
             Zs[[length(Zs) + 1L]] <- rows(if (t$known || is_position(t)) raw_design(t) else if (t$k == 1L && t$A[1L] == 1) t$Z else t$Z %*% t$A)
             tpos[[i]] <<- c(f, col); zpos[i] <<- zcol; col <- col + term_rank(t); zcol <- zcol + t$k; part <- c(part, rep(match(term_part(t), parts, 0L), t$k))
         }
-        list(m = factors[[f]]$m, K = as.integer(factors[[f]]$K), Z = unname(do.call(cbind, Zs)), lev = rows(factors[[f]]$lev) - 1L, part = part)
+        c(list(m = factors[[f]]$m, K = as.integer(factors[[f]]$K), Z = unname(do.call(cbind, Zs)), lev = rows(factors[[f]]$lev) - 1L, part = part), if (!is.null(Q <- terms[[factors[[f]]$terms[1L]]]$Q)) list(Q = unname(Q)))
     })
     zi <- !is.null(oz)
     disp <- isTRUE(tab$disp)

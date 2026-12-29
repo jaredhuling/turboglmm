@@ -20,7 +20,7 @@ between_levels <- function(X, Z, id) {
 constant_effects <- function(object) {
     M <- model_of(object)$model; b <- object$coefficients; use <- used_rows(M$resp); X <- M$fx$X; if (is_sparse(X) || !length(b)) return(NULL)
     cols <- match(names(b)[!is.na(b)], colnames(X)); cols <- cols[colnames(X)[cols] != "(Intercept)"]; asg <- attr(X, "assign"); lab <- attr(M$fx$terms, "term.labels")
-    ok <- vapply(M$terms, function(t) nlevels(t$f) > 1L && !t$known && !is_smooth(t) && !is_position(t) && !is_reduced(t) && term_part(t) == "cond", TRUE); nm <- vapply(M$terms, `[[`, "", "name"); out <- list()
+    ok <- vapply(M$terms, function(t) nlevels(t$f) > 1L && !dependent_levels(t) && !is_smooth(t) && !is_position(t) && !is_reduced(t) && term_part(t) == "cond", TRUE); nm <- vapply(M$terms, `[[`, "", "name"); out <- list()
     for (g in unique(nm[ok])) { i <- which(ok & nm == g); id <- as.integer(droplevels(M$terms[[i[1L]]]$f[use])); if (max(id) == sum(use)) next # one row for each level
         Z <- cbind(1, do.call(cbind, lapply(M$terms[i], function(t) t$Z[use, , drop = FALSE]))); if (!length(cols)) next
         for (j in cols[!between_levels(X[use, cols, drop = FALSE], Z, id)]) if (length(asg) >= j && asg[j] > 0L) out[[length(out) + 1L]] <- data.frame(column = j, coefficient = colnames(X)[j], term = lab[asg[j]], group = g, bar = i[1L], levels = max(id)) }
@@ -35,7 +35,7 @@ constant_effects <- function(object) {
 varying_effects <- function(object, level = 0.05, rows = 20000L, levels = 400L) {
     e <- object$cache; if (level == 0.05 && !is.null(e$varying)) return(e$varying)
     out <- list(tested = FALSE, found = NULL, effects = NULL); skip <- is_cox(object) || !is.null(object$survey) || !is.null(object$robust) || isTRUE(object$corrected) || is_iterative(object) || several_predictors(object) || !is.null(object$spec$correlation) ||
-        isTRUE(object$spec$prior$soft) || !object$fit$converged || !length(object$Sigma) || any(object$smooth) || any(object$types == "rr") || any(vapply(model_of(object)$model$terms, function(t) is_position(t) || t$known, TRUE))
+        isTRUE(object$spec$prior$soft) || !object$fit$converged || !length(object$Sigma) || any(object$smooth) || any(object$types == "rr") || any(vapply(model_of(object)$model$terms, function(t) is_position(t) || dependent_levels(t), TRUE))
     if (!skip && !is.null(v <- constant_effects(object))) { out$effects <- v
         r <- tryCatch(suppressMessages(suppressWarnings(slope_tests(object, v, rows, levels))), error = function(e) NULL)
         if (!is.null(r)) { out$tested <- TRUE; limit <- stats::qchisq(1 - 2 * level / nrow(v), 1); out$statistics <- r; out$limit <- limit; out$found <- r[!is.na(r$statistic) & r$statistic > limit, , drop = FALSE] }

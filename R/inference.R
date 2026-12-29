@@ -195,7 +195,7 @@ anova.turboglmm <- function(object, ...) {
     points <- as.integer(unlist(lapply(mods, function(m) if (length(engine_of(m)$model$factors)) m$nAGQ))) # exact without random effects
     if (length(unique(points)) > 1L) {
         # compare all models under the same approximation
-        can <- vapply(mods, function(m) { f <- engine_of(m)$model$factors; !length(f) || (length(f) == 1L && f[[1L]]$K <= 3L) }, TRUE)
+        can <- vapply(mods, function(m) { M <- engine_of(m)$model; !length(M$factors) || quadrature_possible(M) }, TRUE)
         k <- if (all(can)) max(points) else 1L
         message("models refitted with ", if (k == 1L) "the Laplace approximation" else sprintf("%d quadrature points", k), " so that their likelihoods are comparable")
         mods <- lapply(mods, refit_points, k = k)
@@ -311,7 +311,7 @@ check_laplace <- function(object, draws = 200L, points = 15L) {
     object <- refit_ml(object, quiet = TRUE)
     object <- refit_points(object, 1L) # a fit that used quadrature is compared with its Laplace fit
     e <- engine_of(object); M <- e$model; it <- object$internal; psi <- it$psi
-    single <- length(M$factors) == 1L && M$factors[[1L]]$K <= 3L
+    single <- quadrature_possible(M)
     if (!single && several_predictors(object)) stop("with random effects outside the main formula, check_laplace() needs one grouping factor with at most 3 coefficients per level", call. = FALSE)
     engine_set_state_cpp(e$ptr, it$u, it$beta)
     if (!length(M$factors) || exact_gaussian(object)) { delta <- 0; sh <- list(step = 0 * psi, saddle = FALSE) }
@@ -398,7 +398,7 @@ check_fit <- function(object) {
         else if (length(R) == 1L && s$type %in% c("ar1", "cs") && abs(R) > 0.999) add("residual correlation", "note", sprintf("The correlation %s is %.4f, so the residuals of a group are nearly constant or alternate in sign, and their variance is estimated imprecisely.", s$label, R))
         else add("residual correlation", "ok", sprintf("The correlation matrix %s has full rank.", s$label))
     }
-    few <- object$groups[object$groups < 5L & !vapply(engine_of(object)$model$terms, function(t) t$known || is_position(t), TRUE)[!object$smooth]]
+    few <- object$groups[object$groups < 5L & !vapply(engine_of(object)$model$terms, function(t) dependent_levels(t) || is_position(t), TRUE)[!object$smooth]]
     if (length(few)) add("number of levels", "note", sprintf("%s has only %d levels, so its variance is estimated imprecisely; a fixed effect may be preferable.", names(few), few))
     if (is_binomial(name) || name == "cumulative" || is_count(name)) {
         if (separation(object)) add("separation", "problem", "Some coefficients are very large with very large standard errors, and the maximum likelihood estimate is infinite: a covariate (nearly) perfectly predicts a categorical response, or every count is zero for some values of the covariates. Use prior = turboglmm_prior(soft = TRUE) for binary and binomial responses, or turboglmm_prior(beta_sd = 2.5), for finite estimates, or profile likelihood intervals.")

@@ -171,7 +171,7 @@ realize <- function(plan, groups = plan$groups, per_group = plan$per_group, icc 
     if (any(vapply(terms, is_smooth, TRUE))) stop("plan_study() is not available for models with smooth terms", call. = FALSE)
     if (any(vapply(terms, is_position, TRUE))) stop("plan_study() is not available for random effects at positions, such as exp(time | id)", call. = FALSE)
     if (length(drop <- setdiff(seq_along(M$xnames), M$ox$keep))) stop("the planned data cannot identify these coefficients: ", paste(M$xnames[drop], collapse = ", "), call. = FALSE)
-    part <- vapply(terms, term_part, ""); simple <- length(terms) == 1L && terms[[1L]]$k == 1L && !terms[[1L]]$known && terms[[1L]]$names == "(Intercept)" && part[1L] == "cond"
+    part <- vapply(terms, term_part, ""); simple <- length(terms) == 1L && terms[[1L]]$k == 1L && !dependent_levels(terms[[1L]]) && terms[[1L]]$names == "(Intercept)" && part[1L] == "cond"
     gaussian <- name == "gaussian" && fam$link == "identity"
     # dispersion and other parameters
     aux <- list(); known <- ncol(M$dp$X) == 0L

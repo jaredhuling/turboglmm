@@ -2,6 +2,7 @@
 
 This is the first development version. The README lists the available models and the defaults that differ from those of lme4 and glmmTMB.
 
+* The argument `cov_inverse` accepts the inverse of a known covariance matrix between the levels of a grouping factor, such as the sparse inverse of the relationship matrix of a pedigree or a phylogeny. The model is the same as with `cov`, but the computation uses only the nonzero elements, so that thousands of related levels are possible.
 * `test_proportional()` tests whether the coefficients of an ordinal model are equal at all thresholds (proportional odds), and its `plot()` method shows the estimates for each threshold.
 * `test_proportional()` also tests the proportional hazards assumption of Cox models. The test accounts for the random effects and equals `survival::cox.zph()` in models without them, and `plot()` shows the estimated coefficients over time.
 * `balancing_weights` in `average_effects()` and `average_predictions()` accepts a formula with the covariates, such as `~ age + severity`, for inverse probability weights. If whole clusters are treated, the probability of treatment is estimated from one row for each cluster.

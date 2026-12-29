@@ -153,6 +153,10 @@ engine_scores_cpp <- function(ptr, psi, node, lweight, cluster = as.integer( c()
     .Call(`_turboglmm_engine_scores_cpp`, ptr, psi, node, lweight, cluster, m)
 }
 
+engine_prior_variance_cpp <- function(ptr) {
+    .Call(`_turboglmm_engine_prior_variance_cpp`, ptr)
+}
+
 engine_color_cpp <- function(ptr, psi, z) {
     .Call(`_turboglmm_engine_color_cpp`, ptr, psi, z)
 }

@@ -18,6 +18,7 @@ turboglmm(
   REML = NULL,
   nAGQ = "auto",
   cov = NULL,
+  cov_inverse = NULL,
   correlation = NULL,
   prior = NULL,
   start = NULL,
@@ -78,6 +79,8 @@ use the same number, and \code{\link[=anova]{anova()}} refits the models when th
 
 \item{cov}{Named list of known covariance matrices, named by grouping factor.}
 
+\item{cov_inverse}{Named list of the inverses of known covariance matrices, named by grouping factor. See the section on related levels.}
+
 \item{correlation}{One-sided formula for the correlation of the residuals of a Gaussian model with the identity link, for
 example \code{~ ar1(time | id)}. See the section on correlated residuals. The default, \code{NULL}, specifies independent residuals.}
 
@@ -126,8 +129,25 @@ positions in time or space; see the section on processes below.
 Smooth terms of the package mgcv can also be included. The term \code{s(x)} is a common curve, and \code{s(x, id, bs = "fs")} is a random curve
 for each level of \code{id}; see \code{\link[=smooth_terms]{smooth_terms()}}.
 
-The argument \code{cov} specifies a known covariance matrix between the levels of
-a grouping factor, such as a phylogenetic or kinship matrix.
+The arguments \code{cov} and \code{cov_inverse} specify a known covariance matrix between the levels of
+a grouping factor, such as a phylogenetic or kinship matrix, or its inverse; see the section on related levels.
+}
+
+\section{Related levels}{
+
+The random effects of relatives or of related species are correlated. If \code{A} is the matrix of relationships between the levels of \code{animal}, the term \code{(1 | animal)} with
+\code{cov = list(animal = A)} specifies random effects with the covariance matrix \eqn{\sigma^2 A}{sigma^2 A}, and the output contains the estimate of \eqn{\sigma^2}{sigma^2}. The row and column names of
+the matrix identify the levels.
+
+The computation with \code{cov} uses all elements of the matrix, so that its time increases with the cube of the number of levels. It takes more than a minute for 2,000 levels.
+The inverse of a relationship matrix often has few nonzero elements, because it contains one only for each pair of parent and offspring and each pair of parents. The argument
+\code{cov_inverse} accepts this inverse, for example as a sparse matrix of the package Matrix, and specifies the same model as \code{cov}. Models for 10,000 related animals are
+then usually fitted in seconds. The inverse is sparse only if it includes the ancestors, or the inner nodes of a phylogenetic tree. These levels
+do not need to occur in the data, and \code{\link[=ranef]{ranef()}} returns predictions for them as well. An inverse of the matrix for the observed
+levels alone gives the same likelihood but usually has no zeros.
+
+Every level in the data must be a row name of the matrix. Only random intercepts can have a known covariance matrix. Quadrature, the iterative solver, \code{correlation},
+and Cox models are not available with \code{cov_inverse}.
 }
 
 \section{Standardization and convergence}{
@@ -376,6 +396,19 @@ summary(fit)
 d$time <- round(runif(320, 0, 10), 1)
 fit <- turboglmm(y ~ x + exp(time | id), data = d, family = poisson)
 predict(fit, data.frame(id = 1, time = c(2.5, 12), x = 0), se.fit = TRUE)
+
+# weights of the offspring of two sires and three dams, with the inverse of the relationship matrix:
+# each animal minus the mean of its parents is independent, with variance 1/2 for known parents
+sire <- c(NA, NA, NA, NA, NA, rep(1:2, each = 15)); dam <- c(NA, NA, NA, NA, NA, rep(3:5, 10))
+k <- which(!is.na(sire)); K <- length(sire)
+D <- Matrix::sparseMatrix(c(1:K, k, k), c(1:K, sire[k], dam[k]),
+                          x = rep(c(1, -0.5), c(K, 2 * length(k))))
+Q <- Matrix::crossprod(D / sqrt(ifelse(is.na(sire), 1, 0.5))); dimnames(Q) <- list(1:K, 1:K)
+set.seed(5)
+animals <- data.frame(animal = rep(k, 3), age = rep(1:3, each = length(k)))
+genetic <- as.numeric(Matrix::solve(D, rnorm(K) * sqrt(ifelse(is.na(sire), 1, 0.5))))
+animals$weight <- 10 + 2 * animals$age + genetic[animals$animal] + rnorm(nrow(animals))
+turboglmm(weight ~ age + (1 | animal), data = animals, cov_inverse = list(animal = Q))
 
 # a Cox model for the time to a tumor in rats, with a random effect for each litter
 if (requireNamespace("survival", quietly = TRUE)) {

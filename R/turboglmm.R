@@ -27,8 +27,23 @@
 #' Smooth terms of the package mgcv can also be included. The term `s(x)` is a common curve, and `s(x, id, bs = "fs")` is a random curve
 #' for each level of `id`; see [smooth_terms()].
 #'
-#' The argument `cov` specifies a known covariance matrix between the levels of
-#' a grouping factor, such as a phylogenetic or kinship matrix.
+#' The arguments `cov` and `cov_inverse` specify a known covariance matrix between the levels of
+#' a grouping factor, such as a phylogenetic or kinship matrix, or its inverse; see the section on related levels.
+#'
+#' @section Related levels:
+#' The random effects of relatives or of related species are correlated. If `A` is the matrix of relationships between the levels of `animal`, the term `(1 | animal)` with
+#' `cov = list(animal = A)` specifies random effects with the covariance matrix \eqn{\sigma^2 A}{sigma^2 A}, and the output contains the estimate of \eqn{\sigma^2}{sigma^2}. The row and column names of
+#' the matrix identify the levels.
+#'
+#' The computation with `cov` uses all elements of the matrix, so that its time increases with the cube of the number of levels. It takes more than a minute for 2,000 levels.
+#' The inverse of a relationship matrix often has few nonzero elements, because it contains one only for each pair of parent and offspring and each pair of parents. The argument
+#' `cov_inverse` accepts this inverse, for example as a sparse matrix of the package Matrix, and specifies the same model as `cov`. Models for 10,000 related animals are
+#' then usually fitted in seconds. The inverse is sparse only if it includes the ancestors, or the inner nodes of a phylogenetic tree. These levels
+#' do not need to occur in the data, and [ranef()] returns predictions for them as well. An inverse of the matrix for the observed
+#' levels alone gives the same likelihood but usually has no zeros.
+#'
+#' Every level in the data must be a row name of the matrix. Only random intercepts can have a known covariance matrix. Quadrature, the iterative solver, `correlation`,
+#' and Cox models are not available with `cov_inverse`.
 #'
 #' @section Standardization and convergence:
 #' Covariates are centered, scaled, and orthogonalized before fitting, so that
@@ -275,6 +290,7 @@
 #'   use the same number, and [anova()] refits the models when the numbers differ. See also
 #'   [check_laplace()].
 #' @param cov Named list of known covariance matrices, named by grouping factor.
+#' @param cov_inverse Named list of the inverses of known covariance matrices, named by grouping factor. See the section on related levels.
 #' @param correlation One-sided formula for the correlation of the residuals of a Gaussian model with the identity link, for
 #'   example `~ ar1(time | id)`. See the section on correlated residuals. The default, `NULL`, specifies independent residuals.
 #' @param prior Optional penalties from [turboglmm_prior()].
@@ -299,6 +315,19 @@
 #' fit <- turboglmm(y ~ x + exp(time | id), data = d, family = poisson)
 #' predict(fit, data.frame(id = 1, time = c(2.5, 12), x = 0), se.fit = TRUE)
 #'
+#' # weights of the offspring of two sires and three dams, with the inverse of the relationship matrix:
+#' # each animal minus the mean of its parents is independent, with variance 1/2 for known parents
+#' sire <- c(NA, NA, NA, NA, NA, rep(1:2, each = 15)); dam <- c(NA, NA, NA, NA, NA, rep(3:5, 10))
+#' k <- which(!is.na(sire)); K <- length(sire)
+#' D <- Matrix::sparseMatrix(c(1:K, k, k), c(1:K, sire[k], dam[k]),
+#'                           x = rep(c(1, -0.5), c(K, 2 * length(k))))
+#' Q <- Matrix::crossprod(D / sqrt(ifelse(is.na(sire), 1, 0.5))); dimnames(Q) <- list(1:K, 1:K)
+#' set.seed(5)
+#' animals <- data.frame(animal = rep(k, 3), age = rep(1:3, each = length(k)))
+#' genetic <- as.numeric(Matrix::solve(D, rnorm(K) * sqrt(ifelse(is.na(sire), 1, 0.5))))
+#' animals$weight <- 10 + 2 * animals$age + genetic[animals$animal] + rnorm(nrow(animals))
+#' turboglmm(weight ~ age + (1 | animal), data = animals, cov_inverse = list(animal = Q))
+#'
 #' # a Cox model for the time to a tumor in rats, with a random effect for each litter
 #' if (requireNamespace("survival", quietly = TRUE)) {
 #'   female <- subset(survival::rats, sex == "f")
@@ -309,7 +338,7 @@
 #' @export
 turboglmm <- function(formula, data = NULL, family = stats::gaussian(), ziformula = NULL, dispformula = ~ 1,
                      weights, offset, subset, na.action, contrasts = NULL, REML = NULL, nAGQ = "auto",
-                     cov = NULL, correlation = NULL, prior = NULL, start = NULL, id = NULL, entry = NULL, control = turboglmm_control()) {
+                     cov = NULL, cov_inverse = NULL, correlation = NULL, prior = NULL, start = NULL, id = NULL, entry = NULL, control = turboglmm_control()) {
     cl <- match.call()
     if (!is.null(surv <- survival_formula(formula, data))) { # Surv() specifies a Cox model
         for (a in setdiff(names(cl)[-1L], c("formula", "data", "weights", "offset", "subset", "na.action", "contrasts", "REML", "nAGQ", "id", "entry", "cov", "control", ""))) no_cox(sprintf("the argument '%s'", a))
@@ -342,7 +371,10 @@ turboglmm <- function(formula, data = NULL, family = stats::gaussian(), ziformul
     sm <- extract_smooths(formula) # first, because splitting off the random effects would drop s()
     pf <- parse_formula(sm$fixed)
     if (length(sm$smooths)) { gs <- split_group_smooths(sm$smooths, data, environment(formula)); sm$smooths <- if (length(gs$smooths)) gs$smooths; pf$bars <- c(pf$bars, gs$bars) }
-    check_cov(cov, c(pf$bars, zf$bars, df$bars))
+    check_cov(cov, c(pf$bars, zf$bars, df$bars)); check_cov(cov_inverse, c(pf$bars, zf$bars, df$bars), "cov_inverse")
+    if (length(both <- intersect(names(cov), names(cov_inverse)))) stop(sprintf("'%s' is in both 'cov' and 'cov_inverse'", both[1L]), call. = FALSE)
+    if (length(cov_inverse) && !is.null(rescor)) stop("'cov_inverse' cannot be combined with 'correlation'", call. = FALSE)
+    if (length(cov_inverse) && identical(control$solver, "iterative")) stop("the iterative solver is not available with 'cov_inverse'", call. = FALSE)
 
     if (is.data.frame(data)) pf <- expand_dot(pf, data)
     pf$bars <- c(pf$bars, zf$bars, df$bars)
@@ -356,7 +388,7 @@ turboglmm <- function(formula, data = NULL, family = stats::gaussian(), ziformul
     if (known) { df$fixed <- fix_offsets(df$fixed, names(frame), data); dispformula <- fix_offsets(dispformula, names(frame), data) }
 
     spec <- list(fixed = pf$fixed, bars = pf$bars, ziformula = ziformula, dispformula = dispformula, zi_fixed = zf$fixed, disp_fixed = df$fixed, contrasts = contrasts, smooths = sm$smooths,
-                 cov = cov, correlation = rescor, prior = check_prior(prior), family = family, sparse = control$sparse_x)
+                 cov = cov, cov_inverse = cov_inverse, correlation = rescor, prior = check_prior(prior), family = family, sparse = control$sparse_x)
     if (is.null(REML)) REML <- family$family == "gaussian" && family$link == "identity"
     M <- build_model(spec, frame)
     if (isTRUE(control$setup_only)) return(list(M = M, spec = spec, frame = frame, call = cl, formula = formula, REML = REML, nAGQ = nAGQ, control = control)) # for turboglmm_many()
@@ -420,7 +452,7 @@ build_model <- function(spec, frame) {
     if (spec$family$family %in% c("gaussian", "t") && n > 1L && all(resp$y == resp$y[1L]) && all(off == off[1L])) stop("the response has the same value in all rows used", call. = FALSE)
     zi <- if (is.null(spec$ziformula)) NULL else sub_design(spec$zi_fixed, frame)
     dp <- disp_design(spec$disp_fixed, frame, spec$family); resp <- known_dispersion(resp, dp)
-    terms <- make_terms(spec$bars, frame, spec$cov); smooths <- NULL
+    terms <- make_terms(spec$bars, frame, spec$cov, spec$cov_inverse); smooths <- NULL
     if (length(spec$smooths)) {
         sm <- build_smooths(spec$smooths, frame, environment(spec$fixed)); smooths <- sm$parts; terms <- c(terms, sm$terms)
         if (!is.null(sm$X)) { fx$X <- dense_x(fx$X); a <- attributes(fx$X); fx$X <- cbind(fx$X, sm$X); attr(fx$X, "assign") <- c(a$assign, rep(-1L, ncol(sm$X))); attr(fx$X, "contrasts") <- a$contrasts }
@@ -428,7 +460,7 @@ build_model <- function(spec, frame) {
     if (!is.null(spec$correlation) && any(vapply(terms, is_position, TRUE))) stop("random effects at positions, such as exp(time | id), cannot be combined with 'correlation'", call. = FALSE)
     for (t in terms) if (!t$known && !is_smooth(t) && !is_position(t)) {
         if (nlevels(t$f) < 2L) stop(sprintf("the grouping factor '%s' has only one level", t$name), call. = FALSE)
-        if (term_part(t) == "cond" && ncol(dp$X) && nlevels(t$f) * t$k >= n && spec$family$family %in% c("gaussian", "t", "Gamma", "inverse.gaussian", "lognormal") && nlevels(t$f) >= n)
+        if (term_part(t) == "cond" && is.null(t$Q) && ncol(dp$X) && nlevels(t$f) * t$k >= n && spec$family$family %in% c("gaussian", "t", "Gamma", "inverse.gaussian", "lognormal") && nlevels(t$f) >= n)
             stop(sprintf("the grouping factor '%s' has a level for every observation, so its variance cannot be separated from the residual variance", t$name), call. = FALSE)
     }
     if (is_sparse(fx$X) && needs_dense(spec, terms)) fx$X <- dense_x(fx$X)
@@ -440,7 +472,7 @@ build_model <- function(spec, frame) {
     c(E, list(resp = resp, offset = off, fx = fx, zi = zi, dp = dp, terms = terms, smooths = smooths))
 }
 
-check_cov <- function(cov, bars) { if (!is.null(cov) && (is.null(names(cov)) || !all(names(cov) %in% vapply(bars, `[[`, "", "name")))) stop("'cov' must be a list named by grouping factors of the model", call. = FALSE); cov }
+check_cov <- function(cov, bars, arg = "cov") { if (!is.null(cov) && (!is.list(cov) || is.null(names(cov)) || !all(names(cov) %in% vapply(bars, `[[`, "", "name")))) stop(sprintf("'%s' must be a list named by grouping factors of the model", arg), call. = FALSE); cov }
 
 fit_model <- function(M, spec, frame, call, formula, REML, nAGQ, start, control) {
     spec$family <- limited_family(spec$family, M$resp); M$data$family$limit <- if (is.null(spec$family$limit)) 0 else spec$family$limit
@@ -453,9 +485,11 @@ fit_model <- function(M, spec, frame, call, formula, REML, nAGQ, start, control)
     several <- length(M$data$parts) > 0L; M$unit <- unit_of(spec$family, M$resp$y)
     exact <- name == "gaussian" && spec$family$link == "identity" && !several
     if (positions <- any(vapply(M$terms, is_position, TRUE))) auto <- FALSE
+    if (inverse <- any(vapply(M$terms, function(t) !is.null(t$Q), TRUE))) auto <- FALSE # the levels are not independent
     if (auto && (REML || exact || !control$hessian || length(M$factors) != 1L || M$factors[[1L]]$K > 3L)) auto <- FALSE
     if (nAGQ > 1L) {
         if (positions) stop("nAGQ > 1 is not available with random effects at positions, such as exp(time | id)", call. = FALSE)
+        if (inverse) stop("nAGQ > 1 is not available with 'cov_inverse', because the levels are not independent", call. = FALSE)
         if (REML) stop("nAGQ > 1 cannot be combined with REML", call. = FALSE)
         if (length(M$factors) != 1L) stop("nAGQ > 1 needs exactly one grouping factor; use the Laplace approximation (nAGQ = 1)", call. = FALSE)
         if (M$factors[[1L]]$K > 3L) stop("nAGQ > 1 supports at most 3 random coefficients per level", call. = FALSE)
@@ -479,7 +513,7 @@ fit_model <- function(M, spec, frame, call, formula, REML, nAGQ, start, control)
     crossproducts <- TRUE; new_engine <- function() { e <- engine_new_cpp(M$data, exact, crossproducts); if (!is.null(e)) return(e); M <<- sort_model(M); engine_new_cpp(M$data, exact, crossproducts) }
     ptr <- new_engine()
     minutes <- engine_work_cpp(ptr) * 4.5e-8 / 60 # measured for fits of 3 to 130 seconds
-    if (minutes > 2) message(sprintf("The crossed random effects have many levels that occur together; this fit may take %s or more.", if (minutes < 90) sprintf("%.0f minutes", minutes) else if (minutes < 2880) sprintf("%.0f hours", minutes / 60) else sprintf("%.0f days", minutes / 1440)))
+    if (minutes > 2) message(sprintf("%s have many levels that %s; this fit may take %s or more.", if (inverse) "The random effects" else "The crossed random effects", if (inverse) "are related or occur together" else "occur together", if (minutes < 90) sprintf("%.0f minutes", minutes) else if (minutes < 2880) sprintf("%.0f hours", minutes / 60) else sprintf("%.0f days", minutes / 1440)))
     s <- start_values(M$resp, M$offset, M, spec$family, if (engine_gram_cpp(ptr)) ptr)
     # With zero inflation, the starting coefficients come from the positive counts. If most zeros are ordinary ones, those from all
     # rows are better, which matters for models with many coefficients.
@@ -1080,7 +1114,7 @@ make_fit <- function(M, spec, frame, call, formula, REML, nAGQ, r, ptr, control,
         coefficients = beta, aux = aux_out, vcov = V, part = part, Sigma = S, singular = singular,
         varpar = nat, vcov_varpar = Vnat, ranef = re$b, condvar = re$v, linear.predictors = eta, random_parts = er, component = vapply(M$terms, term_part, ""),
         loglik = ll, npar = npar, nobs = length(eta), nused = if (isTRUE(M$all_used)) length(eta) else sum(used_rows(M$resp)), REML = REML, nAGQ = nAGQ,
-        groups = stats::setNames(vapply(M$terms, function(t) length(t$levels), 1L), names(S))[!vapply(M$terms, is_smooth, TRUE)],
+        groups = stats::setNames(vapply(M$terms, function(t) if (is.null(t$Q)) length(t$levels) else length(unique(t$f)), 1L), names(S))[!vapply(M$terms, is_smooth, TRUE)],
         smooth = vapply(M$terms, is_smooth, TRUE),
         curve = vapply(M$terms, function(t) is_curve(t) && t$type == "homdiag", TRUE),
         types = vapply(M$terms, `[[`, "", "type"), term_names = lapply(M$terms, function(t) if (t$known) "(Intercept)" else t$names),

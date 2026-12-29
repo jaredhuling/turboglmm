@@ -546,6 +546,7 @@ simulate.turboglmm <- function(object, nsim = 1L, seed = NULL, re.form = NA, ...
             if (is_smooth(t)) eta <- eta + as.numeric(t$Z %*% object$ranef[[j]][1L, ]) # part of the mean
             else if (is_position(t)) new[[object$component[j]]] <- new[[object$component[j]]] + draw_position(M, j, object$internal$theta)[t$index]
             else if (t$known) new[[object$component[j]]] <- new[[object$component[j]]] + sqrt(object$Sigma[[j]][1L]) * as.numeric(t$extra %*% stats::rnorm(t$k))[t$index]
+            else if (!is.null(t$Q)) new[[object$component[j]]] <- new[[object$component[j]]] + sqrt(object$Sigma[[j]][1L]) * draw_inverse(t$Q)[as.integer(t$f)]
             else {
                 e <- eigen(object$Sigma[[j]], symmetric = TRUE)
                 b <- matrix(stats::rnorm(nlevels(t$f) * t$k), ncol = t$k) %*% (sqrt(pmax(e$values, 0)) * t(e$vectors))

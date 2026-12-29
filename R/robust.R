@@ -84,7 +84,8 @@ cluster_ids <- function(object, cluster, independent = TRUE) {
     if (anyNA(f)) stop("'cluster' has missing values", call. = FALSE)
     m <- nlevels(f); if (m < 2L) stop("at least 2 clusters are needed", call. = FALSE)
     if (independent) for (t in M$terms) {
-        id <- if (t$known) factor(rep(1L, n)) else t$f
+        if (dependent_levels(t)) stop(sprintf("the random effects of '%s' are correlated between its levels, so the clusters are not independent", t$name), call. = FALSE)
+        id <- t$f
         first <- match(levels(id), id)
         if (any(f != f[first][as.integer(id)])) stop(sprintf("levels of '%s' are in more than one cluster of '%s', so the clusters are not independent", t$name, label), call. = FALSE)
     }
@@ -98,7 +99,7 @@ default_ddf <- function(object) {
     if (!is.null(object$robust)) return("clusters")
     if (!object$control$hessian || (!length(object$Sigma) && !(object$REML && exact_gaussian(object)) && is.null(object$spec$correlation))) return("asymptotic")
     if (exact_gaussian(object)) return("satterthwaite")
-    plain <- vapply(model_of(object)$model$terms, function(t) nlevels(t$f) > 1L && !t$known && !is_smooth(t) && term_part(t) == "cond", TRUE)
+    plain <- vapply(model_of(object)$model$terms, function(t) nlevels(t$f) > 1L && !dependent_levels(t) && !is_smooth(t) && term_part(t) == "cond", TRUE)
     if (any(plain)) "between-within" else "asymptotic"
 }
 ddf_choices <- c("auto", "satterthwaite", "kenward-roger", "between-within", "asymptotic")
@@ -118,7 +119,7 @@ coef_df <- function(object, L, ddf = "auto") {
 between_within_df <- function(object, L) {
     M <- model_of(object)$model; ok <- !is.na(object$coefficients); use <- used_rows(M$resp); X <- M$fx$X[use, names(object$coefficients)[ok], drop = FALSE]
     n <- nrow(X); p <- ncol(X); sparse <- is_sparse(X); if (!sparse) scale <- pmax(apply(abs(X), 2L, max), 1e-300)
-    terms <- Filter(function(t) nlevels(t$f) > 1L && !t$known && !is_smooth(t) && term_part(t) == "cond", M$terms); if (!length(terms)) return(rep(Inf, nrow(L))); keys <- vapply(terms, `[[`, "", "name")
+    terms <- Filter(function(t) nlevels(t$f) > 1L && !dependent_levels(t) && !is_smooth(t) && term_part(t) == "cond", M$terms); if (!length(terms)) return(rep(Inf, nrow(L))); keys <- vapply(terms, `[[`, "", "name")
     between <- vapply(unique(keys), function(k) {
         id <- as.integer(droplevels(terms[[match(k, keys)]]$f[use])); first <- match(seq_len(max(id)), id)
         slopes <- do.call(cbind, lapply(terms[keys == k], function(t) t$Z[use, , drop = FALSE]))

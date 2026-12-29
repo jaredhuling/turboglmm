@@ -79,7 +79,7 @@ get_df.turboglmm <- function(x, type = "residual", ...) {
 #' @exportS3Method insight::get_variance
 get_variance.turboglmm <- function(x, component = "all", verbose = TRUE, ...) {
     M <- engine_of(x)$model; if (!any(!x$smooth & x$component == "cond")) { if (isTRUE(verbose)) warning("the model has no random effects", call. = FALSE); return(NULL) }
-    random <- function(o) { m <- engine_of(o)$model; sum(vapply(which(!o$smooth & o$component == "cond"), function(i) { t <- m$terms[[i]]; S <- o$Sigma[[i]]; if (t$known) S[1L] * mean(rowSums(t$extra^2)[t$index]) else mean(rowSums((t$Z %*% S) * t$Z)) }, 0)) }
+    random <- function(o) { m <- engine_of(o)$model; sum(vapply(which(!o$smooth & o$component == "cond"), function(i) { t <- m$terms[[i]]; S <- o$Sigma[[i]]; if (t$known) S[1L] * mean(rowSums(t$extra^2)[t$index]) else if (!is.null(t$Q)) S[1L] * mean(prior_variance(o, i)[as.integer(t$f)]) else mean(rowSums((t$Z %*% S) * t$Z)) }, 0)) }
     ok <- names(x$coefficients)[!is.na(x$coefficients)]; fixed <- as.numeric(M$fx$X[, ok, drop = FALSE] %*% x$coefficients[ok])
     for (i in which(x$smooth)) fixed <- fixed + as.numeric(M$terms[[i]]$Z %*% x$ranef[[i]][1L, ])
     fam <- x$family$family; link <- x$family$link; phi <- if (length(k <- known_phi(x))) sigma.turboglmm(x) else if (length(x$aux$disp) == 1L && !any(x$component == "disp")) exp(x$aux$disp[[1L]]) else NA
@@ -121,3 +121,6 @@ isSingular.turboglmm <- function(x, tol = 1e-4, ...) { # a generic function in l
 ngrps.turboglmm <- function(object, ...) object$groups
 #' @exportS3Method lme4::refit
 refit.turboglmm <- function(object, newresp = NULL, newweights = NULL, ...) refit_response(object, if (is.data.frame(newresp) && ncol(newresp) == 1L) newresp[[1L]] else newresp, newweights)
+
+# Variances of the random effects of term i, whose inverse covariance matrix is known, divided by the estimated variance.
+prior_variance <- function(object, i) { e <- engine_of(object); engine_prior_variance_cpp(e$ptr)[[e$model$tpos[[i]][1L]]] }
