@@ -9,7 +9,7 @@
 // The strata do not interact, because the exposure H is a difference of cumulative sums within a stratum.
 //
 // The parameters are xi = (beta, elements of L) and alpha. The rows are sorted by group.
-#include <RcppEigen.h>
+#include "apple_products.h"
 #include <cmath>
 #include <limits>
 #include <vector>

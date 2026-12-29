@@ -187,12 +187,15 @@
 #' A response `Surv(time, status)` or `Surv(start, stop, status)` from the survival package specifies a Cox proportional hazards model with
 #' random effects, as in `Surv(time, status) ~ treatment + (1 | clinic)`. The baseline hazard is not specified, and `strata()` terms
 #' give each stratum its own baseline hazard. A coefficient is the logarithm of a hazard ratio between two persons of the same group, because the random
-#' effects are part of the hazard. The model has at present one grouping factor with at most three random coefficients, and
-#' the random effects are normally distributed.
+#' effects are part of the hazard. The random effects are normally distributed and can be nested, as in `(1 | center / patient)`, or crossed, as in
+#' `(1 | patient) + (1 | surgeon)`. With `cov`, the covariance matrix between the levels is known, as for the members of a family.
 #'
-#' The baseline hazard has a jump at each event time. The jumps, the coefficients, and the variances are estimated together, and the integral over the random effects of each group is computed by adaptive quadrature with at least five points.
-#' The package coxme uses a Laplace approximation of the partial likelihood instead, which is less accurate for groups
-#' with few events, such as litters or pairs of eyes. The estimates of the two packages therefore differ for such data. Without random effects, the estimates, the
+#' The baseline hazard has a jump at each event time. The jumps, the coefficients, and the variances are estimated together. For one grouping factor with at most three random
+#' coefficients, the integral over the random effects of each group is computed by adaptive quadrature with at least five points. Other models, and all models with `nAGQ = 1`, use the Laplace approximation, as
+#' does the package coxme. This approximation is less accurate for groups with few events, such as litters or pairs of eyes, and the variances of such groups are then
+#' too small on average. In simulated data with two persons in each household and households in villages, the mean estimate of the standard deviation between households was 0.89 for a true value of 1.
+#' The estimates of the coefficients differ from those of coxme, because the coefficients maximize the likelihood in which the random effects have been integrated out,
+#' whereas coxme maximizes over the coefficients and the random effects together. Without random effects, the estimates, the
 #' standard errors, and the log likelihood are those of `survival::coxph()`.
 #'
 #' Maximum likelihood estimates of the variances are too small on average if there are few groups, because the coefficients and the baseline hazard are
@@ -201,7 +204,7 @@
 #' situations: likelihood ratio tests refit the models by maximum likelihood; the correction is omitted if the data have more than 1,000 events and more
 #' than 1,000 groups, where it is negligible; and with very few events, the restricted likelihood may have no maximum. In the last case, a message states this.
 #'
-#' For a random intercept, `summary()` prints the median hazard ratio. If two persons with the same covariates are chosen from two random groups, the hazard
+#' For each random intercept, `summary()` prints the median hazard ratio. If two persons with the same covariates are chosen from two random groups, the hazard
 #' ratio between the person with the higher hazard and the other person has this median (Austin, Wagner, and Merlo 2017). It describes the variation between groups on the scale of a hazard ratio.
 #'
 #' Several rows for one person, for example with covariates that change over time, need the argument `id`. Dividing the time of a person into
@@ -249,7 +252,7 @@
 #'   approximation. Functions that require a maximum likelihood fit, such as [anova()]
 #'   for models with different fixed effects, refit the model and report this in a message.
 #' @param nAGQ Number of quadrature points per random effect, or `"auto"`. The value 1 is
-#'   the Laplace approximation, as in lme4 and glmmTMB. Larger values require a single
+#'   the Laplace approximation, as in lme4 and glmmTMB. Cox models use the value 1 or at least 5. Larger values require a single
 #'   grouping factor with at most 3 coefficients per level, or 3 latent variables of `rr()`. The default, `"auto"`, starts
 #'   with the Laplace approximation and increases the number of points (4, 7, 10, ...)
 #'   until a further increase would change no parameter by more than 0.05 standard errors.
@@ -299,8 +302,8 @@ turboglmm <- function(formula, data = NULL, family = stats::gaussian(), ziformul
                      cov = NULL, correlation = NULL, prior = NULL, start = NULL, id = NULL, entry = NULL, control = turboglmm_control()) {
     cl <- match.call()
     if (!is.null(surv <- survival_formula(formula, data))) { # Surv() specifies a Cox model
-        for (a in setdiff(names(cl)[-1L], c("formula", "data", "weights", "offset", "subset", "na.action", "contrasts", "REML", "nAGQ", "id", "entry", "control", ""))) no_cox(sprintf("the argument '%s'", a))
-        if (is.null(data)) data <- environment(surv); return(turboglmm_cox(cl, surv, data, contrasts, nAGQ, entry, control, parent.frame(), REML))
+        for (a in setdiff(names(cl)[-1L], c("formula", "data", "weights", "offset", "subset", "na.action", "contrasts", "REML", "nAGQ", "id", "entry", "cov", "control", ""))) no_cox(sprintf("the argument '%s'", a))
+        if (is.null(data)) data <- environment(surv); return(turboglmm_cox(cl, surv, data, contrasts, nAGQ, entry, control, parent.frame(), REML, cov))
     }
     if (!is.null(cl[["id"]]) || !is.null(entry)) stop("'id' and 'entry' are arguments for Cox models, whose response is Surv(time, status) or Surv(start, stop, status)", call. = FALSE)
     if (!is.null(theta <- fixed_theta(family))) { # MASS::negative.binomial(theta)
@@ -329,8 +332,7 @@ turboglmm <- function(formula, data = NULL, family = stats::gaussian(), ziformul
     sm <- extract_smooths(formula) # first, because splitting off the random effects would drop s()
     pf <- parse_formula(sm$fixed)
     if (length(sm$smooths)) { gs <- split_group_smooths(sm$smooths, data, environment(formula)); sm$smooths <- if (length(gs$smooths)) gs$smooths; pf$bars <- c(pf$bars, gs$bars) }
-    if (!is.null(cov) && (is.null(names(cov)) || !all(names(cov) %in% vapply(c(pf$bars, zf$bars, df$bars), `[[`, "", "name"))))
-        stop("'cov' must be a list named by grouping factors of the model", call. = FALSE)
+    check_cov(cov, c(pf$bars, zf$bars, df$bars))
 
     if (is.data.frame(data)) pf <- expand_dot(pf, data)
     pf$bars <- c(pf$bars, zf$bars, df$bars)
@@ -427,6 +429,8 @@ build_model <- function(spec, frame) {
     check_offset(off, spec$family$link)
     c(E, list(resp = resp, offset = off, fx = fx, zi = zi, dp = dp, terms = terms, smooths = smooths))
 }
+
+check_cov <- function(cov, bars) { if (!is.null(cov) && (is.null(names(cov)) || !all(names(cov) %in% vapply(bars, `[[`, "", "name")))) stop("'cov' must be a list named by grouping factors of the model", call. = FALSE); cov }
 
 fit_model <- function(M, spec, frame, call, formula, REML, nAGQ, start, control) {
     spec$family <- limited_family(spec$family, M$resp); M$data$family$limit <- if (is.null(spec$family$limit)) 0 else spec$family$limit

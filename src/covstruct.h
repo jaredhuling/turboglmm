@@ -10,7 +10,7 @@
 // variance of zero is an ordinary interior point of a smooth function and
 // singular fits need no constraints. Structures with several standard
 // deviations and a structured correlation use the log scale.
-#include <RcppEigen.h>
+#include "apple_products.h"
 #include <complex>
 #include <string>
 #include <vector>

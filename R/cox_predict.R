@@ -11,9 +11,9 @@ cox_weights <- function(object) { w <- stats::model.weights(object$frame); if (i
 cox_state <- function(object) {
     e <- model_of(object); if (!is.null(e$cox)) return(e$cox)
     M <- e$model; w <- cox_weights(object); r <- cox_response(object$frame[[1L]], object$frame[["(id)"]], object$spec$entry, length(object$spec$bars) > 0L); strata <- cox_strata(object$spec$strata, object$frame, environment(object$formula))
-    J <- cox_jumps(r, strata, object$cox$ties, w); D <- cox_design(M, J, strata, w); X <- M$fx$X[, D$xnames[D$keep], drop = FALSE]; means <- cox_means(X, strata, w); b <- object$internal$B %*% object$internal$beta; K <- ncol(D$data$Z); u <- as.integer(strata); use <- w > 0
+    J <- cox_jumps(r, strata, object$cox$ties, w); laplace <- length(object$internal$theta) > 0L && object$nAGQ == 1L; D <- cox_design(M, J, strata, w, laplace); X <- M$fx$X[, D$xnames[D$keep], drop = FALSE]; means <- cox_means(X, strata, w); b <- object$internal$B %*% object$internal$beta; K <- ncol(D$data$Z); u <- as.integer(strata); use <- w > 0
     at <- function(x, f, rows) vapply(seq_len(nlevels(strata)), function(k) { v <- x[rows & u == k]; if (length(v)) f(v) else NA_real_ }, 0)
-    e$cox <- list(D = D, J = J, r = r, strata = strata, means = means, alpha = object$cox$log.jump + as.numeric(means %*% b)[J$stratum], rule = cox_rule(object$nAGQ, if (length(object$internal$theta)) K else 1L), K = K,
+    e$cox <- list(D = D, J = J, r = r, strata = strata, means = means, alpha = object$cox$log.jump + as.numeric(means %*% b)[J$stratum], rule = if (!laplace) cox_rule(object$nAGQ, if (length(object$internal$theta)) K else 1L), K = K, laplace = laplace,
                   last = at(r$stop, max, use), first = at(r$start, min, use), recurrent = r$recurrent)
     e$cox
 }
@@ -41,7 +41,7 @@ cox_baseline <- function(object, stratum, time, covariance = TRUE) {
     s <- cox_state(object); it <- object$internal; lam <- exp(s$alpha); m <- length(time); P <- length(it$beta) + length(it$theta); value <- rep(-700, m); G <- matrix(0, length(lam), m)
     for (j in seq_len(m)) { k <- s$J$stratum == stratum[j] & s$J$at <= time[j]; if (any(k)) { total <- sum(lam[k]); value[j] <- log(total); G[k, j] <- lam[k] / total } } # before the first event the cumulative hazard is zero
     if (!covariance) return(list(value = value))
-    solved <- cox_solve_cpp(s$D$data, s$rule, it$beta, it$theta, s$alpha, G); BG <- crossprod(it$jumps, G); C <- -it$V %*% BG
+    solved <- if (s$laplace) laplace_solve(object, G) else cox_solve_cpp(s$D$data, s$rule, it$beta, it$theta, s$alpha, G); BG <- crossprod(it$jumps, G); C <- -it$V %*% BG
     V <- rbind(cbind(it$V, C), cbind(t(C), crossprod(G, solved) - crossprod(BG, C))); list(value = value, V = (V + t(V)) / 2, G = G, solved = solved)
 }
 
@@ -113,6 +113,7 @@ cox_variance <- function(object, Xb, d, u, times, type, random) {
     base <- if (!link) cox_baseline(object, rep(used, T), rep(times, each = S)); BG <- if (!link) crossprod(it$jumps, base$G); GG <- if (!link) crossprod(base$G, base$solved)
     quad <- function(c) rowSums((c %*% it$V) * c)
     if (!random) { for (j in seq_len(T)) if (link) out[good, j] <- quad(Cx)[good] else { k <- (j - 1L) * S + col[good]; out[good, j] <- diag(GG)[k] + quad(Cx[good, , drop = FALSE] - t(BG)[k, , drop = FALSE]) }; return(out) }
+    if (s$laplace) return(laplace_variance(object, Cx, d, good, times, link, base, BG, GG, col, S))
     f <- M$factors[[1L]]; Z <- do.call(cbind, lapply(f$terms, function(i) d$Z[[i]] %*% M$terms[[i]]$A)); el <- s$D$data$elements + 1L; L <- matrix(0, s$K, s$K); L[el] <- it$theta; lev <- d$lev[[f$terms[1L]]]; good <- good & stats::complete.cases(Z)
     new <- good & is.na(lev); if (any(new)) { add <- rowSums((Z %*% L)^2); a <- cox_variance(object, Xb, d, u, times, type, FALSE); out[new, ] <- a[new, ] + add[new] }
     known <- which(good & !is.na(lev)); groups <- unique(lev[known]); rule <- cox_rule(max(object$nAGQ, c(25L, 15L, 11L)[s$K]), s$K)

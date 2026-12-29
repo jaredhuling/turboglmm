@@ -1,4 +1,5 @@
 #include "cox.h"
+#include "cox_laplace.h"
 #include "turboglmm_types.h"
 using namespace Rcpp;
 using namespace fgmm;
@@ -157,4 +158,17 @@ List cox_time_cpp(List data, List rule, Eigen::VectorXd beta, Eigen::VectorXd th
     for (Index c = 0; c < C; ++c) { const Vec r = M.lambda.cwiseProduct(M.d.risk(Vec(wm.cwiseProduct(X.col(c))))); for (Index b = 0; b < F; ++b) { const Index j = c * F + b; Iag.col(j) = r.cwiseProduct(g.col(b)) + M.lambda.cwiseProduct(M.d.risk(Vec(Y.col(j)))); if (!M.solve(D.d_alpha, Iag.col(j), x, products)) return List::create(_["ok"] = false); A.col(j) = x; } }
     Mat V = Igg - Iag.transpose() * A; V = (0.5 * (V + V.transpose())).eval();
     return List::create(_["ok"] = true, _["score"] = U, _["information"] = V, _["cross"] = Mat(Igx - Iag.transpose() * B));
+}
+
+// The Laplace approximation of the integrated partial likelihood for any number of grouping factors; see cox_laplace.h. `blocks` returns the matrices needed for predictions. `coefficients` selects the restricted
+// criterion, for which the coefficients are part of x, and otherwise the values in x are held fixed.
+// [[Rcpp::export]]
+List cox_laplace_cpp(List data, List terms, Eigen::VectorXd theta, Eigen::VectorXd x, bool coefficients, bool gradient, bool blocks) {
+    const CoxData d{data["X"], data["Z"], data["offset"], data["wt"], data["event"], data["to"], data["from"], data["group"], data["jump"], data["share"], data["count"]}; std::vector<CoxTerm> T(terms.size());
+    for (Index i = 0; i < Index(T.size()); ++i) { const List t = terms[i]; T[i].Z = as<Mat>(t["Z"]); T[i].lev = as<Eigen::VectorXi>(t["lev"]); T[i].el = as<Eigen::MatrixXi>(t["elements"]); T[i].k = T[i].Z.cols(); T[i].m = as<int>(t["m"]); T[i].par = as<Eigen::VectorXi>(t["par"]); }
+    CoxLaplace M(d, T, effective_threads()); if (data.containsElementNamed("ridge")) M.ridge = as<double>(data["ridge"]); M.set(theta); M.x = x; const Index first = coefficients ? 0 : M.p; if (!M.mode(first)) return List::create(_["value"] = R_NegInf, _["ok"] = false);
+    List out = List::create(_["value"] = M.value - 0.5 * M.logdet, _["ok"] = true, _["x"] = M.x, _["partial"] = M.value, _["log_det"] = M.logdet, _["inverse"] = M.Kinv, _["alpha"] = Vec(M.dR.array().log()), _["factorizations"] = M.factorizations);
+    if (gradient) { Vec gt, gb; Mat s; M.derivatives(first, gt, gb, s); out["gradient"] = gt; out["gradient_beta"] = gb; out["slope"] = s; if (!coefficients && blocks) { Mat I, B; profile_blocks(M, s, I, B); out["information_beta"] = I; out["B"] = B; out["jump_gradient"] = jump_gradient(M); } }
+    if (blocks) { M.information(0); out["information"] = Mat(M.K.selfadjointView<Eigen::Lower>()); out["V"] = M.Vk; out["e"] = M.e; out["R"] = M.R; }
+    return out;
 }

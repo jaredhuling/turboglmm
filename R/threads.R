@@ -5,6 +5,10 @@
 #' subject to the environment variables `OMP_THREAD_LIMIT` and `OMP_NUM_THREADS`. A process
 #' created by forking, for example by [parallel::mclapply()], always uses 1 thread, so that several processes do not
 #' compete for the same cores and because starting threads in such a process is not safe on all systems. At most 2 threads are used during `R CMD check`.
+#'
+#' On Macs with Apple silicon and macOS 15 or later, products of large matrices are computed by the Accelerate library of the operating system, which is
+#' faster for models with many covariates or with crossed random effects. The estimates with and without this library agree up to rounding error. It is not used if the environment variable `TURBOGLMM_ACCELERATE` is
+#' `0` when the first model of a session is fitted, for example for a comparison of computing times with other systems.
 #' @param n `NULL` to report the current setting, or a positive whole number.
 #' @return A list with the number of `threads` and whether `openmp` is available,
 #'   invisibly when `n` is given.

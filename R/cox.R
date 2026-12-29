@@ -88,13 +88,13 @@ cox_build <- function(spec, frame) {
     M$fx$X <- dense_x(M$fx$X); if (!is.null(w <- stats::model.weights(frame))) M$resp$wt <- as.numeric(w); M$cox <- TRUE; M
 }
 
-turboglmm_cox <- function(cl, formula, data, contrasts, nAGQ, entry, control, env, REML = NULL) {
+turboglmm_cox <- function(cl, formula, data, contrasts, nAGQ, entry, control, env, REML = NULL, cov = NULL) {
     sm <- extract_smooths(formula); if (length(sm$smooths)) no_cox("a smooth term")
     pf <- parse_formula(sm$fixed); if (is.data.frame(data)) pf <- expand_dot(pf, data); st <- split_strata(pf$fixed); pf$fixed <- st$fixed
     mfc <- cl[c(1L, match(c("data", "subset", "weights", "offset", "na.action", "id"), names(cl), 0L))]; mfc[[1L]] <- quote(stats::model.frame)
     mfc$formula <- frame_formula(pf$fixed, pf$bars, lapply(st$strata, function(e) call("~", e)), data); frame <- complete_frame(mfc, env, is.null(cl$na.action) && is.null(attr(data, "na.action")))
     if (nrow(frame) == 0L) stop("no complete observations", call. = FALSE)
-    spec <- list(fixed = pf$fixed, bars = pf$bars, dispformula = ~ 1, zi_fixed = NULL, disp_fixed = ~ 1, contrasts = contrasts, smooths = list(), prior = check_prior(NULL), family = structure(list(family = "cox", link = "log", linkfun = log, linkinv = exp), class = "family"), sparse = control$sparse_x, strata = st$strata, entry = entry)
+    spec <- list(fixed = pf$fixed, bars = pf$bars, dispformula = ~ 1, zi_fixed = NULL, disp_fixed = ~ 1, contrasts = contrasts, smooths = list(), prior = check_prior(NULL), family = structure(list(family = "cox", link = "log", linkfun = log, linkinv = exp), class = "family"), sparse = control$sparse_x, strata = st$strata, entry = entry, cov = check_cov(cov, pf$bars))
     fit_cox(spec, frame, cl, formula, nAGQ, control, REML)
 }
 
@@ -105,17 +105,18 @@ fit_cox <- function(spec, frame, cl, formula, nAGQ, control, REML = NULL) {
     r <- cox_response(frame[[1L]], frame[["(id)"]], spec$entry, length(spec$bars) > 0L); if (identical(r$entry, "from_zero")) stop("entry = \"from_zero\" is not available yet", call. = FALSE)
     strata <- cox_strata(spec$strata, frame, environment(formula)); J <- cox_jumps(r, strata, control$ties, w); if (!J$times) stop("all events have a weight of zero", call. = FALSE)
     M <- cox_build(spec, frame); n <- nrow(frame)
-    for (t in M$terms) if (t$known || is_position(t) || !t$type %in% c("us", "diag")) stop(sprintf("the random-effects term for '%s' has a structure that is not available for Cox models; use (1 | %s), (1 + x | %s), or diag(1 + x | %s)", t$name, t$name, t$name, t$name), call. = FALSE)
-    if (length(M$factors) > 1L) stop("Cox models are available for one grouping factor; nested and crossed random effects are not available yet", call. = FALSE)
-    if (length(M$factors) && M$factors[[1L]]$K > 3L) stop("Cox models can have at most 3 random coefficients for each group", call. = FALSE)
-    auto <- identical(nAGQ, "auto"); if (!auto && (!is.numeric(nAGQ) || length(nAGQ) != 1L || is.na(nAGQ) || nAGQ < 5 || nAGQ != round(nAGQ))) stop("for a Cox model, 'nAGQ' must be \"auto\" or a whole number of at least 5, because the Laplace approximation is not accurate for small groups", call. = FALSE)
-    if (length(M$factors)) {
-        g <- M$terms[[M$factors[[1L]]$terms[1L]]]; some <- unique(g$f[r$event == 1L & w > 0])
+    for (t in M$terms) if (is_position(t) || !t$known && !t$type %in% c("us", "diag")) stop(sprintf("the random-effects term for '%s' has a structure that is not available for Cox models; use (1 | %s), (1 + x | %s), or diag(1 + x | %s)", t$name, t$name, t$name, t$name), call. = FALSE)
+    auto <- identical(nAGQ, "auto"); if (!auto && (!is.numeric(nAGQ) || length(nAGQ) != 1L || is.na(nAGQ) || nAGQ < 1 || nAGQ != round(nAGQ) || nAGQ %in% 2:4)) stop("for a Cox model, 'nAGQ' must be \"auto\", 1 for the Laplace approximation, or a whole number of at least 5 for adaptive quadrature", call. = FALSE)
+    several <- length(M$factors) > 1L; many <- length(M$factors) == 1L && M$factors[[1L]]$K > 3L
+    if (!auto && nAGQ > 1 && (several || many)) stop("quadrature is available for one grouping factor with at most 3 random coefficients; use the Laplace approximation (nAGQ = 1)", call. = FALSE)
+    laplace <- length(M$factors) > 0L && (several || many || !auto && nAGQ == 1)
+    for (f in M$factors) {
+        g <- M$terms[[f$terms[1L]]]; some <- unique(term_index(g)[r$event == 1L & w > 0])
         if (length(some) < 2L) stop(sprintf("only one level of '%s' has events, so the variation between its levels cannot be estimated", g$name), call. = FALSE)
     }
-    D <- cox_design(M, J, strata, w); old <- if (is.null(control$threads)) NULL else set_threads_cpp(cap_threads(control$threads)); if (!is.null(old)) on.exit(set_threads_cpp(old), add = TRUE)
-    z <- cox_estimate(D, if (auto) NULL else as.integer(nAGQ), control)
-    if (length(z$theta) && !isFALSE(REML) && z$converged) {
+    D <- cox_design(M, J, strata, w, laplace); old <- if (is.null(control$threads)) NULL else set_threads_cpp(cap_threads(control$threads)); if (!is.null(old)) on.exit(set_threads_cpp(old), add = TRUE)
+    z <- if (laplace) cox_laplace(D, M, !isFALSE(REML), control) else cox_estimate(D, if (auto) NULL else as.integer(nAGQ), control)
+    if (!laplace && length(z$theta) && !isFALSE(REML) && z$converged) {
         a <- cox_restrict(D, z, if (auto) NULL else z$Q, control)
         why <- if (is.null(a)) "the restricted likelihood could not be maximized" else if (isTRUE(a$too_large)) sprintf("the restricted likelihood is not computed for more than %s events and groups", format(cox_limit, big.mark = ",")) else
             if (isTRUE(a$unbounded)) "the restricted likelihood has no maximum, because there are too few groups or events for the variances of this model"
@@ -124,7 +125,7 @@ fit_cox <- function(spec, frame, cl, formula, nAGQ, control, REML = NULL) {
     if (!z$converged) warning("the fit did not converge; see check_fit()", call. = FALSE)
     out <- cox_result(M, spec, frame, cl, formula, control, r, J, strata, w, D, z)
     v <- infinite_hazard(out); if (length(v)) warning(infinite_text(v, out), call. = FALSE) # the restricted likelihood does not exist either
-    else if (length(z$ml_reason) && (isTRUE(REML) || !isTRUE(a$too_large))) message(z$ml_reason, ". The model was fitted by maximum likelihood")
+    else if (length(z$ml_reason) && (laplace || isTRUE(REML) || !isTRUE(a$too_large))) message(z$ml_reason, ". The model was fitted by maximum likelihood")
     out
 }
 # Coefficients whose standard error exceeds 10 for a difference of one standard deviation of the covariate within the strata: the likelihood increases without a limit.
@@ -141,10 +142,10 @@ infinite_text <- function(v, object) {
 
 # Data for the compiled code, with the rows sorted by group. The covariates are centered within the strata and orthogonalized. A linear combination that is
 # constant within each stratum is part of the baseline hazard, so its coefficient cannot be estimated.
-cox_design <- function(M, J, strata, w) {
+cox_design <- function(M, J, strata, w, laplace = FALSE) {
     X <- M$fx$X; X <- X[, colnames(X) != "(Intercept)", drop = FALSE]; n <- length(w); s <- as.integer(strata); C <- X
     if (ncol(X)) { total <- pmax(as.numeric(rowsum(w, s, reorder = TRUE)), 1e-300); center <- rowsum(w * X, s, reorder = TRUE) / total; C <- X - center[s, , drop = FALSE]; big <- apply(abs(X), 2L, max); C[, apply(abs(C), 2L, max) <= 1e-10 * big] <- 0 }
-    ox <- orthogonalize(unname(C), if (any(w == 0)) w > 0); f <- if (length(M$factors)) M$factors[[1L]]; g <- if (is.null(f)) rep(1L, n) else f$lev; o <- order(g)
+    ox <- orthogonalize(unname(C), if (any(w == 0)) w > 0); f <- if (length(M$factors) && !laplace) M$factors[[1L]]; g <- if (is.null(f)) rep(1L, n) else f$lev; o <- order(g)
     if (is.null(f)) { Z <- matrix(0, n, 1L); el <- matrix(0L, 0L, 2L); start <- numeric() }
     else {
         Z <- do.call(cbind, lapply(f$terms, function(i) M$terms[[i]]$Z %*% M$terms[[i]]$A)); k0 <- 0L; el <- NULL
@@ -153,7 +154,7 @@ cox_design <- function(M, J, strata, w) {
     }
     storage.mode(el) <- "integer"; times <- as.integer(c(0L, cumsum(tabulate(J$time, J$times))))
     list(data = list(X = unname(ox$X)[o, , drop = FALSE], Z = unname(Z)[o, , drop = FALSE], offset = M$offset[o], wt = as.numeric(w)[o], event = as.integer(J$event)[o], to = J$to[o], from = J$from[o], group = as.integer(c(0L, cumsum(tabulate(g, max(g))))),
-                     jump = times, share = as.numeric(J$share), count = as.numeric(J$count), elements = el), B = ox$B, keep = ox$keep, xnames = colnames(X), order = o, start = start)
+                     jump = times, share = as.numeric(J$share), count = as.numeric(J$count), elements = el), terms = if (laplace) laplace_terms(M), B = ox$B, keep = ox$keep, xnames = colnames(X), order = o, start = start)
 }
 # Gauss-Hermite rule for r random effects.
 cox_rule <- function(Q, r) {
@@ -238,12 +239,12 @@ cox_restrict <- function(D, z, Q, control) {
 cox_index <- function(d) list(to = d$to, from = d$from, event = d$event == 1L, time = rep(seq_len(length(d$jump) - 1L), diff(d$jump)), share = d$share, times = length(d$jump) - 1L)
 
 cox_result <- function(M, spec, frame, call, formula, control, r, J, strata, w, D, z) {
-    d <- D$data; p <- length(z$beta); nt <- length(z$theta); n <- nrow(frame); xn <- D$xnames; f <- if (nt) M$factors[[1L]]; K <- ncol(d$Z)
-    e <- cox_derivatives_cpp(d, z$rule, z$beta, z$theta, z$alpha, FALSE); H <- e$information; S <- if (nt) term_cov(M, z$theta) else list(); names(S) <- vapply(M$terms, `[[`, "", "name")
+    d <- D$data; p <- length(z$beta); nt <- length(z$theta); n <- nrow(frame); xn <- D$xnames; f <- if (nt) M$factors[[1L]]; K <- ncol(d$Z); laplace <- isTRUE(z$laplace)
+    e <- if (laplace) z$derivatives else cox_derivatives_cpp(d, z$rule, z$beta, z$theta, z$alpha, FALSE); H <- e$information; S <- if (nt) term_cov(M, z$theta) else list(); names(S) <- vapply(M$terms, `[[`, "", "name")
     singular <- vapply(seq_along(S), function(i) is_singular_term(M, i, z$theta), TRUE)
     # Parameters of a covariance matrix that is singular have no standard errors; the coefficients then have those for this matrix held fixed in the directions without variance.
     V <- if (p + nt && isTRUE(e$ok)) safe_inverse(H) else matrix(NA_real_, p + nt, p + nt); if (any(singular) && nt && p) { flat <- abs(z$theta) < 1e-4; if (any(flat)) { fr <- c(rep(TRUE, p), !flat); V[] <- 0; V[fr, fr] <- safe_inverse(H[fr, fr, drop = FALSE]) } }
-    if (isTRUE(z$REML)) { # given theta, the inverse information of the coefficients; the uncertainty of theta is added
+    if (isTRUE(z$REML) || laplace) { # given theta, the inverse information of the coefficients; the uncertainty of theta is added
         i <- seq_len(p); j <- p + seq_len(nt); fr <- !(abs(z$theta) < 1e-4 & any(singular)); W <- matrix(0, nt, nt); if (any(fr) && !is.null(z$H)) W[fr, fr] <- safe_inverse(z$H[fr, fr, drop = FALSE])
         V <- matrix(0, p + nt, p + nt); V[j, j] <- W; if (p) { V[i, i] <- z$variance + z$slope %*% W %*% t(z$slope); V[i, j] <- z$slope %*% W; V[j, i] <- t(V[i, j]) }
         H[j, j] <- z$H + if (p) t(z$slope) %*% H[i, i, drop = FALSE] %*% z$slope else 0 }
@@ -251,8 +252,9 @@ cox_result <- function(M, spec, frame, call, formula, control, r, J, strata, w, 
     nat <- if (nt) natural_theta(M, z$theta) else numeric(); vn <- if (nt) natural_names(M) else character(); names(nat) <- vn
     Vn <- if (nt) { Jn <- num_jacobian(function(t) natural_theta(M, t), z$theta); Jn[!is.finite(Jn)] <- 0; Jn %*% V[p + seq_len(nt), p + seq_len(nt), drop = FALSE] %*% t(Jn) } else matrix(0, 0L, 0L); dimnames(Vn) <- list(vn, vn)
     inv <- order(D$order); X <- M$fx$X[, xn, drop = FALSE]; eta <- M$offset + (if (length(D$keep)) as.numeric(X[, D$keep, drop = FALSE] %*% beta[D$keep]) else 0); re <- list(b = list(), v = list()); er <- rep(0, n)
-    mo <- cox_moments_cpp(d, if (nt) cox_rule(max(z$Q, c(25L, 15L, 11L)[K]), K) else z$rule, z$beta, z$theta, z$alpha)
-    if (nt) { L <- matrix(0, K, K); L[d$elements + 1L] <- z$theta; st <- list(u = as.numeric(mo$mean), Lambda = list(L), condvar = list(array(apply(mo$cov, 2L, function(v) L %*% matrix(v, K) %*% t(L)), c(K, K, f$m)))); re <- raw_ranef(M, st); b <- t(L %*% mo$mean); er <- rowSums(d$Z * b[f$lev[D$order], , drop = FALSE])[inv] }
+    if (laplace) { st <- laplace_ranef(M, D, z); re <- raw_ranef(M, st); er <- st$eta }
+    else mo <- cox_moments_cpp(d, if (nt) cox_rule(max(z$Q, c(25L, 15L, 11L)[K]), K) else z$rule, z$beta, z$theta, z$alpha)
+    if (nt && !laplace) { L <- matrix(0, K, K); L[d$elements + 1L] <- z$theta; st <- list(u = as.numeric(mo$mean), Lambda = list(L), condvar = list(array(apply(mo$cov, 2L, function(v) L %*% matrix(v, K) %*% t(L)), c(K, K, f$m)))); re <- raw_ranef(M, st); b <- t(L %*% mo$mean); er <- rowSums(d$Z * b[f$lev[D$order], , drop = FALSE])[inv] }
     # The baseline hazard for covariates and random effects of zero. The compiled code uses covariates with means of zero in each stratum.
     center <- if (length(D$keep)) { u <- as.integer(strata); tw <- pmax(as.numeric(rowsum(w, u, reorder = TRUE)), 1e-300); as.numeric((rowsum(w * X[, D$keep, drop = FALSE], u, reorder = TRUE) / tw) %*% beta[D$keep]) } else rep(0, nlevels(strata))
     const <- sum(J$count - J$count * log(J$count)) # makes the maximum over the jumps equal to the partial likelihood if there are no random effects
@@ -260,7 +262,7 @@ cox_result <- function(M, spec, frame, call, formula, control, r, J, strata, w, 
         ranef = re$b, condvar = re$v, linear.predictors = eta + er, random_parts = list(), component = rep("cond", length(S)), loglik = z$loglik + const, npar = p + nt, nobs = n, nused = sum(w > 0), REML = isTRUE(z$REML), nAGQ = z$Q,
         groups = stats::setNames(vapply(M$terms, function(t) length(t$levels), 1L), names(S)), smooth = rep(FALSE, length(S)), curve = rep(FALSE, length(S)), types = vapply(M$terms, `[[`, "", "type"), term_names = lapply(M$terms, function(t) t$names),
         fit = list(converged = isTRUE(z$converged) && (isTRUE(z$positive) || any(singular)), remaining = z$decrement, iterations = z$iterations, products = z$products, iterative = FALSE),
-        internal = list(psi = c(z$beta, z$theta), beta = z$beta, theta = z$theta, V = V, B = D$B, hessian = H, jumps = e$B), xterms = M$fx$terms, xlevels = M$fx$xlev, contrasts = M$fx$contrasts, control = control, dropped = setdiff(xn, xn[D$keep]), na.action = attr(frame, "na.action"),
+        internal = list(psi = c(z$beta, z$theta), beta = z$beta, theta = z$theta, V = V, B = D$B, hessian = H, jumps = e$B, x = z$x), xterms = M$fx$terms, xlevels = M$fx$xlev, contrasts = M$fx$contrasts, control = control, dropped = setdiff(xn, xn[D$keep]), na.action = attr(frame, "na.action"),
         cox = list(time = J$at, stratum = factor(levels(strata)[J$stratum], levels(strata)), log.jump = z$alpha - center[J$stratum], ties = J$ties, persons = r$persons, events = sum(w[r$event == 1L]), entry = r$entry, late = sum(r$late), ml_reason = z$ml_reason),
         cache = list2env(list(ptr = NULL, model = M), parent = emptyenv()))
     structure(out, class = "turboglmm")
@@ -269,7 +271,7 @@ cox_result <- function(M, spec, frame, call, formula, control, r, J, strata, w, 
 # ---- printing ---------------------------------------------------------------------------
 print_cox_header <- function(x, tests = NULL) {
     mixed <- length(x$Sigma) > 0L
-    cat(strwrap(paste0(if (mixed) "Cox mixed model" else "Cox model", if (x$REML) " fit by REML" else " fit by maximum likelihood", if (mixed) sprintf(" (Adaptive Gauss-Hermite Quadrature, nAGQ = %d)", x$nAGQ), " ['turboglmm']"), exdent = 2L), sep = "\n"); if (!is.null(tests)) cat(tests, "\n", sep = "")
+    cat(strwrap(paste0(if (mixed) "Cox mixed model" else "Cox model", if (x$REML) " fit by REML" else " fit by maximum likelihood", if (mixed) if (x$nAGQ == 1L) " (Laplace Approximation)" else sprintf(" (Adaptive Gauss-Hermite Quadrature, nAGQ = %d)", x$nAGQ), " ['turboglmm']"), exdent = 2L), sep = "\n"); if (!is.null(tests)) cat(tests, "\n", sep = "")
     cat("Formula: ", paste(deparse(x$formula), collapse = "\n"), "\n", sep = "")
     if (!is.null(d <- x$call$data) && nchar(d <- deparse1(d)) < 60L) cat("   Data: ", d, "\n", sep = "")
     if (!is.null(w <- x$call$weights)) cat("Weights: ", deparse1(w), "\n", sep = "")
@@ -278,7 +280,7 @@ print_cox_header <- function(x, tests = NULL) {
     cat("\n"); if (x$REML) return(cat("REML criterion at convergence: ", format(round(-2 * x$loglik, 1L), nsmall = 1L), "\n", sep = "")); v <- c(AIC = stats::AIC(x), BIC = stats::BIC(x), logLik = x$loglik, "-2*log(L)" = -2 * x$loglik); print(noquote(formatC(v, format = "f", digits = 1L)), right = TRUE)
 }
 print_cox_numbers <- function(x, g) {
-    m <- median_hazard_ratio(x); if (length(m)) cat(sprintf("Median hazard ratio between two levels of %s: %s (95%% CI %s)\n", rownames(m), formatC(m[, 1L], digits = 3L, format = "fg", flag = "#"), if (anyNA(m[, 2:3])) "not available" else paste(formatC(m[, 2:3], digits = 3L, format = "fg", flag = "#"), collapse = " to ")), sep = "")
+    m <- median_hazard_ratio(x); if (length(m)) cat(sprintf("Median hazard ratio between two levels of %s: %s (95%% CI %s)\n", rownames(m), formatC(m[, 1L], digits = 3L, format = "fg", flag = "#"), apply(m[, 2:3, drop = FALSE], 1L, function(v) if (anyNA(v)) "not available" else paste(formatC(v, digits = 3L, format = "fg", flag = "#"), collapse = " to "))), sep = "")
     f <- function(v) format(v, big.mark = ",", trim = TRUE); person <- !is.null(x$call[["id"]])
     cat(if (!length(x$Sigma)) "\n", "Number of events: ", f(x$cox$events), if (person) paste0(", persons: ", f(x$cox$persons)), ", rows: ", f(x$nused), if (length(g)) paste0(", groups:  ", paste(names(g), f(g), sep = ", ", collapse = "; ")), "\n", sep = "")
 }
@@ -286,9 +288,11 @@ print_cox_numbers <- function(x, g) {
 # For two persons with equal covariates in two randomly chosen groups, b1 - b2 ~ N(0, 2 s^2). The ratio of the higher to the lower hazard is exp|b1 - b2|, with
 # median exp{2^(1/2) s q}, where q is the 0.75 quantile of the standard normal distribution. The limits are those of log(s), because the median increases with s.
 median_hazard_ratio <- function(object, level = 0.95) {
-    if (length(object$Sigma) != 1L || !identical(object$term_names[[1L]], "(Intercept)")) return(NULL)
-    s <- log(object$Sigma[[1L]][1L]) / 2; se <- if (any(object$singular)) NA else sqrt(object$vcov_varpar[1L]); q <- stats::qnorm((1 + level) / 2)
-    matrix(exp(sqrt(2) * stats::qnorm(0.75) * exp(s + c(0, -q, q) * se * c(0, 1, 1) + if (is.na(se)) c(0, NA, NA) else 0)), 1L, dimnames = list(names(object$Sigma), c("estimate", "conf.low", "conf.high")))
+    M <- model_of(object)$model; name <- names(object$Sigma); i <- which(vapply(object$term_names, identical, TRUE, "(Intercept)") & !duplicated(name) & !duplicated(name, fromLast = TRUE)); if (!length(i)) return(NULL)
+    q <- stats::qnorm((1 + level) / 2); out <- lapply(i, function(k) {
+        s <- log(object$Sigma[[k]][1L]) / 2; se <- if (object$singular[k]) NA else sqrt(object$vcov_varpar[M$tstart[k] + 1L, M$tstart[k] + 1L]) # an intercept has one parameter, and the natural parameters have the order of theta
+        exp(sqrt(2) * stats::qnorm(0.75) * exp(s + c(0, -q, q) * se * c(0, 1, 1) + if (is.na(se)) c(0, NA, NA) else 0)) })
+    matrix(unlist(out), length(i), byrow = TRUE, dimnames = list(name[i], c("estimate", "conf.low", "conf.high")))
 }
 
 # Conditions that affect the interpretation of a Cox model; see check_fit().
@@ -302,7 +306,8 @@ check_cox <- function(object) {
         else add("variance components", "ok", "All covariance matrices have full rank.")
         g <- object$groups[1L]; if (g < 5L) add("number of levels", "note", sprintf("%s has only %d levels, so its variance is estimated imprecisely; strata(%s) may be preferable.", names(g), g, names(g)))
         if (length(why <- object$cox$ml_reason)) add("likelihood", "note", paste0("The model was fitted by maximum likelihood: ", why, ".", if (!grepl("more than", why)) " The standard deviations, and the standard errors for covariates of the groups, are too small on average."))
-        add("quadrature", "ok", sprintf("The likelihood was computed with %d quadrature points for each random effect.", object$nAGQ))
+        if (object$nAGQ == 1L) add("approximation", "ok", "The integral over the random effects was computed by the Laplace approximation. With very few events for each level, the standard deviations tend to be too small.")
+        else add("quadrature", "ok", sprintf("The likelihood was computed with %d quadrature points for each random effect.", object$nAGQ))
     }
     at <- unique(data.frame(object$cox$time, object$cox$stratum)); times <- length(unique(object$cox$time)); if (times < 10L && object$cox$events > 5 * nrow(at)) add("event times", "note", sprintf("The events occurred at only %d different times. The treatment of ties is then an approximation, and a model for grouped times may be preferable: a binomial model with the link \"cloglog\", with one row for each person and interval.", times))
     structure(do.call(rbind, out), class = c("turboglmm_diagnosis", "data.frame"))

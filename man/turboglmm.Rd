@@ -63,7 +63,7 @@ approximation. Functions that require a maximum likelihood fit, such as \code{\l
 for models with different fixed effects, refit the model and report this in a message.}
 
 \item{nAGQ}{Number of quadrature points per random effect, or \code{"auto"}. The value 1 is
-the Laplace approximation, as in lme4 and glmmTMB. Larger values require a single
+the Laplace approximation, as in lme4 and glmmTMB. Cox models use the value 1 or at least 5. Larger values require a single
 grouping factor with at most 3 coefficients per level, or 3 latent variables of \code{rr()}. The default, \code{"auto"}, starts
 with the Laplace approximation and increases the number of points (4, 7, 10, ...)
 until a further increase would change no parameter by more than 0.05 standard errors.
@@ -312,12 +312,15 @@ Ordinary matrices are used for \code{\link[=svyglmm]{svyglmm()}}, models with \c
 A response \code{Surv(time, status)} or \code{Surv(start, stop, status)} from the survival package specifies a Cox proportional hazards model with
 random effects, as in \code{Surv(time, status) ~ treatment + (1 | clinic)}. The baseline hazard is not specified, and \code{strata()} terms
 give each stratum its own baseline hazard. A coefficient is the logarithm of a hazard ratio between two persons of the same group, because the random
-effects are part of the hazard. The model has at present one grouping factor with at most three random coefficients, and
-the random effects are normally distributed.
+effects are part of the hazard. The random effects are normally distributed and can be nested, as in \code{(1 | center / patient)}, or crossed, as in
+\code{(1 | patient) + (1 | surgeon)}. With \code{cov}, the covariance matrix between the levels is known, as for the members of a family.
 
-The baseline hazard has a jump at each event time. The jumps, the coefficients, and the variances are estimated together, and the integral over the random effects of each group is computed by adaptive quadrature with at least five points.
-The package coxme uses a Laplace approximation of the partial likelihood instead, which is less accurate for groups
-with few events, such as litters or pairs of eyes. The estimates of the two packages therefore differ for such data. Without random effects, the estimates, the
+The baseline hazard has a jump at each event time. The jumps, the coefficients, and the variances are estimated together. For one grouping factor with at most three random
+coefficients, the integral over the random effects of each group is computed by adaptive quadrature with at least five points. Other models, and all models with \code{nAGQ = 1}, use the Laplace approximation, as
+does the package coxme. This approximation is less accurate for groups with few events, such as litters or pairs of eyes, and the variances of such groups are then
+too small on average. In simulated data with two persons in each household and households in villages, the mean estimate of the standard deviation between households was 0.89 for a true value of 1.
+The estimates of the coefficients differ from those of coxme, because the coefficients maximize the likelihood in which the random effects have been integrated out,
+whereas coxme maximizes over the coefficients and the random effects together. Without random effects, the estimates, the
 standard errors, and the log likelihood are those of \code{survival::coxph()}.
 
 Maximum likelihood estimates of the variances are too small on average if there are few groups, because the coefficients and the baseline hazard are
@@ -326,7 +329,7 @@ the information matrix of these parameters is subtracted from the log likelihood
 situations: likelihood ratio tests refit the models by maximum likelihood; the correction is omitted if the data have more than 1,000 events and more
 than 1,000 groups, where it is negligible; and with very few events, the restricted likelihood may have no maximum. In the last case, a message states this.
 
-For a random intercept, \code{summary()} prints the median hazard ratio. If two persons with the same covariates are chosen from two random groups, the hazard
+For each random intercept, \code{summary()} prints the median hazard ratio. If two persons with the same covariates are chosen from two random groups, the hazard
 ratio between the person with the higher hazard and the other person has this median (Austin, Wagner, and Merlo 2017). It describes the variation between groups on the scale of a hazard ratio.
 
 Several rows for one person, for example with covariates that change over time, need the argument \code{id}. Dividing the time of a person into

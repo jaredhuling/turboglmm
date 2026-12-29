@@ -32,7 +32,7 @@
 // the local quadratic model useless for moving the row back inward. A row
 // whose optimum is on the bound approaches it geometrically over iterations.
 
-#include <RcppEigen.h>
+#include "apple_products.h"
 #include <vector>
 #include <algorithm>
 #include <functional>

@@ -10,7 +10,7 @@
 // one variance phi, the rows of (Z, X) are replaced by those of a square root F of the cross product
 // (Z, X)'(Z, X). All quantities depend on Z and X only through this matrix, except that the n - nrow(F)
 // directions orthogonal to the columns of (Z, X), where V = phi I, add to T.
-#include <RcppEigen.h>
+#include "apple_products.h"
 #include <algorithm>
 #include <numeric>
 #include <unordered_map>

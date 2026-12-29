@@ -17,9 +17,10 @@ proportional_hazards <- function(object, transform, level) {
     ok <- names(object$coefficients)[!is.na(object$coefficients)]; if (!length(ok)) stop("the model has no covariates", call. = FALSE)
     f <- refit_ml(object, quiet = TRUE); s <- cox_state(f); it <- f$internal; at <- s$J$at; tau <- sort(unique(at)); if (length(tau) < 3L) stop("the test needs events at three or more different times", call. = FALSE)
     fx <- model_of(f)$model$fx; X <- (as.matrix(fx$X[, ok, drop = FALSE]) - s$means[as.integer(s$strata), ok, drop = FALSE])[s$D$order, , drop = FALSE]; scale <- apply(abs(X), 2L, max); X <- sweep(X, 2L, scale, "/"); p <- length(ok); np <- length(it$beta)
-    changing <- function(g) { # score, information, and one-step estimates for all products of the covariates and the columns of g
+    changing <- function(g) { # score, information, and change of the coefficients for all products of the covariates and the columns of g
+        if (s$laplace) return(laplace_changing(f, X, g))
         r <- cox_time_cpp(s$D$data, s$rule, it$beta, it$theta, s$alpha, X, g); if (!r$ok) stop("the information matrix of the baseline hazard could not be inverted", call. = FALSE)
-        r$V <- r$information - r$cross %*% it$V %*% t(r$cross); r }
+        r$V <- r$information - r$cross %*% it$V %*% t(r$cross); r$shift <- it$V[seq_len(np), , drop = FALSE] %*% t(r$cross); r }
     solve_for <- function(V, b) { d <- 1 / sqrt(pmax(diag(V), 1e-300)); e <- eigen(d * t(d * t(V)), symmetric = TRUE); if (e$values[length(e$values)] < 1e-8) NULL else d * (e$vectors %*% (crossprod(e$vectors, d * b) / e$values)) }
     transform <- time_transform(transform, s$r); g <- transform$f(at); if (diff(range(g)) <= 0) stop("the function 'transform' is constant at the times of the events", call. = FALSE)
     g <- (g - sum(s$J$count * g) / sum(s$J$count)) / diff(range(g)); r <- changing(cbind(g)); infinite <- ok %in% infinite_hazard(object) # an infinite coefficient is not tested, since the data contain no information about its change
@@ -36,7 +37,7 @@ proportional_hazards <- function(object, transform, level) {
         x <- if (length(tau) > 200L) tau[unique(round(seq(1, length(tau), length.out = 200)))] else tau; r2 <- changing(basis(g)); gx <- transform$f(x); g0 <- transform$f(at); gx <- (gx - sum(s$J$count * g0) / sum(s$J$count)) / diff(range(g0)); Bx <- basis(gx); q <- stats::qnorm((1 + level) / 2)
         curves <- do.call(rbind, lapply(which(!infinite), function(j) {
             u <- (j - 1L) * k + seq_len(k); V <- r2$V[u, u, drop = FALSE]; W <- solve_for(V, diag(k)); if (is.null(W)) { none <<- c(none, ok[j]); return(NULL) }; step <- as.numeric(W %*% r2$score[u]) # estimate of gamma, whose covariance matrix is W
-            A <- it$B[match(ok[j], s$D$xnames[s$D$keep]), , drop = FALSE]; H <- A %*% (it$V[seq_len(np), , drop = FALSE] %*% t(r2$cross[u, , drop = FALSE])) # the estimate of the coefficient changes by -H gamma
+            A <- it$B[match(ok[j], s$D$xnames[s$D$keep]), , drop = FALSE]; H <- A %*% r2$shift[, u, drop = FALSE] # the estimate of the coefficient changes by -H gamma
             D <- Bx / scale[j] - rep(1, nrow(Bx)) %*% H; v <- as.numeric(A %*% it$V[seq_len(np), seq_len(np)] %*% t(A)) + rowSums((D %*% W) * D); est <- as.numeric(f$coefficients[[ok[j]]] + D %*% step)
             data.frame(coefficient = ok[j], time = x, estimate = est, std.error = sqrt(v), conf.low = est - q * sqrt(v), conf.high = est + q * sqrt(v)) }))
     }
@@ -62,4 +63,17 @@ plot_hazards <- function(x) {
     ggplot2::ggplot(e, ggplot2::aes(.data$time, .data$estimate)) + ggplot2::geom_ribbon(ggplot2::aes(ymin = .data$conf.low, ymax = .data$conf.high), fill = plot_colors[1L], alpha = 0.18) + ggplot2::geom_line(color = plot_colors[1L], linewidth = 0.9) +
         ggplot2::geom_hline(ggplot2::aes(yintercept = .data$estimate, linetype = "Constant coefficient"), data = common, color = plot_colors[2L], linewidth = 0.7) + ggplot2::geom_rug(ggplot2::aes(x = .data$time), data = data.frame(time = attr(x, "times")), inherit.aes = FALSE, sides = "b", alpha = 0.35, length = grid::unit(0.02, "npc")) +
         (if (!one) ggplot2::facet_wrap(~ coefficient, scales = "free_y")) + ggplot2::scale_linetype_manual(name = NULL, values = "dashed") + ggplot2::labs(x = "Time", y = paste0("Log hazard ratio", if (one) sprintf(" (%s)", levels(e$coefficient)))) + plot_theme()
+}
+
+# The same quantities for the Laplace approximation. The random effects are treated like coefficients with a normal penalty, so that the information is that of the partial
+# likelihood in (gamma, beta, u) at its maximum for the estimated variances.
+laplace_changing <- function(object, X, g) {
+    s <- cox_state(object); it <- object$internal; D <- s$D; d <- D$data; p <- length(it$beta); P <- length(it$x); C <- ncol(X); F <- ncol(g); idx <- cox_index(d); count <- d$count
+    r <- cox_laplace_cpp(d, D$terms, it$theta, it$x, TRUE, FALSE, TRUE); if (!isTRUE(r$ok)) return(list(ok = FALSE)); e <- r$e; dR <- count / r$R; L <- laplace_factors(D, it$theta)
+    transposed <- function(v) c(if (p) crossprod(d$X, v), unlist(lapply(seq_along(L), function(f) { t <- D$terms[[f]]; as.numeric(t(rowsum(rbind(v * (t$Z %*% L[[f]]), matrix(0, t$m, ncol(t$Z))), c(t$lev, seq_len(t$m) - 1L), reorder = TRUE))) })))
+    at <- matrix(0, length(e), F); ev <- which(d$event == 1L); at[ev, ] <- g[d$jump[d$to[ev]] + 1L, ]; Gr <- apply(g, 2L, function(v) cox_exposure(idx, dR * v)); Mc <- vapply(seq_len(C), function(c) cox_risk(idx, e * X[, c]) / r$R, numeric(length(count))); dim(Mc) <- c(length(count), C)
+    k <- cbind(rep(seq_len(C), each = F), rep(seq_len(F), C)); U <- apply(k, 1L, function(j) sum(d$wt[ev] * X[ev, j[1L]] * at[ev, j[2L]]) - sum(e * X[, j[1L]] * Gr[, j[2L]])); I <- matrix(0, C * F, C * F); Ix <- matrix(0, C * F, P)
+    for (j in seq_len(C * F)) { c <- k[j, 1L]; b <- k[j, 2L]; Ix[j, ] <- transposed(e * X[, c] * Gr[, b]) - r$V %*% (count * g[, b] * Mc[, c]) }
+    for (b in seq_len(F)) for (h in seq_len(b)) { w <- e * cox_exposure(idx, dR * g[, b] * g[, h]); A <- crossprod(X, w * X) - crossprod(Mc, count * g[, b] * g[, h] * Mc); i <- which(k[, 2L] == b); j <- which(k[, 2L] == h); I[i, j] <- A; I[j, i] <- t(A) }
+    B <- r$inverse %*% t(Ix); V <- I - Ix %*% B; list(ok = TRUE, score = U, V = (V + t(V)) / 2, shift = B[seq_len(p), , drop = FALSE])
 }

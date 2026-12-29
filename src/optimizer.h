@@ -2,7 +2,7 @@
 #define TURBOGLMM_OPTIMIZER_H
 // Quasi-Newton (BFGS) minimization with a weak Wolfe line search. The objective
 // may return infinity where it is undefined; the step is then shortened.
-#include <RcppEigen.h>
+#include "apple_products.h"
 #include <cmath>
 #include <functional>
 #include <limits>

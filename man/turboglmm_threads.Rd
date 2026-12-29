@@ -20,6 +20,11 @@ subject to the environment variables \code{OMP_THREAD_LIMIT} and \code{OMP_NUM_T
 created by forking, for example by \code{\link[parallel:mclapply]{parallel::mclapply()}}, always uses 1 thread, so that several processes do not
 compete for the same cores and because starting threads in such a process is not safe on all systems. At most 2 threads are used during \verb{R CMD check}.
 }
+\details{
+On Macs with Apple silicon and macOS 15 or later, products of large matrices are computed by the Accelerate library of the operating system, which is
+faster for models with many covariates or with crossed random effects. The estimates with and without this library agree up to rounding error. It is not used if the environment variable \code{TURBOGLMM_ACCELERATE} is
+\code{0} when the first model of a session is fitted, for example for a comparison of computing times with other systems.
+}
 \examples{
 turboglmm_threads()
 }

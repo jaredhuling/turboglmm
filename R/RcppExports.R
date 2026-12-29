@@ -33,6 +33,10 @@ cox_time_cpp <- function(data, rule, beta, theta, alpha, X, g) {
     .Call(`_turboglmm_cox_time_cpp`, data, rule, beta, theta, alpha, X, g)
 }
 
+cox_laplace_cpp <- function(data, terms, theta, x, coefficients, gradient, blocks) {
+    .Call(`_turboglmm_cox_laplace_cpp`, data, terms, theta, x, coefficients, gradient, blocks)
+}
+
 set_threads_cpp <- function(n) {
     .Call(`_turboglmm_set_threads_cpp`, n)
 }
@@ -203,6 +207,10 @@ nearest_cpp <- function(x) {
 
 engine_beta_hessian_cpp <- function(ptr, psi, node, lweight, step = 1e-4) {
     .Call(`_turboglmm_engine_beta_hessian_cpp`, ptr, psi, node, lweight, step)
+}
+
+apple_products_cpp <- function(on) {
+    .Call(`_turboglmm_apple_products_cpp`, on)
 }
 
 kr_matrices_cpp <- function(components, base, directions, X, max_size, nthread, reduce = TRUE) {

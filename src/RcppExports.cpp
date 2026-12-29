@@ -142,6 +142,23 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// cox_laplace_cpp
+List cox_laplace_cpp(List data, List terms, Eigen::VectorXd theta, Eigen::VectorXd x, bool coefficients, bool gradient, bool blocks);
+RcppExport SEXP _turboglmm_cox_laplace_cpp(SEXP dataSEXP, SEXP termsSEXP, SEXP thetaSEXP, SEXP xSEXP, SEXP coefficientsSEXP, SEXP gradientSEXP, SEXP blocksSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< List >::type data(dataSEXP);
+    Rcpp::traits::input_parameter< List >::type terms(termsSEXP);
+    Rcpp::traits::input_parameter< Eigen::VectorXd >::type theta(thetaSEXP);
+    Rcpp::traits::input_parameter< Eigen::VectorXd >::type x(xSEXP);
+    Rcpp::traits::input_parameter< bool >::type coefficients(coefficientsSEXP);
+    Rcpp::traits::input_parameter< bool >::type gradient(gradientSEXP);
+    Rcpp::traits::input_parameter< bool >::type blocks(blocksSEXP);
+    rcpp_result_gen = Rcpp::wrap(cox_laplace_cpp(data, terms, theta, x, coefficients, gradient, blocks));
+    return rcpp_result_gen;
+END_RCPP
+}
 // set_threads_cpp
 int set_threads_cpp(int n);
 RcppExport SEXP _turboglmm_set_threads_cpp(SEXP nSEXP) {
@@ -715,6 +732,17 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// apple_products_cpp
+Rcpp::LogicalVector apple_products_cpp(Rcpp::LogicalVector on);
+RcppExport SEXP _turboglmm_apple_products_cpp(SEXP onSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< Rcpp::LogicalVector >::type on(onSEXP);
+    rcpp_result_gen = Rcpp::wrap(apple_products_cpp(on));
+    return rcpp_result_gen;
+END_RCPP
+}
 // kr_matrices_cpp
 List kr_matrices_cpp(List components, List base, List directions, Mat X, int max_size, int nthread, bool reduce);
 RcppExport SEXP _turboglmm_kr_matrices_cpp(SEXP componentsSEXP, SEXP baseSEXP, SEXP directionsSEXP, SEXP XSEXP, SEXP max_sizeSEXP, SEXP nthreadSEXP, SEXP reduceSEXP) {
@@ -742,6 +770,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_turboglmm_cox_solve_cpp", (DL_FUNC) &_turboglmm_cox_solve_cpp, 6},
     {"_turboglmm_cox_groups_cpp", (DL_FUNC) &_turboglmm_cox_groups_cpp, 6},
     {"_turboglmm_cox_time_cpp", (DL_FUNC) &_turboglmm_cox_time_cpp, 7},
+    {"_turboglmm_cox_laplace_cpp", (DL_FUNC) &_turboglmm_cox_laplace_cpp, 7},
     {"_turboglmm_set_threads_cpp", (DL_FUNC) &_turboglmm_set_threads_cpp, 1},
     {"_turboglmm_one_thread_cpp", (DL_FUNC) &_turboglmm_one_thread_cpp, 0},
     {"_turboglmm_openmp_info_cpp", (DL_FUNC) &_turboglmm_openmp_info_cpp, 0},
@@ -785,6 +814,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_turboglmm_kernel_cpp", (DL_FUNC) &_turboglmm_kernel_cpp, 2},
     {"_turboglmm_nearest_cpp", (DL_FUNC) &_turboglmm_nearest_cpp, 1},
     {"_turboglmm_engine_beta_hessian_cpp", (DL_FUNC) &_turboglmm_engine_beta_hessian_cpp, 5},
+    {"_turboglmm_apple_products_cpp", (DL_FUNC) &_turboglmm_apple_products_cpp, 1},
     {"_turboglmm_kr_matrices_cpp", (DL_FUNC) &_turboglmm_kr_matrices_cpp, 7},
     {NULL, NULL, 0}
 };

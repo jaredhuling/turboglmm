@@ -1,5 +1,5 @@
 // [[Rcpp::depends(RcppEigen)]]
-#include <RcppEigen.h>
+#include "apple_products.h"
 #include <cstdio>
 #include <memory>
 #include "engine.h"
@@ -964,4 +964,13 @@ List engine_beta_hessian_cpp(SEXP ptr, Vec psi, Vec node, Vec lweight, double st
     Mat H; if (!E.beta_hessian(psi, H)) Rcpp::stop("the Hessian could not be computed");
     const int p = E.P.p; Mat D(p, p); Vec g1, g2; for (int j = 0; j < p; ++j) { Vec y = psi; y[j] += step; E.objective(y, &g1, 1e-18); y[j] = psi[j] - step; E.objective(y, &g2, 1e-18); D.col(j) = (g1 - g2).head(p) / (2 * step); }
     return List::create(Named("exact") = H, Named("difference") = D);
+}
+// Use of Apple's library for large dense products; `on` changes it for this session, and NA only asks. The result is NA where it is not available.
+// [[Rcpp::export]]
+Rcpp::LogicalVector apple_products_cpp(Rcpp::LogicalVector on) {
+#if defined(__APPLE__) && defined(__aarch64__)
+    fgmm::apple::Library& l = fgmm::apple::library(); if (!l.found) return Rcpp::LogicalVector::create(NA_LOGICAL); const bool before = l.on; if (on[0] != NA_LOGICAL) l.on = on[0] != 0; return Rcpp::LogicalVector::create(before);
+#else
+    return Rcpp::LogicalVector::create(NA_LOGICAL);
+#endif
 }

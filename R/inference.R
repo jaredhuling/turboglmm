@@ -187,7 +187,11 @@ anova.turboglmm <- function(object, ...) {
         message("models refitted by maximum likelihood (REML = FALSE) so that their likelihoods are comparable")
         mods <- lapply(mods, refit_ml, quiet = TRUE)
     }
-    if (any(vapply(mods, is_cox, TRUE))) { comparable_cox(mods); points <- 1L } else # the number of nodes of a Cox model has a negligible effect; see cox_estimate()
+    if (any(vapply(mods, is_cox, TRUE))) {
+        comparable_cox(mods); points <- 1L # the number of nodes of a Cox model has a negligible effect; see cox_estimate()
+        random <- vapply(mods, function(m) length(m$Sigma) > 0L, TRUE); laplace <- random & vapply(mods, function(m) m$nAGQ == 1L, TRUE)
+        if (any(laplace) && any(random & !laplace)) { message("models refitted with the Laplace approximation so that their likelihoods are comparable"); mods[random & !laplace] <- lapply(mods[random & !laplace], function(m) fit_cox(m$spec, m$frame, m$call, m$formula, 1L, m$control, m$REML)) }
+    } else
     points <- as.integer(unlist(lapply(mods, function(m) if (length(engine_of(m)$model$factors)) m$nAGQ))) # exact without random effects
     if (length(unique(points)) > 1L) {
         # compare all models under the same approximation

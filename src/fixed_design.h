@@ -1,6 +1,7 @@
 #ifndef TURBOGLMM_FIXED_DESIGN_H
 #define TURBOGLMM_FIXED_DESIGN_H
 // Design of the fixed effects: a dense matrix, or a matrix of which only the nonzero elements are stored, by rows.
+#include "apple_products.h"
 #include "parallel.h"
 #include <Eigen/Sparse>
 

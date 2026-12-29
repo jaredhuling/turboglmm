@@ -6,7 +6,7 @@
 // Work is divided into tasks whose boundaries depend only on the problem, never
 // on the number of threads, and partial sums are added in task order. Results
 // are therefore identical for every thread count. Tasks must not call the R API.
-#include <RcppEigen.h>
+#include "apple_products.h"
 #include <algorithm>
 #include <atomic>
 #include <exception>
