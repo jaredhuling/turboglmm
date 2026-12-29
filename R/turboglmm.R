@@ -208,10 +208,20 @@
 #' ratio between the person with the higher hazard and the other person has this median (Austin, Wagner, and Merlo 2017). It describes the variation between groups on the scale of a hazard ratio.
 #'
 #' Several rows for one person, for example with covariates that change over time, need the argument `id`. Dividing the time of a person into
-#' rows does not change the fit. If persons are first observed after time zero, the likelihood depends on when
-#' the random effect starts to act, and `entry` must be specified. In `summary()`, tests of covariates that vary within groups use the normal
+#' rows does not change the fit. In `summary()`, tests of covariates that vary within groups use the normal
 #' distribution, and tests of covariates that are constant within groups use a t distribution based on the number of groups. BIC uses the
 #' number of events.
+#'
+#' If persons are first observed after time zero, the argument `entry` must state when the random effects start to act, because the data do not contain this information. With
+#' `entry = "from_entry"`, they act only after entry, and a person is included in the risk sets from the time of entry. This assumes that the random effects of the persons who
+#' enter are independent of their covariates and entry times. With `entry = "from_zero"`, the random effects affect the hazard before entry as well. Groups with a high hazard
+#' are then less likely to be observed, and the likelihood of each group is divided by the probability that its persons had no event before entry. In simulated data with a
+#' standard deviation of 1 and a treatment given to whole groups, the bias of a coefficient of 0.5 was between -0.10 and -0.23 without this correction and between 0.02 and 0.04 with it.
+#'
+#' The correction assumes that a group is observed only if none of its members had an event before entry. If other members had an event before entry and are
+#' missing, it is approximate. The mean estimate of the standard deviation was then 1.12 to 1.22 in the same simulations, and the bias of the coefficient was 0.04 to 0.09. The covariates before entry are
+#' assumed to equal those at entry. Some persons must be observed from about time zero, because the hazard before entry could not be estimated otherwise. The fit stops with an error if there are none, and
+#' a warning is given if few events were observed early. This option is available for one grouping factor with at most three random coefficients.
 #'
 #' `predict()` returns the logarithm of the hazard ratio relative to a person whose covariates and random effects are zero, without centering of the covariates, and with
 #' `type = "survival"` the probability of no event up to the given `times`. [average_predictions()] and [average_effects()] average these probabilities over the persons in the data and over the
@@ -271,8 +281,8 @@
 #' @param start Optional fitted model whose estimates are used as starting values.
 #' @param id Variable in `data` that identifies the persons of a Cox model with several rows for each person. See the section on Cox models.
 #' @param entry For Cox models with random effects in which persons are first observed after time zero. The value `"from_entry"` specifies that the random effects
-#'   act only after entry, such as those of a clinic to which patients are referred. It is also correct if persons could enter regardless of
-#'   earlier events. Effects that act from time zero on persons who had to be free of the event until entry are not available yet.
+#'   act only after entry, such as those of a clinic to which patients are referred, and `"from_zero"` that they affect the hazard from time zero and
+#'   that persons had to be free of the event until entry. See the section on Cox models.
 #' @param control Settings from [turboglmm_control()].
 #' @references Austin, P. C., Wagner, P., and Merlo, J. (2017). The median hazard ratio: a useful measure of variance and
 #'   general contextual effects in multilevel survival analysis. *Statistics in Medicine*, 36(6), 928-938.

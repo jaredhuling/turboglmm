@@ -19,7 +19,8 @@ proportional_hazards <- function(object, transform, level) {
     fx <- model_of(f)$model$fx; X <- (as.matrix(fx$X[, ok, drop = FALSE]) - s$means[as.integer(s$strata), ok, drop = FALSE])[s$D$order, , drop = FALSE]; scale <- apply(abs(X), 2L, max); X <- sweep(X, 2L, scale, "/"); p <- length(ok); np <- length(it$beta)
     changing <- function(g) { # score, information, and change of the coefficients for all products of the covariates and the columns of g
         if (s$laplace) return(laplace_changing(f, X, g))
-        r <- cox_time_cpp(s$D$data, s$rule, it$beta, it$theta, s$alpha, X, g); if (!r$ok) stop("the information matrix of the baseline hazard could not be inverted", call. = FALSE)
+        d <- s$D$data; if (!is.null(d$before)) d$before$covariates <- X[d$before$rows, , drop = FALSE]
+        r <- cox_time_cpp(d, s$rule, it$beta, it$theta, s$alpha, X, g); if (!r$ok) stop("the information matrix of the baseline hazard could not be inverted", call. = FALSE)
         r$V <- r$information - r$cross %*% it$V %*% t(r$cross); r$shift <- it$V[seq_len(np), , drop = FALSE] %*% t(r$cross); r }
     solve_for <- function(V, b) { d <- 1 / sqrt(pmax(diag(V), 1e-300)); e <- eigen(d * t(d * t(V)), symmetric = TRUE); if (e$values[length(e$values)] < 1e-8) NULL else d * (e$vectors %*% (crossprod(e$vectors, d * b) / e$values)) }
     transform <- time_transform(transform, s$r); g <- transform$f(at); if (diff(range(g)) <= 0) stop("the function 'transform' is constant at the times of the events", call. = FALSE)

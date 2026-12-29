@@ -11,7 +11,7 @@ cox_weights <- function(object) { w <- stats::model.weights(object$frame); if (i
 cox_state <- function(object) {
     e <- model_of(object); if (!is.null(e$cox)) return(e$cox)
     M <- e$model; w <- cox_weights(object); r <- cox_response(object$frame[[1L]], object$frame[["(id)"]], object$spec$entry, length(object$spec$bars) > 0L); strata <- cox_strata(object$spec$strata, object$frame, environment(object$formula))
-    J <- cox_jumps(r, strata, object$cox$ties, w); laplace <- length(object$internal$theta) > 0L && object$nAGQ == 1L; D <- cox_design(M, J, strata, w, laplace); X <- M$fx$X[, D$xnames[D$keep], drop = FALSE]; means <- cox_means(X, strata, w); b <- object$internal$B %*% object$internal$beta; K <- ncol(D$data$Z); u <- as.integer(strata); use <- w > 0
+    J <- cox_jumps(r, strata, object$cox$ties, w); laplace <- length(object$internal$theta) > 0L && object$nAGQ == 1L; D <- cox_design(M, J, strata, w, laplace, if (identical(r$entry, "from_zero")) r$late); X <- M$fx$X[, D$xnames[D$keep], drop = FALSE]; means <- cox_means(X, strata, w); b <- object$internal$B %*% object$internal$beta; K <- ncol(D$data$Z); u <- as.integer(strata); use <- w > 0
     at <- function(x, f, rows) vapply(seq_len(nlevels(strata)), function(k) { v <- x[rows & u == k]; if (length(v)) f(v) else NA_real_ }, 0)
     e$cox <- list(D = D, J = J, r = r, strata = strata, means = means, alpha = object$cox$log.jump + as.numeric(means %*% b)[J$stratum], rule = if (!laplace) cox_rule(object$nAGQ, if (length(object$internal$theta)) K else 1L), K = K, laplace = laplace,
                   last = at(r$stop, max, use), first = at(r$start, min, use), recurrent = r$recurrent)

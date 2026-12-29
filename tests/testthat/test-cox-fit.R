@@ -64,7 +64,7 @@ test_that("models and data that are not supported are explained", {
     d <- clustered(7109, 10, 4); d$h <- factor(rep(1:5, 8)); d$start <- d$time / 2; f <- function(form, ...) turboglmm(form, d, ...)
     expect_error(f(Surv(time, status) ~ x + (1 | g), family = poisson), "'family' is not available for Cox"); expect_error(f(Surv(time, status) ~ x + (1 | g), REML = 2), "REML")
     expect_error(f(Surv(time, status) ~ x + (1 | g), nAGQ = 3), "at least 5"); expect_error(f(Surv(time, status) ~ x + cluster(g)), "random effect such as"); expect_error(f(Surv(time, status) ~ x + frailty(g)), "instead of frailty"); expect_error(f(Surv(time, status) ~ x * strata(h)), "interactions with strata")
-    expect_error(f(Surv(start, time, status) ~ x + (1 | g)), "with the argument 'id'"); expect_s3_class(f(Surv(start, time, status) ~ x), "turboglmm"); expect_error(f(Surv(start, time, status) ~ x + (1 | g), entry = "from_zero"), "not available yet"); expect_output(print(f(Surv(start, time, status) ~ x + (1 | g), entry = "from_entry")), "40 of 40 persons")
+    expect_error(f(Surv(start, time, status) ~ x + (1 | g)), "with the argument 'id'"); expect_s3_class(f(Surv(start, time, status) ~ x), "turboglmm"); expect_output(print(f(Surv(start, time, status) ~ x + (1 | g), entry = "from_entry")), "40 of 40 persons")
     expect_error(f(Surv(time, status) ~ x + cs(1 + x | g)), "structure"); expect_error(f(x ~ trt + (1 | g), id = g), "arguments for Cox"); d$status <- 0; expect_error(f(Surv(time, status) ~ x + (1 | g)), "no events"); if (requireNamespace("mgcv", quietly = TRUE)) { d$status <- 1; expect_error(f(Surv(time, status) ~ s(x) + (1 | g)), "smooth") }
 })
 test_that("functions without a method for Cox models stop with a message", {

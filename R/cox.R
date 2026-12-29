@@ -23,8 +23,18 @@ cox_response <- function(y, id = NULL, entry = NULL, random = TRUE) {
 late_entry_text <- function(late, persons, no_id) paste0(
     if (no_id) sprintf("%d rows start after time zero. If persons have several rows, identify them with the argument 'id'. Otherwise, these persons entered late, and ", late)
     else sprintf("%d of %d persons are first observed after time zero, and ", late, persons),
-    "the correct likelihood depends on what the random effect describes. If it affects the hazard from time zero and only persons without an event could enter, the likelihood must account for this selection, which is not available yet (entry = \"from_zero\"). ",
+    "the correct likelihood depends on what the random effect describes. If it affects the hazard from time zero and only persons without an event could enter, the likelihood must account for this selection (entry = \"from_zero\"). ",
     "Use entry = \"from_entry\" if it acts only after entry, such as the effect of a clinic to which patients are referred, or if persons could enter regardless of earlier events, as in many studies of recurrent events")
+
+# For random effects that act from time zero, the hazard before entry must be estimated from persons who are observed during this time.
+check_from_zero <- function(r, strata, w) {
+    use <- w > 0
+    for (k in levels(strata)) {
+        i <- which(strata == k & use); l <- i[r$late[i]]; if (!length(l)) next; at <- stats::median(r$start[l]); start <- min(r$start[i]); place <- if (nlevels(strata) > 1L) sprintf(" in stratum %s", k) else ""
+        if (start > 0.05 * at) stop(sprintf("nobody is observed before time %s%s, so the hazard before this time and its effect on the selection of persons cannot be estimated. With entry = \"from_zero\", some persons must be observed from about time zero. If the time scale has another origin, such as the date of birth, consider whether the random effects act only from entry", format(start), place), call. = FALSE)
+        d <- sum(r$event[i] == 1L & r$stop[i] <= at); if (d < 10L) warning(sprintf("only %d event%s observed before %s, the median entry time of the persons who entered late%s. The hazard before entry, on which the correction for the selection depends, is therefore estimated imprecisely", d, if (d == 1L) " was" else "s were", format(at), place), call. = FALSE)
+    }
+}
 
 # Jumps of the baseline hazard: one for each event time and stratum with Breslow's treatment of ties, and d for d tied
 # events with Efron's. `time` numbers the event times over all strata. For a row, `to` and `from` are the numbers of event times up to
@@ -102,7 +112,7 @@ turboglmm_cox <- function(cl, formula, data, contrasts, nAGQ, entry, control, en
 fit_cox <- function(spec, frame, cl, formula, nAGQ, control, REML = NULL) {
     if (!is.null(REML) && !(is.logical(REML) && length(REML) == 1L && !is.na(REML))) stop("'REML' must be TRUE or FALSE", call. = FALSE)
     w <- stats::model.weights(frame); if (is.null(w)) w <- rep(1, nrow(frame)); if (!is.numeric(w) || any(w < 0) || !any(w > 0)) stop("'weights' must be nonnegative numbers", call. = FALSE)
-    r <- cox_response(frame[[1L]], frame[["(id)"]], spec$entry, length(spec$bars) > 0L); if (identical(r$entry, "from_zero")) stop("entry = \"from_zero\" is not available yet", call. = FALSE)
+    r <- cox_response(frame[[1L]], frame[["(id)"]], spec$entry, length(spec$bars) > 0L); if (identical(r$entry, "from_zero") && !length(spec$bars)) r$entry <- NULL
     strata <- cox_strata(spec$strata, frame, environment(formula)); J <- cox_jumps(r, strata, control$ties, w); if (!J$times) stop("all events have a weight of zero", call. = FALSE)
     M <- cox_build(spec, frame); n <- nrow(frame)
     for (t in M$terms) if (is_position(t) || !t$known && !t$type %in% c("us", "diag")) stop(sprintf("the random-effects term for '%s' has a structure that is not available for Cox models; use (1 | %s), (1 + x | %s), or diag(1 + x | %s)", t$name, t$name, t$name, t$name), call. = FALSE)
@@ -110,11 +120,12 @@ fit_cox <- function(spec, frame, cl, formula, nAGQ, control, REML = NULL) {
     several <- length(M$factors) > 1L; many <- length(M$factors) == 1L && M$factors[[1L]]$K > 3L
     if (!auto && nAGQ > 1 && (several || many)) stop("quadrature is available for one grouping factor with at most 3 random coefficients; use the Laplace approximation (nAGQ = 1)", call. = FALSE)
     laplace <- length(M$factors) > 0L && (several || many || !auto && nAGQ == 1)
+    if (identical(r$entry, "from_zero")) { if (laplace) stop("entry = \"from_zero\" needs adaptive quadrature. It is available for models with one grouping factor and at most 3 random coefficients, without the argument 'cov' and with nAGQ = \"auto\" or at least 5", call. = FALSE); check_from_zero(r, strata, w) }
     for (f in M$factors) {
         g <- M$terms[[f$terms[1L]]]; some <- unique(term_index(g)[r$event == 1L & w > 0])
         if (length(some) < 2L) stop(sprintf("only one level of '%s' has events, so the variation between its levels cannot be estimated", g$name), call. = FALSE)
     }
-    D <- cox_design(M, J, strata, w, laplace); old <- if (is.null(control$threads)) NULL else set_threads_cpp(cap_threads(control$threads)); if (!is.null(old)) on.exit(set_threads_cpp(old), add = TRUE)
+    D <- cox_design(M, J, strata, w, laplace, if (identical(r$entry, "from_zero")) r$late); old <- if (is.null(control$threads)) NULL else set_threads_cpp(cap_threads(control$threads)); if (!is.null(old)) on.exit(set_threads_cpp(old), add = TRUE)
     z <- if (laplace) cox_laplace(D, M, !isFALSE(REML), control) else cox_estimate(D, if (auto) NULL else as.integer(nAGQ), control)
     if (!laplace && length(z$theta) && !isFALSE(REML) && z$converged) {
         a <- cox_restrict(D, z, if (auto) NULL else z$Q, control)
@@ -142,7 +153,8 @@ infinite_text <- function(v, object) {
 
 # Data for the compiled code, with the rows sorted by group. The covariates are centered within the strata and orthogonalized. A linear combination that is
 # constant within each stratum is part of the baseline hazard, so its coefficient cannot be estimated.
-cox_design <- function(M, J, strata, w, laplace = FALSE) {
+# `late` marks the first rows of persons who entered late, if the random effects act from time zero. These rows are then observed from time zero, and `before` contains their time until entry.
+cox_design <- function(M, J, strata, w, laplace = FALSE, late = NULL) {
     X <- M$fx$X; X <- X[, colnames(X) != "(Intercept)", drop = FALSE]; n <- length(w); s <- as.integer(strata); C <- X
     if (ncol(X)) { total <- pmax(as.numeric(rowsum(w, s, reorder = TRUE)), 1e-300); center <- rowsum(w * X, s, reorder = TRUE) / total; C <- X - center[s, , drop = FALSE]; big <- apply(abs(X), 2L, max); C[, apply(abs(C), 2L, max) <= 1e-10 * big] <- 0 }
     ox <- orthogonalize(unname(C), if (any(w == 0)) w > 0); f <- if (length(M$factors) && !laplace) M$factors[[1L]]; g <- if (is.null(f)) rep(1L, n) else f$lev; o <- order(g)
@@ -153,8 +165,13 @@ cox_design <- function(M, J, strata, w, laplace = FALSE) {
         start <- ifelse(el[, 1L] == el[, 2L], 0.5, 0)
     }
     storage.mode(el) <- "integer"; times <- as.integer(c(0L, cumsum(tabulate(J$time, J$times))))
-    list(data = list(X = unname(ox$X)[o, , drop = FALSE], Z = unname(Z)[o, , drop = FALSE], offset = M$offset[o], wt = as.numeric(w)[o], event = as.integer(J$event)[o], to = J$to[o], from = J$from[o], group = as.integer(c(0L, cumsum(tabulate(g, max(g))))),
-                     jump = times, share = as.numeric(J$share), count = as.numeric(J$count), elements = el), terms = if (laplace) laplace_terms(M), B = ox$B, keep = ox$keep, xnames = colnames(X), order = o, start = start)
+    from <- J$from[o]; before <- NULL
+    if (any(late)) {
+        l <- which(late[o] & w[o] > 0); zero <- as.integer(match(s, J$stratum[match(seq_len(J$times), J$time)]) - 1L); zero[is.na(zero)] <- J$from[is.na(zero)]; zero <- zero[o] # the number of event times in the earlier strata
+        before <- list(X = unname(ox$X)[o, , drop = FALSE][l, , drop = FALSE], Z = unname(Z)[o, , drop = FALSE][l, , drop = FALSE], offset = M$offset[o][l], wt = as.numeric(w)[o][l], event = integer(length(l)), to = from[l], from = zero[l], group = as.integer(c(0L, cumsum(tabulate(g[o][l], max(g))))), rows = l); from[l] <- zero[l]
+    }
+    list(data = list(X = unname(ox$X)[o, , drop = FALSE], Z = unname(Z)[o, , drop = FALSE], offset = M$offset[o], wt = as.numeric(w)[o], event = as.integer(J$event)[o], to = J$to[o], from = from, group = as.integer(c(0L, cumsum(tabulate(g, max(g))))),
+                     jump = times, share = as.numeric(J$share), count = as.numeric(J$count), elements = el, before = before), from = J$from[o], terms = if (laplace) laplace_terms(M), B = ox$B, keep = ox$keep, xnames = colnames(X), order = o, start = start)
 }
 # Gauss-Hermite rule for r random effects.
 cox_rule <- function(Q, r) {
@@ -164,8 +181,8 @@ cox_rule <- function(Q, r) {
 # Maximum likelihood. The estimates without random effects are the starting values. The number of nodes is increased until four more nodes would change each estimate by at most
 # about 1% of its standard error: the Newton decrement g' I^-1 g / 2 at the estimates is the loss of log likelihood, and a loss of delta moves each estimate by at most sqrt(2 delta) standard errors.
 cox_estimate <- function(D, Q, control) {
-    d <- D$data; p <- ncol(d$X); one <- list(nodes = matrix(0, 1L, 1L), log_weights = 0); plain <- d; plain$Z <- matrix(0, nrow(d$X), 1L); plain$elements <- matrix(0L, 0L, 2L); plain$group <- c(0L, nrow(d$X))
-    a0 <- log(d$count / cox_risk(cox_index(d), d$wt * exp(d$offset))); s <- cox_fit_cpp(plain, one, numeric(p), numeric(), a0, control$maxit); if (!isTRUE(s$converged) && !is.finite(s$loglik)) stop("the likelihood could not be evaluated at the starting values", call. = FALSE)
+    d <- D$data; p <- ncol(d$X); one <- list(nodes = matrix(0, 1L, 1L), log_weights = 0); plain <- d; plain$Z <- matrix(0, nrow(d$X), 1L); plain$elements <- matrix(0L, 0L, 2L); plain$group <- c(0L, nrow(d$X)); plain$from <- D$from; plain$before <- NULL # without random effects, the two likelihoods are equal
+    a0 <- log(d$count / cox_risk(cox_index(plain), d$wt * exp(d$offset))); s <- cox_fit_cpp(plain, one, numeric(p), numeric(), a0, control$maxit); if (!isTRUE(s$converged) && !is.finite(s$loglik)) stop("the likelihood could not be evaluated at the starting values", call. = FALSE)
     if (!length(D$start)) return(c(s, list(Q = 1L, rule = one, start_loglik = s$loglik)))
     r <- ncol(d$Z); choices <- if (is.null(Q)) list(c(11L, 15L, 21L, 31L, 41L), c(9L, 13L, 17L, 21L), c(7L, 11L, 15L))[[r]] else Q; b <- s; theta <- D$start
     run <- function(rule, b, theta) {
@@ -226,7 +243,7 @@ cox_restrict <- function(D, z, Q, control) {
     }
     # As for maximum likelihood, a variance of zero is a stationary point, which is not a maximum if the curvature is not positive.
     good <- function(f) !is.null(f$H) && all(is.finite(f$H)) && min(eigen(f$H, TRUE, TRUE)$values) > 0
-    run <- function(starts) { best <- NULL; for (s in starts) { f <- search(s); if (is.null(f)) next; if (!is.null(best) && abs(f$value - best$value) < 1e-5) break; if (is.null(best) || f$value > best$value + 1e-8) { f$H <- curvature(f); best <- f }; if (good(best) && all(abs(best$theta[dia]) > 1e-3)) break }; best }
+    run <- function(starts) { best <- NULL; endless <- 0L; for (s in starts) { u0 <- unbounded; unbounded <<- FALSE; f <- search(s); if (is.null(f)) { endless <- endless + unbounded; unbounded <<- unbounded || u0; at <<- z; if (endless == 2L && is.null(best)) break; next }; unbounded <<- u0; if (!is.null(best) && abs(f$value - best$value) < 1e-5) break; if (is.null(best) || f$value > best$value + 1e-8) { f$H <- curvature(f); best <- f }; if (good(best) && all(abs(best$theta[dia]) > 1e-3)) break }; best }
     small <- dia & abs(z$theta) < 0.1; f <- run(c(list(ifelse(small, 0.3, z$theta)), lapply(c(0.15, 1, 2), function(k) D$start * 2 * k))); if (is.null(f)) return(if (unbounded) list(unbounded = TRUE))
     while (level < length(choices)) {
         more <- cox_rule(choices[level] + 4L, r); g <- value(f$theta, rule1 = more); loss <- if (is.finite(g$value) && good(f)) sum(g$gradient * solve(f$H, g$gradient)) / 2 else if (is.finite(g$value) && any(abs(f$theta[dia]) < 1e-3)) 0 else Inf; if (loss < 5e-5) break
@@ -276,7 +293,7 @@ print_cox_header <- function(x, tests = NULL) {
     if (!is.null(d <- x$call$data) && nchar(d <- deparse1(d)) < 60L) cat("   Data: ", d, "\n", sep = "")
     if (!is.null(w <- x$call$weights)) cat("Weights: ", deparse1(w), "\n", sep = "")
     if (length(x$spec$strata)) cat("Strata: ", nlevels(x$cox$stratum), " with separate baseline hazards\n", sep = "")
-    if (!is.null(x$cox$entry) && mixed) cat(sprintf("Late entry: %d of %d persons; the random effects act from entry\n", x$cox$late, x$cox$persons))
+    if (!is.null(x$cox$entry) && mixed) cat(sprintf("Late entry: %d of %d persons; the random effects act from %s\n", x$cox$late, x$cox$persons, if (x$cox$entry == "from_zero") "time zero" else "entry"))
     cat("\n"); if (x$REML) return(cat("REML criterion at convergence: ", format(round(-2 * x$loglik, 1L), nsmall = 1L), "\n", sep = "")); v <- c(AIC = stats::AIC(x), BIC = stats::BIC(x), logLik = x$loglik, "-2*log(L)" = -2 * x$loglik); print(noquote(formatC(v, format = "f", digits = 1L)), right = TRUE)
 }
 print_cox_numbers <- function(x, g) {

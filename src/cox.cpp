@@ -6,7 +6,12 @@ using namespace fgmm;
 
 static CoxModel cox_model(const List& d, const List& rule) {
     const CoxData data{d["X"], d["Z"], d["offset"], d["wt"], d["event"], d["to"], d["from"], d["group"], d["jump"], d["share"], d["count"]};
-    return CoxModel(data, as<Mat>(rule["nodes"]), as<Vec>(rule["log_weights"]), as<Eigen::MatrixXi>(d["elements"]), effective_threads());
+    CoxModel M(data, as<Mat>(rule["nodes"]), as<Vec>(rule["log_weights"]), as<Eigen::MatrixXi>(d["elements"]), effective_threads());
+    if (d.containsElementNamed("before") && !Rf_isNull(d["before"])) {
+        const List b = d["before"]; const CoxData first{b["X"], b["Z"], b["offset"], b["wt"], b["event"], b["to"], b["from"], b["group"], d["jump"], d["share"], d["count"]};
+        M.before = std::make_shared<CoxModel>(first, M.nodes, M.log_weights, M.el, M.threads);
+    }
+    return M;
 }
 // The information for xi = (beta, elements of L) after elimination of alpha, I_xi - B' I_alpha_xi with I_alpha B = I_alpha_xi, and the corresponding score.
 static bool eliminate(const CoxModel& M, const CoxDerivatives& D, Mat& B, Vec& a0, Mat& S, Vec& g, int& products) {
@@ -15,14 +20,21 @@ static bool eliminate(const CoxModel& M, const CoxDerivatives& D, Mat& B, Vec& a
     S = D.I_xi - D.I_alpha_xi.transpose() * B; S = (0.5 * (S + S.transpose())).eval(); g = D.g_xi - D.I_alpha_xi.transpose() * a0; return true;
 }
 
+// With late entry and random effects that act from time zero, the information can be indefinite away from the maximum. The first part of the log likelihood is concave in
+// (beta, alpha), and the logarithm of the denominator is concave as well, so that it lies below its tangent. The first part minus this tangent is a lower bound of the log likelihood with the same
+// score, and Newton's method for the bound increases the likelihood.
+static bool eliminate_bound(CoxModel& M, const CoxDerivatives& D, Mat& B, Vec& a0, Mat& S, Vec& g, int& products) {
+    if (!M.before) return false; CoxDerivatives F; const std::shared_ptr<CoxModel> before = M.before; M.before.reset(); M.derivatives_one(F); F.g_xi = D.g_xi; F.g_alpha = D.g_alpha; const bool ok = eliminate(M, F, B, a0, S, g, products); M.before = before; return ok;
+}
+
 // Newton's method for all parameters. A direction of negative curvature, which can occur away from the maximum, is followed uphill with the absolute value of its curvature.
 // [[Rcpp::export]]
 List cox_fit_cpp(List data, List rule, Eigen::VectorXd beta, Eigen::VectorXd theta, Eigen::VectorXd alpha, int maxit) {
     CoxModel M = cox_model(data, rule); CoxDerivatives D; const Index p = M.p(), q = M.q(), P = p + q; double ll = M.evaluate(beta, theta, alpha); if (!std::isfinite(ll)) return List::create(_["loglik"] = ll, _["converged"] = false);
     int products = 0, it = 0; bool converged = false, positive = false; double left = R_PosInf; Mat B, S; Vec a0, g, sa, sx;
     for (; it < maxit; ++it) {
-        M.derivatives(D); const bool ok = eliminate(M, D, B, a0, S, g, products); double dec; positive = false;
-        if (ok) {
+        M.derivatives(D); const bool ok = eliminate(M, D, B, a0, S, g, products), step = ok || eliminate_bound(M, D, B, a0, S, g, products); double dec; positive = false;
+        if (step) {
             sx = Vec::Zero(P);
             if (P) {
                 const Vec s = S.diagonal().cwiseAbs().cwiseMax(1e-300).cwiseSqrt().cwiseInverse(); Eigen::SelfAdjointEigenSolver<Mat> e(s.asDiagonal() * S * s.asDiagonal());
@@ -66,10 +78,12 @@ List cox_restricted_cpp(List data, List rule, Eigen::VectorXd beta, Eigen::Vecto
     CoxModel M = cox_model(data, rule); CoxDerivatives D; const Index p = M.p(), q = M.q(); double ll = M.evaluate(beta, theta, alpha); int products = 0, it = 0; bool converged = false; Mat B, S; Vec a0, g; const double none = R_NegInf;
     const List failed = List::create(_["value"] = none, _["converged"] = false); if (!std::isfinite(ll)) return failed;
     for (; it < maxit; ++it) {
-        M.derivatives(D); bool ok = eliminate(M, D, B, a0, S, g, products); Vec sx = Vec::Zero(p), sa; double dec;
-        if (ok) { if (p) { Eigen::LDLT<Mat> c(S.topLeftCorner(p, p)); if (c.info() != Eigen::Success) return failed; sx = c.solve(g.head(p)); } sa = a0; if (p) sa -= B.leftCols(p) * sx; dec = D.g_alpha.dot(sa) + (p ? D.g_xi.head(p).dot(sx) : 0.0); }
+        M.derivatives(D); bool ok = eliminate(M, D, B, a0, S, g, products), bound = false; Vec sx = Vec::Zero(p), sa; double dec;
+        auto newton = [&]() { if (p) { Eigen::LDLT<Mat> c(S.topLeftCorner(p, p)); if (c.info() != Eigen::Success) return false; sx = c.solve(g.head(p)); } sa = a0; if (p) sa -= B.leftCols(p) * sx; dec = D.g_alpha.dot(sa) + (p ? D.g_xi.head(p).dot(sx) : 0.0); return true; };
+        if (ok && !newton()) return failed;
+        if ((!ok || dec < -1e-8) && eliminate_bound(M, D, B, a0, S, g, products)) { ok = false; bound = newton() && dec > 0; }
         if (ok && dec < -1e-8) { ok = false; sx.setZero(); } // with too few nodes, the curvature can be indefinite, and the step would decrease the likelihood
-        if (!ok) { sa = M.d.count.cwiseQuotient(D.d_alpha.cwiseMax(1e-300)).array().log(); dec = D.g_alpha.dot(sa); }
+        if (!ok && !bound) { sx.setZero(); sa = M.d.count.cwiseQuotient(D.d_alpha.cwiseMax(1e-300)).array().log(); dec = D.g_alpha.dot(sa); }
         if (ok && std::fabs(dec) < (it < 10 ? 1e-16 : it < 30 ? 1e-12 : 1e-8)) { converged = true; break; }
         const double slack = std::fabs(dec) < 1e-2 ? 1e-2 : 1e-10 * (1 + std::fabs(ll)); // the gradient is that of the exact likelihood, so that close to the maximum the value can decrease by the error of the quadrature
         double h = 1, value; for (;;) { value = M.evaluate(beta + h * sx, theta, alpha + h * sa); if ((std::isfinite(value) && value >= ll - slack) || h < 1e-6) break; h /= 2; }
@@ -126,16 +140,11 @@ List cox_groups_cpp(List data, List rule, Eigen::VectorXd beta, Eigen::VectorXd 
     return out;
 }
 
-// Score and information for coefficients that change with time, eta_r(t) = eta_r + sum over c and b of gamma_cb x_rc g_b(t), at gamma = 0. `X` contains the
-// covariates (rows in the order of the data) and `g` the functions of time at each jump. The information for gamma and that between gamma and xi are returned after
-// elimination of the log jumps, and gamma has the functions within the covariates. As in derivatives(), each block is the conditional expectation of the
-// complete-data information minus the conditional covariance of the complete-data scores.
-// [[Rcpp::export]]
-List cox_time_cpp(List data, List rule, Eigen::VectorXd beta, Eigen::VectorXd theta, Eigen::VectorXd alpha, Eigen::MatrixXd X, Eigen::MatrixXd g) {
-    CoxModel M = cox_model(data, rule); CoxDerivatives D; M.evaluate(beta, theta, alpha); M.derivatives(D); Mat B, S; Vec a0, g0; int products = 0; if (!eliminate(M, D, B, a0, S, g0, products)) return List::create(_["ok"] = false);
+// The scores for coefficients that change with time and the blocks of the information for one model; see cox_time_cpp().
+static void time_blocks(const CoxModel& M, const Mat& X, const Mat& g, Vec& U, Mat& Igg, Mat& Igx, Mat& Iag) {
     const Index n = M.d.n(), C = X.cols(), F = g.cols(), N = C * F, p = M.p(), P = p + M.q(), Q = M.log_weights.size(), G = M.d.groups(); const Vec wm = M.d.wt.cwiseProduct(M.m);
     Mat Gr(n, F), ev = Mat::Zero(n, F); for (Index b = 0; b < F; ++b) { Gr.col(b) = M.d.exposure(M.lambda.cwiseProduct(g.col(b))); for (Index r = 0; r < n; ++r) if (M.d.event[r]) ev(r, b) = g(M.d.jump[M.d.to[r] - 1], b); }
-    Vec U = Vec::Zero(N); Mat Igg = Mat::Zero(N, N), Igx = Mat::Zero(N, P), Y(n, N), sg(N, Q), sx(P, Q);
+    U = Vec::Zero(N); Igg = Mat::Zero(N, N); Igx = Mat::Zero(N, P); Mat Y(n, N), sg(N, Q), sx(P, Q);
     for (Index b = 0; b < F; ++b) for (Index e = 0; e <= b; ++e) {
         const Vec v = wm.cwiseProduct(M.d.exposure(M.lambda.cwiseProduct(g.col(b)).cwiseProduct(g.col(e)))); const Mat A = X.transpose() * v.asDiagonal() * X;
         for (Index c = 0; c < C; ++c) for (Index f = 0; f < C; ++f) { Igg(c * F + b, f * F + e) = A(c, f); Igg(f * F + e, c * F + b) = A(c, f); }
@@ -154,8 +163,20 @@ List cox_time_cpp(List data, List rule, Eigen::VectorXd beta, Eigen::VectorXd th
         const Vec mean = sg * w; U += mean; sg.colwise() -= mean; const Mat sw = sg * w.asDiagonal(); Igg.noalias() -= sw * sg.transpose(); if (P) Igx.noalias() -= sw * sx.transpose();
         Y.middleRows(a, k).noalias() = WE * sw.transpose(); checkUserInterrupt();
     }
-    Mat Iag(M.d.jumps(), N), A(M.d.jumps(), N); Vec x;
-    for (Index c = 0; c < C; ++c) { const Vec r = M.lambda.cwiseProduct(M.d.risk(Vec(wm.cwiseProduct(X.col(c))))); for (Index b = 0; b < F; ++b) { const Index j = c * F + b; Iag.col(j) = r.cwiseProduct(g.col(b)) + M.lambda.cwiseProduct(M.d.risk(Vec(Y.col(j)))); if (!M.solve(D.d_alpha, Iag.col(j), x, products)) return List::create(_["ok"] = false); A.col(j) = x; } }
+    Iag.resize(M.d.jumps(), N);
+    for (Index c = 0; c < C; ++c) { const Vec r = M.lambda.cwiseProduct(M.d.risk(Vec(wm.cwiseProduct(X.col(c))))); for (Index b = 0; b < F; ++b) Iag.col(c * F + b) = r.cwiseProduct(g.col(b)) + M.lambda.cwiseProduct(M.d.risk(Vec(Y.col(c * F + b)))); }
+}
+
+// Score and information for coefficients that change with time, eta_r(t) = eta_r + sum over c and b of gamma_cb x_rc g_b(t), at gamma = 0. `X` contains the
+// covariates (rows in the order of the data) and `g` the functions of time at each jump. The information for gamma and that between gamma and xi are returned after
+// elimination of the log jumps, and gamma has the functions within the covariates. As in derivatives(), each block is the conditional expectation of the
+// complete-data information minus the conditional covariance of the complete-data scores.
+// [[Rcpp::export]]
+List cox_time_cpp(List data, List rule, Eigen::VectorXd beta, Eigen::VectorXd theta, Eigen::VectorXd alpha, Eigen::MatrixXd X, Eigen::MatrixXd g) {
+    CoxModel M = cox_model(data, rule); CoxDerivatives D; M.evaluate(beta, theta, alpha); M.derivatives(D); Mat B, S; Vec a0, g0; int products = 0; if (!eliminate(M, D, B, a0, S, g0, products)) return List::create(_["ok"] = false);
+    const Index C = X.cols(), F = g.cols(), N = C * F, K = M.d.jumps(); Vec U; Mat Igg, Igx, Iag; time_blocks(M, X, g, U, Igg, Igx, Iag);
+    if (M.before) { Vec U0; Mat A0, B0, C0; const Mat X0 = as<Mat>(as<List>(data["before"])["covariates"]); time_blocks(*M.before, X0, g, U0, A0, B0, C0); U -= U0; Igg -= A0; Igx -= B0; Iag -= C0; }
+    Mat A(K, N); Vec x; for (Index j = 0; j < N; ++j) { if (!M.solve(D.d_alpha, Iag.col(j), x, products)) return List::create(_["ok"] = false); A.col(j) = x; }
     Mat V = Igg - Iag.transpose() * A; V = (0.5 * (V + V.transpose())).eval();
     return List::create(_["ok"] = true, _["score"] = U, _["information"] = V, _["cross"] = Mat(Igx - Iag.transpose() * B));
 }
