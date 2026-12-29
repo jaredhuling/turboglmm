@@ -64,8 +64,8 @@ design <- svydesign(ids = ~ school + 1, strata = ~ region,
 fit <- svyglmm(passed ~ income + tutoring + (1 + tutoring | school), design, family = binomial)
 summary(fit)
 #> Generalized linear mixed model fit by weighted maximum likelihood
-#>   (Adaptive Gauss-Hermite Quadrature, nAGQ = 4). t-tests use
-#>   design-based standard errors ['turboglmm']
+#>   (Adaptive Gauss-Hermite Quadrature, nAGQ = 4) ['turboglmm']
+#> t-tests use design-based standard errors
 #>  Family: binomial  ( logit )
 #> Formula: passed ~ income + tutoring + (1 + tutoring | school)
 #> Design: 160 primary sampling units (school) in 4 strata

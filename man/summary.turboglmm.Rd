@@ -27,6 +27,8 @@ shown by default for up to 10 coefficients.
 \description{
 The reference distribution of a test matters most for covariates that vary only between groups, because the
 information about their effects depends on the number of groups. The argument \code{ddf} specifies this distribution.
+For models that are not Gaussian, lme4 and glmmTMB use the normal distribution. Their p-values are therefore smaller than the default ones here, also if
+the estimates and standard errors are equal, and they are obtained with \code{ddf = "asymptotic"}.
 }
 \details{
 The default is \code{"satterthwaite"} for Gaussian models with the identity link, \code{"between-within"} for other models with

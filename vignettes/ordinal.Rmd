@@ -54,8 +54,8 @@ The thresholds $c_1 < \cdots < c_5$ describe how often each rating is used, and 
 fit <- turboglmm(SURENESS ~ PROD + (1 + PROD | RESP), data = soup, family = cumulative())
 summary(fit)
 #> Generalized linear mixed model fit by maximum likelihood (Adaptive Gauss-Hermite
-#>   Quadrature, nAGQ = 4). t-tests use between-within degrees of freedom
-#>   ['turboglmm']
+#>   Quadrature, nAGQ = 4) ['turboglmm']
+#> t-tests use between-within degrees of freedom (z-tests: ddf = "asymptotic")
 #>  Family: cumulative  ( logit )
 #> Formula: SURENESS ~ PROD + (1 + PROD | RESP)
 #>    Data: soup

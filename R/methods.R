@@ -612,8 +612,8 @@ print_header <- function(x, tests = NULL) {
     meth <- paste0(if (linear) (if (mixed) "Linear mixed model" else "Linear model") else if (mixed) "Generalized linear mixed model" else "Generalized linear model", " fit by ",
                    if (!is.null(x$survey)) "weighted maximum likelihood" else if (x$REML && (mixed || linear)) "REML" else "maximum likelihood",
                    if (mixed && !linear) paste0(" (", if (x$nAGQ > 1L) sprintf("Adaptive Gauss-Hermite Quadrature, nAGQ = %d", x$nAGQ) else if (isTRUE(x$corrected)) "second-order Laplace Approximation" else "Laplace Approximation", ")"),
-                   if (!is.null(tests)) paste0(". ", tests), " ['turboglmm']")
-    cat(strwrap(meth, exdent = 2L), sep = "\n")
+                   " ['turboglmm']")
+    cat(strwrap(meth, exdent = 2L), sep = "\n"); if (!is.null(tests)) cat(tests, "\n", sep = "")
     if (!linear) cat(" Family: ", x$family$family, "  ( ", x$family$link, " )\n", sep = "")
     cat("Formula: ", paste(deparse(x$formula), collapse = "\n"), "\n", sep = "")
     if (!is.null(x$spec$ziformula)) cat("Zero inflation: ", deparse1(x$spec$ziformula), "\n", sep = "")
@@ -662,6 +662,8 @@ print_notes <- function(x) {
 #'
 #' The reference distribution of a test matters most for covariates that vary only between groups, because the
 #' information about their effects depends on the number of groups. The argument `ddf` specifies this distribution.
+#' For models that are not Gaussian, lme4 and glmmTMB use the normal distribution. Their p-values are therefore smaller than the default ones here, also if
+#' the estimates and standard errors are equal, and they are obtained with `ddf = "asymptotic"`.
 #'
 #' The default is `"satterthwaite"` for Gaussian models with the identity link, `"between-within"` for other models with
 #' random effects, and the number of clusters minus one after [cluster_robust()].
@@ -723,7 +725,7 @@ coef.summary.turboglmm <- function(object, ...) if (length(object$coefficients) 
 #' @export
 print.summary.turboglmm <- function(x, digits = max(3L, getOption("digits") - 3L), signif.stars = getOption("show.signif.stars"), correlation = NULL, max.coef = 60L, ...) {
     o <- x$object
-    print_header(o, if (length(o$coefficients) && (length(o$Sigma) || !is.null(o$spec$correlation))) switch(x$ddf, satterthwaite = "t-tests use Satterthwaite's method", "kenward-roger" = "t-tests and standard errors use the method of Kenward and Roger", "between-within" = "t-tests use between-within degrees of freedom", clusters = if (is.null(o$survey)) "t-tests use cluster-robust standard errors" else "t-tests use design-based standard errors"))
+    print_header(o, if (length(o$coefficients) && (length(o$Sigma) || !is.null(o$spec$correlation))) switch(x$ddf, satterthwaite = "t-tests use Satterthwaite's method", "kenward-roger" = "t-tests and standard errors use the method of Kenward and Roger", "between-within" = "t-tests use between-within degrees of freedom (z-tests: ddf = \"asymptotic\")", clusters = if (is.null(o$survey)) "t-tests use cluster-robust standard errors" else "t-tests use design-based standard errors"))
     if (!is.null(x$residuals)) { cat("\nScaled residuals:\n"); print(structure(zapsmall(stats::quantile(x$residuals, na.rm = TRUE), digits + 1L), names = c("Min", "1Q", "Median", "3Q", "Max")), digits = digits) }
     print_random(o, digits)
     ttl <- c(cond = if (is_cox(o)) "Fixed effects (log hazard ratios within groups)" else "Fixed effects", zi = "Zero-inflation model (logit scale)", disp = "Dispersion model (log scale)", threshold = if (o$family$family == "ordbeta") "Cutpoints for 0 (lower) and 1 (upper)" else "Thresholds")

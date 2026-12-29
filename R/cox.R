@@ -269,7 +269,7 @@ cox_result <- function(M, spec, frame, call, formula, control, r, J, strata, w, 
 # ---- printing ---------------------------------------------------------------------------
 print_cox_header <- function(x, tests = NULL) {
     mixed <- length(x$Sigma) > 0L
-    cat(strwrap(paste0(if (mixed) "Cox mixed model" else "Cox model", if (x$REML) " fit by REML" else " fit by maximum likelihood", if (mixed) sprintf(" (Adaptive Gauss-Hermite Quadrature, nAGQ = %d)", x$nAGQ), if (!is.null(tests)) paste0(". ", tests), " ['turboglmm']"), exdent = 2L), sep = "\n")
+    cat(strwrap(paste0(if (mixed) "Cox mixed model" else "Cox model", if (x$REML) " fit by REML" else " fit by maximum likelihood", if (mixed) sprintf(" (Adaptive Gauss-Hermite Quadrature, nAGQ = %d)", x$nAGQ), " ['turboglmm']"), exdent = 2L), sep = "\n"); if (!is.null(tests)) cat(tests, "\n", sep = "")
     cat("Formula: ", paste(deparse(x$formula), collapse = "\n"), "\n", sep = "")
     if (!is.null(d <- x$call$data) && nchar(d <- deparse1(d)) < 60L) cat("   Data: ", d, "\n", sep = "")
     if (!is.null(w <- x$call$weights)) cat("Weights: ", deparse1(w), "\n", sep = "")

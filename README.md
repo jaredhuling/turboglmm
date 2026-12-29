@@ -26,8 +26,9 @@ library(turboglmm)
 data(cbpp, package = "lme4")
 fit <- turboglmm(cbind(incidence, size - incidence) ~ period + (1 | herd), data = cbpp, family = binomial)
 summary(fit)
-#> Generalized linear mixed model fit by maximum likelihood (Laplace Approximation).
-#>   t-tests use between-within degrees of freedom ['turboglmm']
+#> Generalized linear mixed model fit by maximum likelihood (Laplace Approximation)
+#>   ['turboglmm']
+#> t-tests use between-within degrees of freedom (z-tests: ddf = "asymptotic")
 #>  Family: binomial  ( logit )
 #> Formula: cbind(incidence, size - incidence) ~ period + (1 | herd)
 #>    Data: cbpp
@@ -60,7 +61,9 @@ summary(fit)
 #> period4 -0.261  0.212  0.196
 ```
 
-The layout is that of *lme4*. The coefficients are log odds ratios relative to the first period, and they indicate that the disease became less frequent. A joint test addresses whether incidence differed between periods at all.
+The layout, the estimates, and the standard errors are those of `lme4::glmer()`. The p-values are larger, because *turboglmm* uses a t distribution with between-within degrees of freedom and *lme4* uses a normal distribution, which corresponds to infinite degrees of freedom. The p-values of *lme4* are obtained with `summary(fit, ddf = "asymptotic")`.
+
+The coefficients are log odds ratios relative to the first period, and they indicate that the disease became less frequent. A joint test addresses whether incidence differed between periods at all.
 
 
 ``` r

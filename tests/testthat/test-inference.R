@@ -75,3 +75,8 @@ test_that("between-within degrees of freedom allow for groups with one row", {
     # few groups with several rows
     s <- data.frame(id = factor(c(1:28, 1, 2)), x = rnorm(30)); s$y <- rpois(30, exp(1 + rnorm(28, 0, 0.5)[s$id])); expect_equal(df(quiet(turboglmm(y ~ x + (1 | id), s, poisson)))[2], 26)
 })
+
+test_that("the summary states the reference distribution of the tests", {
+    d <- data.frame(id = gl(12, 6), x = rep(0:1, 36)); set.seed(8301); d$y <- rpois(72, exp(0.5 + rnorm(12, sd = 0.5)[d$id])); f <- turboglmm(y ~ x + (1 | id), d, poisson)
+    expect_output(print(summary(f)), 't-tests use between-within degrees of freedom (z-tests: ddf = "asymptotic")', fixed = TRUE); out <- capture.output(print(summary(f, ddf = "asymptotic"))); expect_false(any(grepl("t-tests", out))); expect_true(any(grepl("z value", out)))
+})
