@@ -1,38 +1,54 @@
-#' Test of proportional odds
+#' Tests of proportional hazards and proportional odds
 #'
-#' A cumulative model for an ordinal response assumes that each covariate has the same coefficient at all thresholds between the categories. With the
-#' logit link this is the proportional odds assumption: the odds ratio for a response above a category does not depend on the category. `test_proportional()`
-#' estimates the coefficients separately for each threshold and tests whether they are equal. `plot()` shows these estimates together with the common estimate of the model.
+#' A Cox model assumes that each hazard ratio is the same at all times, and a cumulative model for an ordinal response with the logit link assumes that each odds ratio is the same at all
+#' thresholds between the categories. `test_proportional()` tests these assumptions for each term of the model and for all terms together. `plot()` shows how the estimated coefficients change with time or between the thresholds.
 #'
+#' @section Cox models:
+#' The coefficient of a covariate is allowed to change with a function of time, given by `transform`, and the hypothesis is that it does not change. The score test is used, which needs only the
+#' fitted model. Without random effects, the results are those of `survival::cox.zph()`. With random effects, the test also accounts for the estimation of the random effects, their variances, and the baseline hazard.
+#' The variances are estimated by maximum likelihood for the test.
+#'
+#' The curves in the plot are natural cubic splines of the transformed time with up to four parameters, estimated for one coefficient at a time while the others are constant. They are obtained
+#' by one step of Newton's method from the fitted model, so they are approximate if a coefficient changes strongly.
+#'
+#' The assumption refers to hazard ratios between persons of the same group. If the hazards are proportional within the groups, the hazard ratio averaged over the groups moves toward 1 over time, because persons in groups with a high hazard have their events earlier.
+#' A test that ignores the random effects therefore rejects a true assumption too often. In simulations with 10 to 150 groups and 200 to 650 events, `test_proportional()` rejected a true assumption in 4 to 6% of samples at the 5% level, and the test without random effects in 7 to 36%.
+#' @section Ordinal models:
 #' For each threshold, a binary model with the same covariates and random effects is fitted to the outcome "above this category". If the cumulative model is correct,
 #' the coefficients of all of these models are equal. Their joint covariance matrix is estimated from the contributions of the clusters to the score functions,
 #' as in [cluster_robust()], because the binary outcomes of one observation are dependent. The test is Hotelling's test for the differences between the
 #' thresholds, with an F distribution whose denominator degrees of freedom are the number of clusters minus the number of differences.
 #'
-#' In simulations with 12 to 200 groups and five categories, the test at the 5% level usually rejected a true assumption in 4 to 7% of samples. The proportion was up to 9% with 12 groups or with categories that contain few observations. A test with a large p-value does not show
-#' that the assumption is correct, particularly with few clusters. In large data sets, differences that do not matter for the application can be significant. The estimates for the
-#' thresholds should therefore be considered as well.
-#' @param object A model fitted by [turboglmm()] with `family = cumulative()`.
-#' @param cluster The independent clusters, as in [cluster_robust()]. The default is the grouping variable of the random effects with the fewest levels. In a model without random effects, each row is a cluster.
-#' @param level Confidence level of the intervals for the single thresholds.
+#' In simulations with 12 to 200 groups and five categories, the test at the 5% level usually rejected a true assumption in 4 to 7% of samples. The proportion was up to 9% with 12 groups or with categories that contain few observations.
+#' @section Interpretation:
+#' A test with a large p-value does not show that the assumption is correct, particularly with few events or clusters. In large data sets, differences that do not matter for the application can be significant. The
+#' plot should therefore be considered as well.
+#' @param object A model fitted by [turboglmm()] with a `Surv()` response or with `family = cumulative()`.
+#' @param cluster For ordinal models, the independent clusters, as in [cluster_robust()]. The default is the grouping variable of the random effects with the fewest levels. In a model without random effects, each row is a cluster.
+#' @param transform For Cox models, the function of time with which the coefficients may change: `"km"` (one minus the Kaplan-Meier estimate for all rows), `"identity"`, `"log"`, or a function of a vector of times.
+#' @param level Confidence level of the intervals in the plot.
 #' @param x Result of `test_proportional()`.
 #' @param ... Not used.
 #' @return A data frame of class `turboglmm_proportional` with one row for each term and one for all terms together. The attribute `"estimates"` contains
-#'   the coefficients at each threshold with standard errors and confidence limits, and the common estimates.
-#' @seealso [turboglmm_families] for cumulative models, and `vignette("ordinal")`.
-#' @examples
+#'   the coefficients at each event time (at most 200) or threshold, with standard errors and confidence limits, and the attribute `"common"` contains the estimates under the assumption.
+#' @seealso [turboglmm()] for Cox models, [turboglmm_families] for cumulative models, and `vignette("ordinal")`.
+#' @examplesIf requireNamespace("survival", quietly = TRUE)
+#' library(survival)
+#' fit <- turboglmm(Surv(tstart, tstop, status) ~ treat + age + (1 | id), cgd, id = id)
+#' (result <- test_proportional(fit))
+#' plot(result)
+#'
 #' set.seed(1)
 #' d <- data.frame(id = gl(60, 5), treated = rep(0:1, each = 5))
 #' latent <- 0.8 * d$treated + rnorm(60)[d$id] + rlogis(300)
 #' d$rating <- cut(latent, c(-Inf, -1, 0.5, 2, Inf), c("poor", "fair", "good", "excellent"),
 #'                 ordered_result = TRUE)
 #' fit <- turboglmm(rating ~ treated + (1 | id), d, cumulative())
-#' (result <- test_proportional(fit))
-#' plot(result)
+#' test_proportional(fit)
 #' @export
-test_proportional <- function(object, cluster = NULL, level = 0.95) {
-    stopifnot(inherits(object, "turboglmm"), level > 0, level < 1); no_survey(object, "test_proportional()"); if (is_cox(object)) stop("test_proportional() is not available for Cox models yet; survival::cox.zph() tests proportional hazards in models without random effects", call. = FALSE)
-    if (object$family$family != "cumulative") stop("test_proportional() is for ordinal models with family = cumulative()", call. = FALSE)
+test_proportional <- function(object, cluster = NULL, transform = "km", level = 0.95) {
+    stopifnot(inherits(object, "turboglmm"), level > 0, level < 1); no_survey(object, "test_proportional()"); if (is_cox(object)) { if (!is.null(cluster)) stop("'cluster' is for ordinal models", call. = FALSE); return(proportional_hazards(object, transform, level)) }
+    if (object$family$family != "cumulative") stop("test_proportional() is for Cox models and for ordinal models with family = cumulative()", call. = FALSE)
     no_iterative(object, "test_proportional()"); if (any(object$smooth)) stop("test_proportional() is not available with smooth terms", call. = FALSE); if (!any(!is.na(object$coefficients))) stop("the model has no fixed effects", call. = FALSE)
     t <- threshold_fits(object, cluster); ok <- !vapply(t$fits, is.null, TRUE); lab <- paste("above", t$levels[-length(t$levels)])
     if (sum(ok) < 2L) stop("the coefficients could not be estimated for at least two thresholds, because the categories have too few observations", call. = FALSE)
@@ -46,6 +62,7 @@ test_proportional <- function(object, cluster = NULL, level = 0.95) {
 #' @rdname test_proportional
 #' @export
 print.turboglmm_proportional <- function(x, ...) {
+    if (identical(attr(x, "type"), "hazards")) return(print_hazards(x))
     logit <- attr(x, "link") == "logit"; cat(if (logit) "Test of proportional odds" else "Test of equal coefficients at all thresholds", "\n\n", sep = ""); d <- as.data.frame(x); class(d) <- "data.frame"; p <- d$p.value; d[["F value"]] <- format(signif(d[["F value"]], 4L), digits = 4L); d$p.value <- format.pval(p, digits = 3L); print(d)
     e <- attr(x, "estimates"); k <- unique(e$threshold); b <- unique(e$coefficient); one <- function(v, h) matrix(e[[v]], length(b), length(k), dimnames = list(b, k))
     cat("\nCoefficients", if (logit) " (log odds ratios)", ", with standard errors in parentheses\n", sep = ""); tab <- cbind(common = format(round(attr(x, "common"), 2L), nsmall = 2L), matrix(sprintf("%.2f (%.2f)", one("estimate"), one("std.error")), length(b), dimnames = list(NULL, k))); rownames(tab) <- b; print(noquote(tab), right = TRUE); invisible(x)
@@ -53,6 +70,7 @@ print.turboglmm_proportional <- function(x, ...) {
 #' @rdname test_proportional
 #' @export
 plot.turboglmm_proportional <- function(x, ...) {
+    if (identical(attr(x, "type"), "hazards")) return(plot_hazards(x))
     e <- attr(x, "estimates"); e$threshold <- factor(e$threshold, unique(e$threshold)); e$coefficient <- factor(e$coefficient, unique(e$coefficient)); common <- data.frame(coefficient = factor(names(attr(x, "common")), levels(e$coefficient)), estimate = unname(attr(x, "common")))
     ggplot2::ggplot(e, ggplot2::aes(.data$threshold, .data$estimate)) + ggplot2::geom_hline(ggplot2::aes(yintercept = .data$estimate, linetype = "Common estimate"), data = common, color = plot_colors[2L], linewidth = 0.7) + ggplot2::geom_linerange(ggplot2::aes(ymin = .data$conf.low, ymax = .data$conf.high), color = plot_colors[1L], linewidth = 0.8) +
         ggplot2::geom_point(color = plot_colors[1L], size = 2.4) + (if (nlevels(e$coefficient) > 1L) ggplot2::facet_wrap(~ coefficient, scales = "free_y")) + ggplot2::scale_linetype_manual(name = NULL, values = "dashed") +

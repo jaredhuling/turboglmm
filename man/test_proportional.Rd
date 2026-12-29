@@ -4,20 +4,22 @@
 \alias{test_proportional}
 \alias{print.turboglmm_proportional}
 \alias{plot.turboglmm_proportional}
-\title{Test of proportional odds}
+\title{Tests of proportional hazards and proportional odds}
 \usage{
-test_proportional(object, cluster = NULL, level = 0.95)
+test_proportional(object, cluster = NULL, transform = "km", level = 0.95)
 
 \method{print}{turboglmm_proportional}(x, ...)
 
 \method{plot}{turboglmm_proportional}(x, ...)
 }
 \arguments{
-\item{object}{A model fitted by \code{\link[=turboglmm]{turboglmm()}} with \code{family = cumulative()}.}
+\item{object}{A model fitted by \code{\link[=turboglmm]{turboglmm()}} with a \code{Surv()} response or with \code{family = cumulative()}.}
 
-\item{cluster}{The independent clusters, as in \code{\link[=cluster_robust]{cluster_robust()}}. The default is the grouping variable of the random effects with the fewest levels. In a model without random effects, each row is a cluster.}
+\item{cluster}{For ordinal models, the independent clusters, as in \code{\link[=cluster_robust]{cluster_robust()}}. The default is the grouping variable of the random effects with the fewest levels. In a model without random effects, each row is a cluster.}
 
-\item{level}{Confidence level of the intervals for the single thresholds.}
+\item{transform}{For Cox models, the function of time with which the coefficients may change: \code{"km"} (one minus the Kaplan-Meier estimate for all rows), \code{"identity"}, \code{"log"}, or a function of a vector of times.}
+
+\item{level}{Confidence level of the intervals in the plot.}
 
 \item{x}{Result of \code{test_proportional()}.}
 
@@ -25,33 +27,57 @@ test_proportional(object, cluster = NULL, level = 0.95)
 }
 \value{
 A data frame of class \code{turboglmm_proportional} with one row for each term and one for all terms together. The attribute \code{"estimates"} contains
-the coefficients at each threshold with standard errors and confidence limits, and the common estimates.
+the coefficients at each event time (at most 200) or threshold, with standard errors and confidence limits, and the attribute \code{"common"} contains the estimates under the assumption.
 }
 \description{
-A cumulative model for an ordinal response assumes that each covariate has the same coefficient at all thresholds between the categories. With the
-logit link this is the proportional odds assumption: the odds ratio for a response above a category does not depend on the category. \code{test_proportional()}
-estimates the coefficients separately for each threshold and tests whether they are equal. \code{plot()} shows these estimates together with the common estimate of the model.
+A Cox model assumes that each hazard ratio is the same at all times, and a cumulative model for an ordinal response with the logit link assumes that each odds ratio is the same at all
+thresholds between the categories. \code{test_proportional()} tests these assumptions for each term of the model and for all terms together. \code{plot()} shows how the estimated coefficients change with time or between the thresholds.
 }
-\details{
+\section{Cox models}{
+
+The coefficient of a covariate is allowed to change with a function of time, given by \code{transform}, and the hypothesis is that it does not change. The score test is used, which needs only the
+fitted model. Without random effects, the results are those of \code{survival::cox.zph()}. With random effects, the test also accounts for the estimation of the random effects, their variances, and the baseline hazard.
+The variances are estimated by maximum likelihood for the test.
+
+The curves in the plot are natural cubic splines of the transformed time with up to four parameters, estimated for one coefficient at a time while the others are constant. They are obtained
+by one step of Newton's method from the fitted model, so they are approximate if a coefficient changes strongly.
+
+The assumption refers to hazard ratios between persons of the same group. If the hazards are proportional within the groups, the hazard ratio averaged over the groups moves toward 1 over time, because persons in groups with a high hazard have their events earlier.
+A test that ignores the random effects therefore rejects a true assumption too often. In simulations with 10 to 150 groups and 200 to 650 events, \code{test_proportional()} rejected a true assumption in 4 to 6\% of samples at the 5\% level, and the test without random effects in 7 to 36\%.
+}
+
+\section{Ordinal models}{
+
 For each threshold, a binary model with the same covariates and random effects is fitted to the outcome "above this category". If the cumulative model is correct,
 the coefficients of all of these models are equal. Their joint covariance matrix is estimated from the contributions of the clusters to the score functions,
 as in \code{\link[=cluster_robust]{cluster_robust()}}, because the binary outcomes of one observation are dependent. The test is Hotelling's test for the differences between the
 thresholds, with an F distribution whose denominator degrees of freedom are the number of clusters minus the number of differences.
 
-In simulations with 12 to 200 groups and five categories, the test at the 5\% level usually rejected a true assumption in 4 to 7\% of samples. The proportion was up to 9\% with 12 groups or with categories that contain few observations. A test with a large p-value does not show
-that the assumption is correct, particularly with few clusters. In large data sets, differences that do not matter for the application can be significant. The estimates for the
-thresholds should therefore be considered as well.
+In simulations with 12 to 200 groups and five categories, the test at the 5\% level usually rejected a true assumption in 4 to 7\% of samples. The proportion was up to 9\% with 12 groups or with categories that contain few observations.
 }
+
+\section{Interpretation}{
+
+A test with a large p-value does not show that the assumption is correct, particularly with few events or clusters. In large data sets, differences that do not matter for the application can be significant. The
+plot should therefore be considered as well.
+}
+
 \examples{
+\dontshow{if (requireNamespace("survival", quietly = TRUE)) withAutoprint(\{ # examplesIf}
+library(survival)
+fit <- turboglmm(Surv(tstart, tstop, status) ~ treat + age + (1 | id), cgd, id = id)
+(result <- test_proportional(fit))
+plot(result)
+
 set.seed(1)
 d <- data.frame(id = gl(60, 5), treated = rep(0:1, each = 5))
 latent <- 0.8 * d$treated + rnorm(60)[d$id] + rlogis(300)
 d$rating <- cut(latent, c(-Inf, -1, 0.5, 2, Inf), c("poor", "fair", "good", "excellent"),
                 ordered_result = TRUE)
 fit <- turboglmm(rating ~ treated + (1 | id), d, cumulative())
-(result <- test_proportional(fit))
-plot(result)
+test_proportional(fit)
+\dontshow{\}) # examplesIf}
 }
 \seealso{
-\link{turboglmm_families} for cumulative models, and \code{vignette("ordinal")}.
+\code{\link[=turboglmm]{turboglmm()}} for Cox models, \link{turboglmm_families} for cumulative models, and \code{vignette("ordinal")}.
 }

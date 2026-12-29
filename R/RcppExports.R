@@ -29,6 +29,10 @@ cox_groups_cpp <- function(data, rule, beta, theta, alpha, which) {
     .Call(`_turboglmm_cox_groups_cpp`, data, rule, beta, theta, alpha, which)
 }
 
+cox_time_cpp <- function(data, rule, beta, theta, alpha, X, g) {
+    .Call(`_turboglmm_cox_time_cpp`, data, rule, beta, theta, alpha, X, g)
+}
+
 set_threads_cpp <- function(n) {
     .Call(`_turboglmm_set_threads_cpp`, n)
 }

@@ -125,6 +125,23 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// cox_time_cpp
+List cox_time_cpp(List data, List rule, Eigen::VectorXd beta, Eigen::VectorXd theta, Eigen::VectorXd alpha, Eigen::MatrixXd X, Eigen::MatrixXd g);
+RcppExport SEXP _turboglmm_cox_time_cpp(SEXP dataSEXP, SEXP ruleSEXP, SEXP betaSEXP, SEXP thetaSEXP, SEXP alphaSEXP, SEXP XSEXP, SEXP gSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< List >::type data(dataSEXP);
+    Rcpp::traits::input_parameter< List >::type rule(ruleSEXP);
+    Rcpp::traits::input_parameter< Eigen::VectorXd >::type beta(betaSEXP);
+    Rcpp::traits::input_parameter< Eigen::VectorXd >::type theta(thetaSEXP);
+    Rcpp::traits::input_parameter< Eigen::VectorXd >::type alpha(alphaSEXP);
+    Rcpp::traits::input_parameter< Eigen::MatrixXd >::type X(XSEXP);
+    Rcpp::traits::input_parameter< Eigen::MatrixXd >::type g(gSEXP);
+    rcpp_result_gen = Rcpp::wrap(cox_time_cpp(data, rule, beta, theta, alpha, X, g));
+    return rcpp_result_gen;
+END_RCPP
+}
 // set_threads_cpp
 int set_threads_cpp(int n);
 RcppExport SEXP _turboglmm_set_threads_cpp(SEXP nSEXP) {
@@ -724,6 +741,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_turboglmm_cox_log_det_cpp", (DL_FUNC) &_turboglmm_cox_log_det_cpp, 6},
     {"_turboglmm_cox_solve_cpp", (DL_FUNC) &_turboglmm_cox_solve_cpp, 6},
     {"_turboglmm_cox_groups_cpp", (DL_FUNC) &_turboglmm_cox_groups_cpp, 6},
+    {"_turboglmm_cox_time_cpp", (DL_FUNC) &_turboglmm_cox_time_cpp, 7},
     {"_turboglmm_set_threads_cpp", (DL_FUNC) &_turboglmm_set_threads_cpp, 1},
     {"_turboglmm_one_thread_cpp", (DL_FUNC) &_turboglmm_one_thread_cpp, 0},
     {"_turboglmm_openmp_info_cpp", (DL_FUNC) &_turboglmm_openmp_info_cpp, 0},

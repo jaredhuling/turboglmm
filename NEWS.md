@@ -3,6 +3,7 @@
 This is the first development version. The README lists the available models and the defaults that differ from those of lme4 and glmmTMB.
 
 * `test_proportional()` tests whether the coefficients of an ordinal model are equal at all thresholds (proportional odds), and its `plot()` method shows the estimates for each threshold.
+* `test_proportional()` also tests the proportional hazards assumption of Cox models. The test accounts for the random effects and equals `survival::cox.zph()` in models without them, and `plot()` shows the estimated coefficients over time.
 * `balancing_weights` in `average_effects()` and `average_predictions()` accepts a formula with the covariates, such as `~ age + severity`, for inverse probability weights. If whole clusters are treated, the probability of treatment is estimated from one row for each cluster.
 * `power()` has an argument `ddf`, so that tests with different degrees of freedom can be compared for one plan.
 * The new vignette `vignette("ordinal")` describes models for ordered categories. `average_predictions()` and `average_effects()` label their results for such models as probabilities, and their plots show the categories on one axis.
