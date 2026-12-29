@@ -97,3 +97,30 @@ List cox_restricted_cpp(List data, List rule, Eigen::VectorXd beta, Eigen::Vecto
 double cox_log_det_cpp(List data, List rule, Eigen::VectorXd beta, Eigen::VectorXd theta, Eigen::VectorXd alpha, int limit) {
     CoxModel M = cox_model(data, rule); CoxDerivatives D; M.evaluate(beta, theta, alpha); M.derivatives(D); return M.log_det_alpha(D.d_alpha, limit);
 }
+
+// Solutions of I_alpha x = b for the columns of `rhs`, where I_alpha is the information for the log jumps.
+// [[Rcpp::export]]
+Eigen::MatrixXd cox_solve_cpp(List data, List rule, Eigen::VectorXd beta, Eigen::VectorXd theta, Eigen::VectorXd alpha, Eigen::MatrixXd rhs) {
+    CoxModel M = cox_model(data, rule); CoxDerivatives D; M.evaluate(beta, theta, alpha); M.derivatives(D); int products = 0; Mat out(rhs.rows(), rhs.cols()); Vec x;
+    for (Index c = 0; c < rhs.cols(); ++c) { if (M.solve(D.d_alpha, rhs.col(c), x, products)) out.col(c) = x; else out.col(c).setConstant(NA_REAL); checkUserInterrupt(); }
+    return out;
+}
+
+// For the groups `which` (from 0), the conditional mean and covariance matrix of u and the derivatives of the mean with respect to xi and alpha. These are
+// conditional covariances of u with the complete-data scores, -lambda_k sum_r c_rk w_r exp(eta_r) for alpha_k. `solved` is I_alpha^{-1} times the derivatives for alpha.
+// [[Rcpp::export]]
+List cox_groups_cpp(List data, List rule, Eigen::VectorXd beta, Eigen::VectorXd theta, Eigen::VectorXd alpha, Eigen::VectorXi which) {
+    CoxModel M = cox_model(data, rule); CoxDerivatives D; M.evaluate(beta, theta, alpha); M.derivatives(D); const Index r = M.d.Z.cols(), p = M.p(), P = p + M.q(); int products = 0; List out(which.size());
+    for (Index j = 0; j < which.size(); ++j) {
+        const Index i = which[j], a = M.d.group[i], k = M.d.group[i + 1] - a; const Vec w = M.W.row(i), mean = M.U[i] * w; const Mat c = (M.U[i].colwise() - mean) * w.asDiagonal(), E = M.E.middleRows(a, k);
+        const Vec wt = M.d.wt.segment(a, k), H = M.H.segment(a, k), de = M.d.event.segment(a, k).cast<double>(); Mat g(P, w.size());
+        for (Index s = 0; s < w.size(); ++s) {
+            const Vec e = (wt.array() * (de.array() - E.col(s).array() * H.array())).matrix(); if (p) g.col(s).head(p) = M.d.X.middleRows(a, k).transpose() * e;
+            for (Index b = 0; b < M.q(); ++b) g(p + b, s) = M.d.Z.col(M.el(b, 0)).segment(a, k).dot(e) * M.U[i](M.el(b, 1), s);
+        }
+        const Mat da = -(M.lambda.asDiagonal() * M.group_risk(a, a + k, wt.asDiagonal() * E * c.transpose())); Mat solved(da.rows(), r); Vec x;
+        for (Index b = 0; b < r; ++b) { if (M.solve(D.d_alpha, da.col(b), x, products)) solved.col(b) = x; else solved.col(b).setConstant(NA_REAL); }
+        out[j] = List::create(_["mean"] = mean, _["cov"] = Mat(c * M.U[i].transpose()), _["d_xi"] = Mat(c * g.transpose()), _["d_alpha"] = da, _["solved"] = solved); checkUserInterrupt();
+    }
+    return out;
+}

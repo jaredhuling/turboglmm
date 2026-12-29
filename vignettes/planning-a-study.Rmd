@@ -126,25 +126,29 @@ trial
 
 The power of this design is about 0.68. The column `false_positive` is the proportion of significant results in 1,000 further studies with the same design and no effect of the program. This proportion should be close to 5%. Tests of mixed models can reject a true null hypothesis too often when there are few groups, and the power is then not meaningful, because a part of it comes from the inflated error rate. The value here is 0.053.
 
-The false positive rate depends on the degrees of freedom of the test. For models that are not Gaussian, *turboglmm* uses by default a t distribution whose degrees of freedom reflect the number of clinics. Other software often uses the normal distribution. For a trial with 8 clinics, we can compare the two by changing the argument `ddf` of the plan.
+The false positive rate depends on the degrees of freedom of the test. For models that are not Gaussian, *turboglmm* uses by default a t distribution whose degrees of freedom reflect the number of clinics. Other software often uses the normal distribution. For a trial with 8 clinics, we can compare the two with the argument `ddf`.
 
 
 ``` r
-small <- function(ddf) plan_study(infection ~ program + (1 | clinic), family = binomial,
-                                  groups = 8, per_group = 25, treatment = "program",
-                                  assigned = "clinic", means = c(0.30, 0.20), icc = 0.03,
-                                  ddf = ddf)
-default <- power(small("auto"), seed = 3, cores = 4)
-normal <- power(small("asymptotic"), seed = 3, cores = 4)
-rbind(default = default, normal = normal)[, c("power", "false.positive", "fp.low", "fp.high")]
-#>         power false.positive fp.low fp.high
-#> default 0.180          0.030 0.0203  0.0426
-#> normal  0.314          0.096 0.0785  0.1160
+small <- power(plan, groups = 8, ddf = c("between-within", "asymptotic"), seed = 3, cores = 4)
+small
+#> Power of a planned study
+#> infection ~ program + (1 | clinic), binomial
+#> 
+#>             ddf groups per_group power 95% interval false_positive 95% interval  CI_width
+#>  between-within      8        25 0.180 0.16 to 0.21          0.030  0.02 to 0.04     1.79
+#>      asymptotic      8        25 0.314 0.29 to 0.34          0.096  0.08 to 0.12     1.43
+#> 
+#> 1,000 simulated studies with the effect and without it (false_positive);
+#> two-sided test at the 5% level
+#> CI_width: median width of the 95% confidence interval for the coefficient
+#> Note: the planned test rejects a true null hypothesis more often than 5% of the
+#> time in some of these designs, so the power is overstated.
 ```
 
 
 
-With the normal distribution, the program appears effective in 10% of the studies in which it has no effect. The larger power of 0.31, compared with 0.18, is partly a consequence of this. When the lower limit for the false positive rate exceeds the significance level, the printed output contains a note.
+The value `"between-within"` is the default for this model, and `"asymptotic"` requests the normal distribution. With the normal distribution, the program appears effective in 10% of the studies in which it has no effect. The larger power of 0.31, compared with 0.18, is partly a consequence of this. When the lower limit for the false positive rate exceeds the significance level, the printed output contains a note.
 
 ## Smallest detectable effect {#effect}
 

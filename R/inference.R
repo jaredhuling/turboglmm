@@ -443,15 +443,15 @@ recover_data.turboglmm <- function(object, ...) {
 }
 #' @exportS3Method emmeans::emm_basis
 emm_basis.turboglmm <- function(object, trms, xlev, grid, ddf = "auto", ...) {
-    if (length(engine_of(object)$model$fx$matrix_terms)) stop("emmeans is not available for models with a sparse matrix in the formula; use predict() or average_predictions()", call. = FALSE)
+    M <- (if (is_cox(object)) model_of(object) else engine_of(object))$model; if (length(M$fx$matrix_terms)) stop("emmeans is not available for models with a sparse matrix in the formula; use predict() or average_predictions()", call. = FALSE)
     if (any(object$smooth)) stop("emmeans is not available for models with smooth terms; use predict() with re.form = NA", call. = FALSE)
     m <- stats::model.frame(trms, grid, na.action = stats::na.pass, xlev = xlev)
     X <- stats::model.matrix(trms, m, contrasts.arg = object$contrasts)
-    if (object$family$family == "cumulative") {
+    if (object$family$family %in% c("cumulative", "cox")) { # the thresholds or the baseline hazard take the place of the intercept
         X <- X[, colnames(X) != "(Intercept)", drop = FALSE]
     }
     b <- object$coefficients; ok <- !is.na(b)
-    nbasis <- if (all(ok)) estimability::all.estble else { X0 <- engine_of(object)$model$fx$X; estimability::nonest.basis(qr(X0)) }
+    nbasis <- if (all(ok)) estimability::all.estble else { X0 <- M$fx$X; if (is_cox(object)) X0 <- scale(X0[, names(b), drop = FALSE], scale = FALSE); estimability::nonest.basis(qr(X0)) }
     dffun <- function(k, dfargs) dfargs$f(dfargs$object, matrix(k[dfargs$ok], 1L), dfargs$ddf)
     misc <- list()
     if (object$family$link != "identity") misc <- emmeans::.std.link.labels(object$family, misc)

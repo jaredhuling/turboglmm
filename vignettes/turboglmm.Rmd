@@ -47,8 +47,8 @@ For Gaussian models with the identity link the likelihood has a closed form and 
 The treatment in this example varies only between clinics, so the information about its effect depends primarily on the number of clinics. A normal reference distribution does not account for the uncertainty in the estimated variance of the clinics, and as a result it tends to reject too often when there are few groups. For models that are not Gaussian, *turboglmm* uses a t distribution with between-within degrees of freedom: a coefficient of a covariate that is constant within groups receives degrees of freedom based on the number of groups, and other coefficients receive degrees of freedom based on the number of observations. Gaussian models use Satterthwaite degrees of freedom. For these models, `ddf = "kenward-roger"` also adjusts the standard errors for the estimation of the variances and correlations, which matters most when many of them are estimated from few groups.
 
 ```{r}
-summary(fit)$coefficients$cond
-summary(fit, ddf = "asymptotic")$coefficients$cond
+coef(summary(fit))
+coef(summary(fit, ddf = "asymptotic"))
 ```
 
 The second table shows the normal tests used by *lme4* and *glmmTMB* for binary data. With 60 clinics the two p-values for the treatment are nearly the same. The difference is larger with fewer groups. In simulations of binary and Poisson models with a treatment assigned to whole groups, normal tests at the 5% level rejected a true null hypothesis in 7 to 15% of samples with 8 groups, compared with 2 to 9% for between-within tests.

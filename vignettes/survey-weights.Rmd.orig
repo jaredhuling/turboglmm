@@ -182,13 +182,12 @@ oversampled <- draw_unequal(ifelse(students$tutoring == 1, 5, 1), 20)
 slopes <- svyglmm(passed ~ income + tutoring + (1 + tutoring | school), oversampled, binomial)
 ```
 
-`svyglmm()` predicts the error from the difference between the two variances and gives a warning if it is large. In this situation the weights can be scaled separately for students with and without tutoring, so that the equation holds for each of the two. The function `compare_scaling()` fits the model with each available scale. The column for the population is added here for reference.
+`svyglmm()` predicts the error from the difference between the two variances and gives a warning if it is large. In this situation the weights can be scaled separately for students with and without tutoring, so that the equation holds for each of the two. The function `compare_scaling()` fits the model with each available scale. For comparison, the estimates from the whole population are shown below the table.
 
 ```{r}
-scales <- compare_scaling(slopes)
-Sigma <- population$Sigma$school
-natural <- c(fixef(population), sqrt(diag(Sigma)), cov2cor(Sigma)[1, 2])
-round(cbind(scales, population = natural), 2)
+compare_scaling(slopes)
+fixef(population)
+VarCorr(population)
 ```
 
 ```{r, include = FALSE}

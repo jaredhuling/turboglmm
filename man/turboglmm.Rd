@@ -333,7 +333,11 @@ Several rows for one person, for example with covariates that change over time, 
 rows does not change the fit. If persons are first observed after time zero, the likelihood depends on when
 the random effect starts to act, and \code{entry} must be specified. In \code{summary()}, tests of covariates that vary within groups use the normal
 distribution, and tests of covariates that are constant within groups use a t distribution based on the number of groups. BIC uses the
-number of events. Predictions, residuals, and simulation-based functions are not available for Cox models yet and stop with a message.
+number of events.
+
+\code{predict()} returns the logarithm of the hazard ratio relative to a person whose covariates and random effects are zero, without centering of the covariates, and with
+\code{type = "survival"} the probability of no event up to the given \code{times}. \code{\link[=average_predictions]{average_predictions()}} and \code{\link[=average_effects]{average_effects()}} average these probabilities over the persons in the data and over the
+random effects. Residuals, cluster-robust standard errors, and functions based on simulation are not available for Cox models yet and stop with a message.
 }
 
 \section{Relation to other packages}{
@@ -361,7 +365,9 @@ predict(fit, data.frame(id = 1, time = c(2.5, 12), x = 0), se.fit = TRUE)
 # a Cox model for the time to a tumor in rats, with a random effect for each litter
 if (requireNamespace("survival", quietly = TRUE)) {
   female <- subset(survival::rats, sex == "f")
-  turboglmm(survival::Surv(time, status) ~ rx + (1 | litter), data = female)
+  tumor <- turboglmm(survival::Surv(time, status) ~ rx + (1 | litter), data = female)
+  summary(tumor)
+  average_effects(tumor, "rx", times = c(60, 100)) # difference in the probability of no tumor
 }
 }
 \references{

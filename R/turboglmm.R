@@ -208,7 +208,11 @@
 #' rows does not change the fit. If persons are first observed after time zero, the likelihood depends on when
 #' the random effect starts to act, and `entry` must be specified. In `summary()`, tests of covariates that vary within groups use the normal
 #' distribution, and tests of covariates that are constant within groups use a t distribution based on the number of groups. BIC uses the
-#' number of events. Predictions, residuals, and simulation-based functions are not available for Cox models yet and stop with a message.
+#' number of events.
+#'
+#' `predict()` returns the logarithm of the hazard ratio relative to a person whose covariates and random effects are zero, without centering of the covariates, and with
+#' `type = "survival"` the probability of no event up to the given `times`. [average_predictions()] and [average_effects()] average these probabilities over the persons in the data and over the
+#' random effects. Residuals, cluster-robust standard errors, and functions based on simulation are not available for Cox models yet and stop with a message.
 #' @section Relation to other packages:
 #' The Laplace approximation can use either the observed or the expected
 #' information of the random effects. This package and glmmTMB use the observed
@@ -283,7 +287,9 @@
 #' # a Cox model for the time to a tumor in rats, with a random effect for each litter
 #' if (requireNamespace("survival", quietly = TRUE)) {
 #'   female <- subset(survival::rats, sex == "f")
-#'   turboglmm(survival::Surv(time, status) ~ rx + (1 | litter), data = female)
+#'   tumor <- turboglmm(survival::Surv(time, status) ~ rx + (1 | litter), data = female)
+#'   summary(tumor)
+#'   average_effects(tumor, "rx", times = c(60, 100)) # difference in the probability of no tumor
 #' }
 #' @export
 turboglmm <- function(formula, data = NULL, family = stats::gaussian(), ziformula = NULL, dispformula = ~ 1,

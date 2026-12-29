@@ -56,3 +56,17 @@ test_that("with few clusters only the means of the treatment are added, or none 
     expect_output(print(a), "could not be estimated"); h <- turboglmm(c ~ trt + x + z + other + m + (1 | id), transform(s, m = ave(trt, id)), poisson); expect_equal(a$estimate, average_effects(h, "trt", balancing_weights = rep(1, nrow(s)), se = "robust", cluster_means = FALSE)$estimate, tolerance = 1e-4)
     s <- droplevels(wd[as.integer(wd$id) <= 2, ]); f <- turboglmm(c ~ trt + x + (1 | id), s, poisson); expect_warning(average_effects(f, "trt", balancing_weights = rep(1, nrow(s)), se = "robust"), "could not be added")
 })
+
+test_that("a formula gives the inverse probability weights of a logistic regression", {
+    f <- turboglmm(y ~ trt + x + (1 | id), wd, binomial); a <- average_effects(f, "trt", balancing_weights = ~ x); b <- average_effects(f, "trt", balancing_weights = ipw)
+    expect_equal(a$estimate, b$estimate, tolerance = 1e-6); expect_equal(a$std.error, b$std.error, tolerance = 1e-5); expect_equal(average_effects(f, "trt", balancing_weights = trt ~ x)$estimate, a$estimate)
+    expect_output(print(a), "logistic regression of trt on x"); expect_output(print(a), "computed again")
+    # whole clusters: one row for each cluster, and cluster means of covariates that vary within clusters
+    d <- wd; d$arm <- factor(c("old", "new")[1 + as.integer(d$id) %% 2], c("old", "new")); d$size <- ave(d$x, d$id, FUN = length); h <- turboglmm(y ~ arm + (1 | id), d, binomial)
+    by_cluster <- function(d) { c1 <- d[!duplicated(d$id), ]; c1$m <- tapply(d$x, droplevels(d$id), mean); p <- fitted(glm(arm == "new" ~ size + m, binomial, c1)); w <- ifelse(c1$arm == "new", 1 / p, 1 / (1 - p)); w[match(d$id, c1$id)] }
+    a <- average_effects(h, "arm", balancing_weights = ~ size + x); b <- average_effects(h, "arm", balancing_weights = by_cluster); expect_equal(a$estimate, b$estimate, tolerance = 1e-6); expect_equal(a$std.error, b$std.error, tolerance = 1e-5)
+    expect_output(print(a), "one row for\\s+each cluster")
+    expect_error(average_effects(f, "trt", balancing_weights = ~ x, average_weights = wd$trt), "all subjects"); expect_error(average_effects(f, "trt", balancing_weights = ~ trt + x), "not the treatment"); expect_error(average_effects(f, "trt", balancing_weights = z ~ x), "left side")
+    d$three <- rep(1:3, length.out = wn); expect_error(average_effects(turboglmm(y ~ factor(three) + three + (1 | id), d, binomial), "three", balancing_weights = ~ x), "two values")
+    d$copy <- d$trt + rnorm(wn, sd = 1e-3); expect_error(average_effects(turboglmm(y ~ trt + (1 | id), d, binomial), "trt", balancing_weights = ~ copy), "almost perfectly")
+})

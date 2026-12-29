@@ -248,7 +248,7 @@ quantile_residuals <- function(object, i) {
 #' @param type `"response"` for the mean of the response (including zero inflation) or, for
 #'   ordinal models, category probabilities; `"link"` for the linear predictor;
 #'   `"conditional"` for the mean without zero inflation; `"zprob"` for the
-#'   zero-inflation probability; `"disp"` for the dispersion parameter.
+#'   zero-inflation probability; `"disp"` for the dispersion parameter. For Cox models, the types are `"link"` (the default), `"survival"`, and `"events"`; see the section on Cox models.
 #' @param re.form `NULL` to include all random effects, `NA` or `~ 0` for none.
 #' @param se.fit If `TRUE`, standard errors are also returned, for the types `"link"`, `"response"`, and `"conditional"`. They are computed by
 #'   the delta method and account for the uncertainty of the fixed effects and, when random effects are included, of the random
@@ -263,8 +263,20 @@ quantile_residuals <- function(object, i) {
 #' @param level Level of the intervals.
 #' @param weights For prediction intervals, the prior weights of the new observations, as in [turboglmm()]. For a binomial response these are the
 #'   numbers of trials. The default is 1 for `newdata` and otherwise the weights used in the fit.
+#' @param times For Cox models, the times at which to compute survival probabilities or numbers of events.
 #' @param ... Not used.
-#' @return A vector or matrix, or a list with components `fit` and `se.fit`. With `interval`, `fit` is a matrix with the columns `fit`, `lwr`, and `upr`.
+#' @return A vector or matrix, or a list with components `fit` and `se.fit`. With `interval`, `fit` is a matrix with the columns `fit`, `lwr`, and `upr`. For Cox models and
+#'   several `times`, there is one column for each time, and with `interval`, `fit` is a data frame with one row for each row of the data and time.
+#' @section Cox models:
+#' The type `"link"` is the logarithm of the hazard ratio relative to a person whose covariates and random effects are zero. The covariates are not centered, in contrast to `predict()` for
+#' `survival::coxph()` models. The type `"survival"` is the probability that no event occurs up to each of the `times`, for a person whose covariates remain at the values in the row. The type `"events"` is
+#' the expected number of recurrent events up to each time, and it requires that some persons in the data have several events.
+#'
+#' By default, the predictions refer to a person in one of the observed groups. With `marginal = TRUE`, they are averaged over the random effects and refer to a person in a new group. The survival
+#' probability of a person whose random effects are zero, `re.form = NA`, is usually not equal to this average.
+#'
+#' The standard errors include the uncertainty of the baseline hazard, of the coefficients and variances, and of the predicted random effects. Without random effects, they
+#' equal those of `survival::survfit()`. Predictions for times after the longest follow-up are missing, because the data contain no information about them.
 #' @section Prediction intervals:
 #' A prediction interval contains a future observation with probability `level`. By default the observation belongs to a group in the data, whose random effects are predicted.
 #' With `marginal = TRUE` it belongs to a new group, and the interval also contains the variation between groups. In a meta-analysis, for example, this is the
@@ -289,21 +301,24 @@ quantile_residuals <- function(object, i) {
 #' predict(fit, new, interval = "prediction")                  # one more student in each school
 #' predict(fit, new, interval = "prediction", marginal = TRUE) # a student in a new school
 #' @export
-predict.turboglmm <- function(object, newdata = NULL, type = c("response", "link", "conditional", "zprob", "disp"),
-                             re.form = NULL, se.fit = FALSE, allow.new.levels = FALSE, marginal = FALSE, interval = c("none", "confidence", "prediction"), level = 0.95, weights = NULL, ...) {
-    type <- match.arg(type); name <- object$family$family; extra <- setdiff(names(list(...)), "design")
-    interval <- match.arg(interval); future <- interval == "prediction"; want_se <- se.fit; if (interval != "none") { check_interval(object, interval, type, level); se.fit <- TRUE }
+predict.turboglmm <- function(object, newdata = NULL, type = c("response", "link", "conditional", "zprob", "disp", "survival", "events"),
+                             re.form = NULL, se.fit = FALSE, allow.new.levels = FALSE, marginal = FALSE, interval = c("none", "confidence", "prediction"), level = 0.95, weights = NULL, times = NULL, ...) {
+    default <- missing(type); type <- match.arg(type); name <- object$family$family; extra <- setdiff(names(list(...)), "design")
+    design <- isTRUE(list(...)$design)
+    if (!is_cox(object) && (!is.null(times) || type %in% c("survival", "events"))) stop("'times' and the types \"survival\" and \"events\" are for Cox models", call. = FALSE)
+    interval <- match.arg(interval); future <- interval == "prediction"; want_se <- se.fit; if (is_cox(object)) { if (!design && !is.null(weights)) stop("'weights' is not available for predictions from Cox models", call. = FALSE) } else if (interval != "none") { check_interval(object, interval, type, level); se.fit <- TRUE }
     if (!is.null(weights) && !future) stop("'weights' is used only with interval = \"prediction\"", call. = FALSE)
     if (length(extra)) warning("arguments that predict() does not have were ignored: ", paste(extra, collapse = ", "), call. = FALSE)
     if (isTRUE(marginal)) {
         if (!is.null(re.form) && !identical(re.form, NA)) stop("with marginal = TRUE the random effects are averaged over; leave out 're.form'", call. = FALSE)
-        if (!type %in% c("response", "conditional")) stop("marginal predictions are available for type \"response\" and \"conditional\"", call. = FALSE)
+        if (!type %in% c("response", "conditional") && !is_cox(object)) stop("marginal predictions are available for type \"response\" and \"conditional\"", call. = FALSE)
         re.form <- NA
     }
     use_re <- is.null(re.form)
     if (!use_re && !(length(re.form) == 1L && is.na(re.form)) && !identical(deparse1(re.form), "~0"))
         stop("'re.form' must be NULL (all random effects) or NA (none)", call. = FALSE)
-    e <- engine_of(object); M <- e$model; offd <- 0 # known part of the dispersion
+    if (is_cox(object) && !design) return(predict_cox(object, newdata, if (default) "link" else type, times, re.form, se.fit, allow.new.levels, isTRUE(marginal), interval, level))
+    e <- if (is_cox(object)) model_of(object) else engine_of(object); M <- e$model; offd <- 0 # known part of the dispersion
     if (future && !use_re && !marginal && any(object$component == "cond" & !object$smooth))
         stop("a prediction interval includes the variation between groups. Use marginal = TRUE for an observation from a new group, or the default 're.form' for the groups in the data", call. = FALSE)
     if (future && !marginal && !is.null(object$spec$correlation)) stop("with correlated residuals, prediction intervals are available only for an observation from a new group, with marginal = TRUE", call. = FALSE)
@@ -338,7 +353,7 @@ predict.turboglmm <- function(object, newdata = NULL, type = c("response", "link
         }
     }
     nr <- nrow(X)
-    if (isTRUE(list(...)$design)) return(list(X = X, off = off, Z = Z, Xd = Xd, Xz = Xz)) # for average_effects()
+    if (design) return(list(X = X, off = off, Z = Z, Xd = Xd, Xz = Xz, lev = lev)) # for average_effects()
     if (marginal) { # smooth terms are part of the mean and are not averaged over
         for (i in which(object$smooth)) off <- off + as.numeric(Z[[i]] %*% object$ranef[[i]][1L, ])
         if (se.fit && any(object$smooth)) stop("standard errors of marginal predictions are not available with smooth terms", call. = FALSE)
@@ -725,7 +740,7 @@ coef.summary.turboglmm <- function(object, ...) if (length(object$coefficients) 
 #' @export
 print.summary.turboglmm <- function(x, digits = max(3L, getOption("digits") - 3L), signif.stars = getOption("show.signif.stars"), correlation = NULL, max.coef = 60L, ...) {
     o <- x$object
-    print_header(o, if (length(o$coefficients) && (length(o$Sigma) || !is.null(o$spec$correlation))) switch(x$ddf, satterthwaite = "t-tests use Satterthwaite's method", "kenward-roger" = "t-tests and standard errors use the method of Kenward and Roger", "between-within" = "t-tests use between-within degrees of freedom (z-tests: ddf = \"asymptotic\")", clusters = if (is.null(o$survey)) "t-tests use cluster-robust standard errors" else "t-tests use design-based standard errors"))
+    print_header(o, if (length(o$coefficients) && (length(o$Sigma) || !is.null(o$spec$correlation))) switch(x$ddf, satterthwaite = "t-tests use Satterthwaite's method", "kenward-roger" = "t-tests and standard errors use the method of Kenward and Roger", "between-within" = if (all(vapply(x$coefficients, function(k) !"df" %in% colnames(k) || !any(is.finite(k[, "df"])), TRUE))) "z-tests, because the covariates vary within groups" else "t-tests use between-within degrees of freedom (z-tests: ddf = \"asymptotic\")", clusters = if (is.null(o$survey)) "t-tests use cluster-robust standard errors" else "t-tests use design-based standard errors"))
     if (!is.null(x$residuals)) { cat("\nScaled residuals:\n"); print(structure(zapsmall(stats::quantile(x$residuals, na.rm = TRUE), digits + 1L), names = c("Min", "1Q", "Median", "3Q", "Max")), digits = digits) }
     print_random(o, digits)
     ttl <- c(cond = if (is_cox(o)) "Fixed effects (log hazard ratios within groups)" else "Fixed effects", zi = "Zero-inflation model (logit scale)", disp = "Dispersion model (log scale)", threshold = if (o$family$family == "ordbeta") "Cutpoints for 0 (lower) and 1 (upper)" else "Thresholds")

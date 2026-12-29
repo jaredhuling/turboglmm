@@ -7,7 +7,7 @@
 \method{predict}{turboglmm}(
   object,
   newdata = NULL,
-  type = c("response", "link", "conditional", "zprob", "disp"),
+  type = c("response", "link", "conditional", "zprob", "disp", "survival", "events"),
   re.form = NULL,
   se.fit = FALSE,
   allow.new.levels = FALSE,
@@ -15,6 +15,7 @@
   interval = c("none", "confidence", "prediction"),
   level = 0.95,
   weights = NULL,
+  times = NULL,
   ...
 )
 }
@@ -26,7 +27,7 @@
 \item{type}{\code{"response"} for the mean of the response (including zero inflation) or, for
 ordinal models, category probabilities; \code{"link"} for the linear predictor;
 \code{"conditional"} for the mean without zero inflation; \code{"zprob"} for the
-zero-inflation probability; \code{"disp"} for the dispersion parameter.}
+zero-inflation probability; \code{"disp"} for the dispersion parameter. For Cox models, the types are \code{"link"} (the default), \code{"survival"}, and \code{"events"}; see the section on Cox models.}
 
 \item{re.form}{\code{NULL} to include all random effects, \code{NA} or \code{~ 0} for none.}
 
@@ -49,14 +50,30 @@ equal for the identity link and differ for nonlinear links. Standard errors incl
 \item{weights}{For prediction intervals, the prior weights of the new observations, as in \code{\link[=turboglmm]{turboglmm()}}. For a binomial response these are the
 numbers of trials. The default is 1 for \code{newdata} and otherwise the weights used in the fit.}
 
+\item{times}{For Cox models, the times at which to compute survival probabilities or numbers of events.}
+
 \item{...}{Not used.}
 }
 \value{
-A vector or matrix, or a list with components \code{fit} and \code{se.fit}. With \code{interval}, \code{fit} is a matrix with the columns \code{fit}, \code{lwr}, and \code{upr}.
+A vector or matrix, or a list with components \code{fit} and \code{se.fit}. With \code{interval}, \code{fit} is a matrix with the columns \code{fit}, \code{lwr}, and \code{upr}. For Cox models and
+several \code{times}, there is one column for each time, and with \code{interval}, \code{fit} is a data frame with one row for each row of the data and time.
 }
 \description{
 Predictions from a mixed model
 }
+\section{Cox models}{
+
+The type \code{"link"} is the logarithm of the hazard ratio relative to a person whose covariates and random effects are zero. The covariates are not centered, in contrast to \code{predict()} for
+\code{survival::coxph()} models. The type \code{"survival"} is the probability that no event occurs up to each of the \code{times}, for a person whose covariates remain at the values in the row. The type \code{"events"} is
+the expected number of recurrent events up to each time, and it requires that some persons in the data have several events.
+
+By default, the predictions refer to a person in one of the observed groups. With \code{marginal = TRUE}, they are averaged over the random effects and refer to a person in a new group. The survival
+probability of a person whose random effects are zero, \code{re.form = NA}, is usually not equal to this average.
+
+The standard errors include the uncertainty of the baseline hazard, of the coefficients and variances, and of the predicted random effects. Without random effects, they
+equal those of \code{survival::survfit()}. Predictions for times after the longest follow-up are missing, because the data contain no information about them.
+}
+
 \section{Prediction intervals}{
 
 A prediction interval contains a future observation with probability \code{level}. By default the observation belongs to a group in the data, whose random effects are predicted.

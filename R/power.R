@@ -392,6 +392,7 @@ summarize_studies <- function(r, alpha) {
 #' @param object A plan from [plan_study()].
 #' @param groups,per_group,icc Values that replace those of the plan. With several values, the power is computed for each combination, and `plot()` draws the power curves. These arguments are not available for plans with `data`, apart from `icc`.
 #'   For groups of unequal size, `per_group` in this function multiplies the sizes in the plan so that they have this mean.
+#' @param ddf Degrees of freedom of the test, if they should differ from those in the plan. Several values are compared on the same simulated studies.
 #' @param find Quantity to search for: `"effect"`, `"groups"`, `"per_group"`, or `"icc"`.
 #' @param target Power to reach.
 #' @param width Instead of `target`, the median width of the confidence interval to reach.
@@ -424,7 +425,7 @@ power.turboglmm <- function(object, ...) if (is_cox(object)) no_cox("power()") e
 
 #' @rdname power
 #' @export
-power.turboglmm_plan <- function(object, groups = NULL, per_group = NULL, icc = NULL, find = NULL, target = 0.8, width = NULL, direction = c("stated", "decrease", "increase", "both"),
+power.turboglmm_plan <- function(object, groups = NULL, per_group = NULL, icc = NULL, ddf = NULL, find = NULL, target = 0.8, width = NULL, direction = c("stated", "decrease", "increase", "both"),
                                  alpha = 0.05, nsim = 1000L, null = TRUE, cores = 1L, seed = NULL, ...) {
     if (length(list(...))) stop("unused argument: ", paste(names(list(...)), collapse = ", "), call. = FALSE)
     plan <- object; direction <- match.arg(direction); inside <- function(x) is.numeric(x) && length(x) == 1L && isTRUE(x > 0 && x < 1)
@@ -437,9 +438,10 @@ power.turboglmm_plan <- function(object, groups = NULL, per_group = NULL, icc = 
     if (!is.null(groups)) check_size(groups, 2, "'groups' must contain whole numbers of at least 2", FALSE)
     if (!is.null(per_group)) check_size(per_group, 1, "'per_group' must contain whole numbers of at least 1", FALSE)
     if (!is.null(icc) && (!is.numeric(icc) || anyNA(icc) || any(icc < 0 | icc >= 1))) stop("'icc' must contain numbers from 0 to 1", call. = FALSE)
+    if (!is.null(ddf)) { ddf <- match.arg(ddf, ddf_choices, several.ok = TRUE); if (length(ddf) == 1L) { plan$ddf <- ddf; ddf <- NULL } }
     if (!is.null(find)) {
         find <- match.arg(find, c("effect", "groups", "per_group", "icc"))
-        if (max(length(groups), length(per_group), length(icc)) > 1L) stop("with 'find', the other quantities must have single values", call. = FALSE)
+        if (max(length(groups), length(per_group), length(icc), length(ddf)) > 1L) stop("with 'find', the other quantities must have single values", call. = FALSE)
         if (!is.null(get(if (find == "effect") "find" else find)) && find != "effect") stop(sprintf("'%s' is the quantity to find; leave out its value", find), call. = FALSE)
         plan <- set_design(plan, groups, per_group, icc)
         dirs <- if (find != "effect" || direction == "stated") "stated" else if (direction == "both") c("decrease", "increase") else direction
@@ -449,9 +451,9 @@ power.turboglmm_plan <- function(object, groups = NULL, per_group = NULL, icc = 
     }
     grid <- expand.grid(per_group = if (is.null(per_group)) NA else per_group, icc = if (is.null(icc)) NA else icc, groups = if (is.null(groups)) NA else groups, KEEP.OUT.ATTRS = FALSE)
     if (length(plan$means) == 1L) stop("the plan needs the mean with treatment; with one mean, only find = \"effect\" is available", call. = FALSE)
-    rows <- lapply(seq_len(nrow(grid)), function(i) { v <- function(k) if (is.na(grid[[k]][i])) NULL else grid[[k]][i]
-        p <- set_design(plan, v("groups"), v("per_group"), v("icc")); design_row(p, realize(p), alpha, nsim, null, cores, seed + 10L * i) })
-    structure(do.call(rbind, rows), plan = plan, alpha = alpha, nsim = nsim, seed = seed, null = null, varied = c("groups", "per_group", "icc")[c(length(groups), length(per_group), length(icc)) > 1L], class = c("turboglmm_power", "data.frame"))
+    rows <- lapply(if (is.null(ddf)) plan$ddf else ddf, function(m) { plan$ddf <- m; r <- lapply(seq_len(nrow(grid)), function(i) { v <- function(k) if (is.na(grid[[k]][i])) NULL else grid[[k]][i]
+        p <- set_design(plan, v("groups"), v("per_group"), v("icc")); design_row(p, realize(p), alpha, nsim, null, cores, seed + 10L * i) }); r <- do.call(rbind, r); if (length(ddf)) cbind(ddf = m, r) else r })
+    structure(do.call(rbind, rows), plan = plan, alpha = alpha, nsim = nsim, seed = seed, null = null, varied = c("groups", "per_group", "icc", "ddf")[c(length(groups), length(per_group), length(icc), length(ddf)) > 1L], class = c("turboglmm_power", "data.frame"))
 }
 
 set_design <- function(plan, groups = NULL, per_group = NULL, icc = NULL) {
@@ -626,6 +628,7 @@ print.turboglmm_power <- function(x, digits = 3L, ...) {
         if (!is.null(x) && nrow(as.data.frame(x))) cat("\nNew simulations at ", if (nrow(x) > 1L) "these values" else "this value", ":\n", sep = "") else { return(invisible(x)) }
     } else cat("\n")
     d <- as.data.frame(x); class(d) <- "data.frame"; ci <- function(a, b) sprintf("%.2f to %.2f", a, b); out <- data.frame(groups = d$groups, per_group = f(d$per_group), check.names = FALSE)
+    if (!is.null(d$ddf)) out <- cbind(ddf = d$ddf, out)
     if (identical(find, "icc") || "icc" %in% attr(x, "varied")) out$icc <- f(d$icc)
     if (identical(find, "effect") && !is.null(d$mean.1)) out$treated <- f(d$mean.1)
     out$power <- sprintf("%.3f", d$power); out[["95% interval"]] <- ci(d$conf.low, d$conf.high)

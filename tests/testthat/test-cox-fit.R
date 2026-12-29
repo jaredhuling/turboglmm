@@ -69,7 +69,7 @@ test_that("models and data that are not supported are explained", {
 })
 test_that("functions without a method for Cox models stop with a message", {
     d <- clustered(7110, 12, 5); f <- turboglmm(Surv(time, status) ~ x + trt + (1 | g), d); expect_type(coef(f), "list"); expect_s3_class(VarCorr(f), "VarCorr.turboglmm"); expect_equal(dim(confint(f)), c(2L, 2L)); expect_equal(ncol(model.matrix(f)), 2L)
-    calls <- expression(predict(f), predict(f, d), residuals(f), residuals(f, "quantile"), fitted(f), simulate(f), plot(f), plot_groups(f, "x"), average_effects(f, "trt"), average_predictions(f, "trt"), check_laplace(f), correct_laplace(f), influence(f), hatvalues(f), cluster_robust(f), bootstrap(f, nsim = 2), confint(f, method = "profile"), confint(f, method = "boot", nsim = 2),
+    calls <- expression(predict(f, type = "response"), residuals(f), residuals(f, "quantile"), fitted(f), simulate(f), plot(f), plot_groups(f, "x"), average_effects(f, "trt", times = 1, balancing_weights = rep(1, 60)), check_laplace(f), correct_laplace(f), influence(f), hatvalues(f), cluster_robust(f), bootstrap(f, nsim = 2), confint(f, method = "profile"), confint(f, method = "boot", nsim = 2),
         test_effects(f, "x", method = "lr"), test_effects(f, "x", method = "score"), test_effects(f, "x", method = "flip"), test_effects(f, "x", method = "bootstrap", nsim = 2), test_random(f), refit_response(f, d$time), smooth_terms(f), latent_factors(f), residual_correlation(f), power(f, nsim = 2))
     for (e in as.list(calls)) { m <- tryCatch({ eval(e); "no error" }, error = conditionMessage); expect_match(m, "Cox models", info = deparse1(e)) }
 })

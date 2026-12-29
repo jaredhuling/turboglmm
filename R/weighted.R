@@ -14,6 +14,7 @@ weighted_table <- function(object, variable, values, compare, by, weights, targe
     if (any(!as.character(values) %in% as.character(x))) stop("each of 'values' must occur in the data when balancing weights are used", call. = FALSE)
     cl <- cluster_ids(object, cluster); id <- as.integer(cl$f); m <- cl$m; g <- if (is.null(by)) factor(rep("all", n)) else droplevels(as.factor(full[[by]]))
     if (length(g) != n || anyNA(g)) stop("'by' must be the name of a variable in the data without missing values", call. = FALSE)
+    if (inherits(weights, "formula")) { full[[".cluster"]] <- id; made <- weights_from_formula(weights, variable, values, target); weights <- made$rule; described <- made$text(full) } else described <- NULL
     rule <- if (is.function(weights)) weights; w <- read_weights(if (is.null(rule)) weights else rule(full), object, x, values, target)
     if (over == "clusters") { k <- tabulate(id, m)[id]; share <- function(v) v / k } else share <- identity
     if (!isTRUE(cluster_means) && !isFALSE(cluster_means)) stop("'cluster_means' must be TRUE or FALSE", call. = FALSE)
@@ -58,7 +59,7 @@ weighted_table <- function(object, variable, values, compare, by, weights, targe
     out$model.only <- back(target_of(e$model))
     ess <- vapply(values, function(v) { u <- w$weights[as.character(x) == as.character(v)]; sum(u)^2 / sum(u^2) }, 0); obs <- vapply(values, function(v) sum(as.character(x) == as.character(v)), 0)
     ecl <- vapply(values, function(v) { u <- rowsum(share(w$weights) * (as.character(x) == as.character(v)), id)[, 1L]; sum(u)^2 / sum(u^2) }, 0)
-    structure(out, compare = compare, marginal = TRUE, level = level, slope = FALSE, variable = variable, weighted = list(se = se, again = !is.null(rule), clusters = m, label = cl$label, over = over, effective = data.frame(value = lab, observations = obs, effective = ess, effective.clusters = ecl), estimand = w$estimand, means = added$names, reduced = isTRUE(added$reduced)),
+    structure(out, compare = compare, marginal = TRUE, level = level, slope = FALSE, variable = variable, weighted = list(se = se, again = !is.null(rule), clusters = m, label = cl$label, over = over, effective = data.frame(value = lab, observations = obs, effective = ess, effective.clusters = ecl), estimand = w$estimand, source = described, means = added$names, reduced = isTRUE(added$reduced)),
               class = c("turboglmm_average", "data.frame"))
 }
 
@@ -105,9 +106,28 @@ read_weights <- function(w, object, x, values, target) {
         if (estimand == "ATC" && is.null(w$focal)) target <- as.numeric(a == as.character(values[1L]))
         target <- rows(target, "'average_weights'") * s; w <- rows(w$weights, "'balancing_weights'") * s
     }
-    if (!is.numeric(w)) stop("'balancing_weights' must be a numeric vector, a function of the data, or a weightit object", call. = FALSE)
+    if (!is.numeric(w)) stop("'balancing_weights' must be a formula with the covariates, a numeric vector, a function of the data, or a weightit object", call. = FALSE)
     w <- rows(w, "'balancing_weights'"); target <- if (is.null(target)) rep(1, n) else rows(target, "'average_weights'"); if (sum(target) <= 0) stop("'average_weights' are all zero", call. = FALSE)
     list(weights = w, target = target, estimand = estimand)
+}
+
+# Inverse probability weights from a formula for the covariates of the treatment. `rule` computes them from the data, whose column .cluster identifies the
+# clusters. If whole clusters are treated, the logistic regression has one row for each cluster, with the cluster means of the columns of the design matrix.
+weights_from_formula <- function(formula, variable, values, target) {
+    if (length(values) != 2L) stop("a formula for 'balancing_weights' needs a treatment with two values; for ", length(values), " values, a weightit object can be used", call. = FALSE)
+    if (!is.null(target)) stop("a formula for 'balancing_weights' defines weights for the average effect in all subjects and cannot be combined with 'average_weights'; for another population, a weightit object can be used, for example with estimand = \"ATT\"", call. = FALSE)
+    if (length(formula) == 3L) { if (!identical(all.vars(formula[[2L]]), variable)) stop("the left side of the formula for 'balancing_weights' must be the treatment, '", variable, "'", call. = FALSE); formula <- formula[-2L] }
+    if (variable %in% all.vars(formula)) stop("the formula for 'balancing_weights' must contain the covariates and not the treatment", call. = FALSE)
+    shown <- deparse1(formula[[2L]]); whole <- function(a, id) all(a == a[match(id, id)])
+    rule <- function(d) {
+        a <- as.numeric(as.character(d[[variable]]) == as.character(values[2L])); id <- match(d$.cluster, unique(d$.cluster)); X <- stats::model.matrix(formula, stats::model.frame(formula, d, na.action = stats::na.pass))
+        if (anyNA(X)) stop("the covariates in the formula for 'balancing_weights' have missing values in rows that were used in the fit", call. = FALSE)
+        all_units <- whole(a, id); y <- a; if (all_units) { X <- rowsum(X, id) / tabulate(id); y <- a[match(seq_len(nrow(X)), id)] }
+        g <- suppressWarnings(stats::glm.fit(X, y, family = stats::binomial())); p <- g$fitted.values
+        if (!g$converged || any(p < 1e-6 | p > 1 - 1e-6)) stop("the covariates in the formula for 'balancing_weights' predict the treatment of some ", if (all_units) "clusters" else "subjects", " almost perfectly, so the treatment groups cannot be compared with inverse probability weights", call. = FALSE)
+        w <- ifelse(y == 1, 1 / p, 1 / (1 - p)); if (all_units) w[id] else w
+    }
+    list(rule = rule, text = function(d) sprintf("logistic regression of %s on %s%s", variable, shown, if (whole(as.character(d[[variable]]), d$.cluster)) ", with one row for each cluster" else ""))
 }
 
 # Influence of each cluster (rows) on the reported parameters and theta, in the order of

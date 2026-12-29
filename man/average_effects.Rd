@@ -22,6 +22,8 @@ average_effects(
   cluster = NULL,
   cores = 1L,
   cluster_means = TRUE,
+  times = NULL,
+  type = c("survival", "events"),
   ...
 )
 
@@ -40,6 +42,8 @@ average_predictions(
   cluster = NULL,
   cores = 1L,
   cluster_means = TRUE,
+  times = NULL,
+  type = c("survival", "events"),
   ...
 )
 
@@ -58,8 +62,9 @@ average_predictions(
 
 \item{newdata}{Data frame over which to average; the default is the data of the fit.}
 
-\item{balancing_weights}{Optional weights that balance the covariates between treatment groups, for a treatment that was not randomized: a numeric vector with
-one value for each row, a \code{weightit} object from the WeightIt package, or a function that computes either from a data frame.
+\item{balancing_weights}{Optional weights that balance the covariates between treatment groups, for a treatment that was not randomized. A formula with the
+covariates, such as \code{~ age + severity}, requests inverse probability weights from a logistic regression of the treatment. Other weights can be supplied as a \code{weightit} object from the WeightIt package,
+as a numeric vector with one value for each row, or as a function that computes either from a data frame.
 See the section on balancing weights.}
 
 \item{average_weights}{Optional weights that define the population over which to average, one for each row. For a model from \code{\link[=svyglmm]{svyglmm()}}, the default is the
@@ -81,6 +86,10 @@ a formula that is valid for many clusters. The default is the jackknife with few
 
 \item{cluster_means}{With \code{balancing_weights}, whether to add the cluster means of the treatment and of the covariates to the model if the treatment varies within
 clusters. The clusters are those of \code{cluster}. See the section on balancing weights.}
+
+\item{times}{For Cox models, the times at which to compare survival probabilities or numbers of events.}
+
+\item{type}{For Cox models, \code{"survival"} for the probability of no event up to each time, or \code{"events"} for the expected number of recurrent events.}
 
 \item{...}{Not used.}
 
@@ -118,7 +127,8 @@ account for this. The function therefore refits the model with the cluster means
 If there are too few clusters for all of these terms, only the means of the treatment are added. Both columns of estimates then refer to the extended model.
 The balancing weights are used as supplied. If the model may omit a term that matters, such as the square of a covariate, the bias is smaller when the calculation
 of the weights includes the cluster means as well. The means are less effective in clusters with only a few subjects, because they are then imprecise.
-\item \emph{Treatment of whole clusters.} Compute the weights from a data set with one row for each cluster. Confounding by unmeasured characteristics of the cluster cannot be addressed.
+\item \emph{Treatment of whole clusters.} The probability of treatment must be estimated from one row for each cluster. A formula does this automatically and uses the cluster means of covariates that vary
+within clusters. Weights from other sources should be computed in the same way. Confounding by unmeasured characteristics of the cluster cannot be addressed.
 \item \emph{Randomized treatment.} Weights are not needed.
 }
 
@@ -126,7 +136,9 @@ The weights and the population must agree. Weights for the average effect in all
 \code{average_weights} to 1 for treated and 0 for other subjects. With a \code{weightit} object this is done according to its estimand, and its sampling weights
 (\code{s.weights}), if there are any, multiply both the balancing weights and the weights that define the population.
 
-If \code{balancing_weights} is a function, the jackknife computes the weights again without each cluster, which accounts for the fact that they were estimated. The method requires that
+A formula gives weights for the average effect in all subjects, for a treatment with two values. Its variables can be any variables in the data of the fit.
+
+If \code{balancing_weights} is a formula or a function, the jackknife computes the weights again without each cluster, which accounts for the fact that they were estimated. The method requires that
 all confounders were measured, that each subject could have received either treatment, and that the treatment of one subject does not affect others.
 }
 
@@ -134,6 +146,21 @@ all confounders were measured, that each subject could have received either trea
 
 When the treatment was randomized, or when the model contains all confounders and is correct, a difference has a causal interpretation as an average
 treatment effect for the distribution of covariates in \code{newdata}. The standard errors regard this distribution as fixed.
+}
+
+\section{Cox models}{
+
+For a Cox model, the averages are survival probabilities at the given \code{times}, or expected numbers of events for \code{type = "events"}. A hazard ratio compares two persons of the same group,
+and the ratio of the hazards in the whole population changes over time even if this hazard ratio is constant. The difference between two average survival probabilities is the change in the proportion of persons
+without an event up to the given time if the variable were changed for all persons. For recurrent events and a random intercept, the ratio of the expected numbers of events equals the hazard ratio at each time.
+
+Each person counts once. If a person has several rows, the covariates in the first row are used and held constant, and a message states which covariates change over time. The standard errors
+include the uncertainty of the baseline hazard. The survival probabilities refer to a setting without competing events, such as death from another cause, if these are treated as censored.
+
+\code{plot()} shows the averages as curves if there are more than two times.
+}
+
+\section{Standard errors and intervals}{
 
 Standard errors are computed by the delta method and include the uncertainty of the variance parameters. After \code{\link[=cluster_robust]{cluster_robust()}} they are cluster-robust.
 Intervals use a t distribution with the degrees of freedom of the coefficients of the variable. They are computed on the log scale for ratios. For average predictions,
@@ -151,6 +178,21 @@ average_effects(fit, "treated")
 average_effects(fit, "treated", compare = "ratio")
 average_effects(fit, "age")
 plot(average_predictions(fit, "age", values = seq(30, 70, 10)))
+
+# a treatment that older patients received more often
+d$drug <- rbinom(400, 1, plogis(0.04 * (d$age - 50)))
+observed <- turboglmm(y ~ drug + age + (1 | clinic), d, binomial)
+average_effects(observed, "drug", balancing_weights = ~ age)
+
+# recurrent infections: probability of no infection, and ratio of the numbers of infections
+if (requireNamespace("survival", quietly = TRUE)) {
+  cgd <- survival::cgd
+  infection <- turboglmm(survival::Surv(tstart, tstop, status) ~ treat + age + (1 | id),
+                         data = cgd, id = id)
+  average_effects(infection, "treat", times = c(100, 300))
+  average_effects(infection, "treat", times = 300, type = "events", compare = "ratio")
+  plot(average_predictions(infection, "treat", times = seq(0, 360, 10)))
+}
 }
 \seealso{
 \code{\link[=test_effects]{test_effects()}} for tests of terms and contrasts, \code{\link[=predict.turboglmm]{predict.turboglmm()}} for predictions for single observations.

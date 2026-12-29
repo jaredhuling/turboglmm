@@ -41,7 +41,7 @@ NULL
 #' @importFrom stats influence
 #' @export
 influence.turboglmm <- function(model, group = NULL, cores = 1L, ...) {
-    no_survey(model, "influence()")
+    no_survey(model, "influence()"); if (is_cox(model)) no_cox("influence()")
     if (isTRUE(model$corrected)) stop("influence() is not available after correct_laplace()", call. = FALSE)
     b <- model$coefficients; b <- b[!is.na(b)]; if (!length(b)) stop("the model has no fixed effects", call. = FALSE)
     g <- cluster_ids(model, group, independent = FALSE); id <- as.integer(g$f); m <- g$m

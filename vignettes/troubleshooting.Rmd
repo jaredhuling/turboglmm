@@ -58,7 +58,7 @@ d <- data.frame(id = factor(rep(1:30, each = 8)), x = rnorm(240), rare = 0)
 d$y <- rbinom(240, 1, plogis(-0.5 + 0.5 * d$x + rnorm(30, sd = 0.7)[d$id]))
 d$rare[which(d$y == 1)[1:5]] <- 1
 separated <- turboglmm(y ~ x + rare + (1 | id), d, binomial)
-summary(separated)$coefficients$cond
+coef(summary(separated))
 ```
 
 The likelihood increases without limit as the coefficient of `rare` increases, so that a maximum likelihood estimate does not exist. The penalty that turboglmm applies in this case keeps the estimate finite and has little influence on the other coefficients. The Wald test for `rare` is not reliable, because the standard error is large for the same reason that the estimate is. A likelihood ratio test remains valid.
@@ -85,8 +85,8 @@ The negative binomial distribution has an additional parameter for this variatio
 ```{r}
 negative_binomial <- update(poisson_fit, family = nbinom2())
 AIC(poisson_fit, negative_binomial)
-rbind(poisson = summary(poisson_fit)$coefficients$cond["x", 1:2],
-      "negative binomial" = summary(negative_binomial)$coefficients$cond["x", 1:2])
+coef(summary(poisson_fit))
+coef(summary(negative_binomial))
 ```
 
 The standard error from the negative binomial model is `r sprintf("%.1f", summary(negative_binomial)$coefficients$cond["x", 2] / summary(poisson_fit)$coefficients$cond["x", 2])` times as large as that from the Poisson model. A confidence interval from the Poisson model would thus be much too short. For binomial counts, `betabinomial()` has the same purpose. Overdispersion can also result from a missing covariate or a missing random effect, which should be considered first.
@@ -116,7 +116,7 @@ round(coef(summary(own_effect)), 4)
 
 The standard error is now larger, and it describes how precisely the average effect over clinics is known. If the random slope cannot be estimated, `test_effects(same_effect, "letter", method = "flip")` provides a test that does not need the assumption of a constant effect, although it cannot yield a p-value below 0.05 with fewer than 6 groups.
 
-Two further conditions are reported in the same row. Overdispersion also makes the p-values of covariates within groups too small, and the [previous section](#overdispersion) describes its treatment. With 12 or fewer groups, a note lists the effects that the model assumes to be constant. It does not state that a p-value is wrong. It appears because so few groups rarely show whether an effect varies, so that the decision about a random slope has to be based on knowledge about the subject.
+Two further conditions are reported in the same row. Overdispersion also makes the p-values of covariates within groups too small, and the [previous section](#overdispersion) describes its treatment. With 12 or fewer groups, a note lists the effects that the model assumes to be constant. The note appears for each such model, even if the p-values are correct. With so few groups, the data rarely show whether an effect varies, and the decision about a random slope has to be based on knowledge about the subject.
 
 A message usually indicates a real problem, but its absence is no proof that a p-value is accurate. In [simulations](accuracy.html#messages) in which the omitted variation led to error rates above 10%, the message appeared in 98% of data sets with counts or Gamma responses and more than 12 groups. With binary responses and more than 12 groups it appeared in only 64%, because binary data contain less information about the variation of an effect. It appeared in 1% of data sets if the model was correct. If an effect may plausibly differ between groups, the random slope should be part of the model from the beginning.
 
@@ -140,8 +140,8 @@ With a small number of groups, say fewer than 10, the variance between groups is
 d <- data.frame(school = factor(rep(1:8, each = 15)), program = rep(0:1, each = 60))
 d$passed <- rbinom(120, 1, plogis(0.8 * d$program + rnorm(8, sd = 0.6)[d$school]))
 few <- turboglmm(passed ~ program + (1 | school), d, binomial)
-rbind(wald = test_effects(few, "program")$p.value,
-      bootstrap = test_effects(few, "program", method = "bootstrap", nsim = 499)$p.value)
+test_effects(few, "program")
+test_effects(few, "program", method = "bootstrap", nsim = 499)
 ```
 
 A grouping factor with fewer than 5 levels is often better represented by fixed effects, unless a covariate of interest varies only between its levels. The help page `?test_effects` reports how well the available tests perform with 8 to 40 groups.

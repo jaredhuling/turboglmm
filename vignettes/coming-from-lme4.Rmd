@@ -60,8 +60,8 @@ data(bacteria, package = "MASS")
 model <- y ~ trt + I(week > 2) + (1 | ID)
 old <- lme4::glmer(model, bacteria, binomial)
 new <- turboglmm(model, bacteria, binomial)
-round(cbind(lme4 = coef(summary(old))[, "Estimate"], turboglmm = coef(summary(new))[, "Estimate"]), 3)
-round(cbind(lme4 = coef(summary(old))[, "Pr(>|z|)"], turboglmm = coef(summary(new))[, "Pr(>|t|)"]), 3)
+coef(summary(old))
+coef(summary(new))
 ```
 
 The estimates differ slightly, and the p-value for the drug is `r if (have) sprintf("%.3f", coef(summary(old))["trtdrug", 4])` in one analysis and `r if (have) sprintf("%.3f", coef(summary(new))["trtdrug", 5])` in the other. Two defaults account for these differences.
@@ -72,19 +72,19 @@ The likelihood of this model has no closed form. lme4 and glmmTMB use the Laplac
 
 ```{r}
 laplace <- turboglmm(model, bacteria, binomial, nAGQ = 1)
-round(c(lme4 = unname(attr(lme4::VarCorr(old)$ID, "stddev")), "nAGQ = 1" = exp(laplace$varpar[[1]]),
-        default = exp(new$varpar[[1]])), 3)
+lme4::VarCorr(old)
+VarCorr(laplace)
+VarCorr(new)
 ```
 
 The estimated standard deviation of the children with `nAGQ = 1` is that of lme4, and quadrature yields a larger value. The Laplace approximation tends to underestimate this standard deviation for binary data.
 
 ### Reference distribution of the tests
 
-lme4 and glmmTMB compare the ratio of an estimate to its standard error with a normal distribution. The treatment, however, varies only between children, so the information about its effect depends on the 50 children and not on the 220 observations. turboglmm uses a t distribution with degrees of freedom that reflect this.
+lme4 and glmmTMB compare the ratio of an estimate to its standard error with a normal distribution. The treatment, however, varies only between children, so the information about its effect depends on the 50 children and not on the 220 observations. turboglmm uses a t distribution with degrees of freedom that reflect this. The normal distribution is available with `ddf = "asymptotic"`.
 
 ```{r}
-summary(new)$coefficients$cond
-summary(new, ddf = "asymptotic")$coefficients$cond
+coef(summary(new, ddf = "asymptotic"))
 ```
 
 A p-value near 0.05 can thus be on either side of this threshold, and neither value should be regarded as decisive. With several hundred groups the two distributions are nearly identical.
@@ -103,7 +103,7 @@ The following settings yield the results of `glmer()` and `glmmTMB()` up to the 
 
 ```{r}
 same <- turboglmm(model, bacteria, binomial, nAGQ = 1, control = turboglmm_control(separation = "warn"))
-summary(same, ddf = "asymptotic")$coefficients$cond
+coef(summary(same, ddf = "asymptotic"))
 coef(summary(old))
 ```
 

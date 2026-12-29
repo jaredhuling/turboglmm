@@ -21,6 +21,14 @@ cox_log_det_cpp <- function(data, rule, beta, theta, alpha, limit) {
     .Call(`_turboglmm_cox_log_det_cpp`, data, rule, beta, theta, alpha, limit)
 }
 
+cox_solve_cpp <- function(data, rule, beta, theta, alpha, rhs) {
+    .Call(`_turboglmm_cox_solve_cpp`, data, rule, beta, theta, alpha, rhs)
+}
+
+cox_groups_cpp <- function(data, rule, beta, theta, alpha, which) {
+    .Call(`_turboglmm_cox_groups_cpp`, data, rule, beta, theta, alpha, which)
+}
+
 set_threads_cpp <- function(n) {
     .Call(`_turboglmm_set_threads_cpp`, n)
 }

@@ -229,28 +229,27 @@ slopes <- svyglmm(passed ~ income + tutoring + (1 + tutoring | school), oversamp
 #> of this error; see compare_scaling()
 ```
 
-`svyglmm()` predicts the error from the difference between the two variances and gives a warning if it is large. In this situation the weights can be scaled separately for students with and without tutoring, so that the equation holds for each of the two. The function `compare_scaling()` fits the model with each available scale. The column for the population is added here for reference.
+`svyglmm()` predicts the error from the difference between the two variances and gives a warning if it is large. In this situation the weights can be scaled separately for students with and without tutoring, so that the equation holds for each of the two. The function `compare_scaling()` fits the model with each available scale. For comparison, the estimates from the whole population are shown below the table.
 
 
 ``` r
-scales <- compare_scaling(slopes)
-Sigma <- population$Sigma$school
-natural <- c(fixef(population), sqrt(diag(Sigma)), cov2cor(Sigma)[1, 2])
-round(cbind(scales, population = natural), 2)
-#>                                  effective  size by_slope  none unweighted
-#> (Intercept)                           0.54  0.57     0.54  0.76       0.05
-#> income                                0.50  0.55     0.50  0.62       0.51
-#> tutoring                              0.36  0.36     0.43  0.30       0.50
-#> sd((Intercept)|school)                1.18  1.42     0.98  2.32       0.86
-#> sd(tutoring|school)                   0.77  1.09     0.68  2.12       0.64
-#> cor((Intercept),tutoring|school)     -1.00 -0.91    -0.49 -0.88      -0.33
-#>                                  population
-#> (Intercept)                            0.39
-#> income                                 0.49
-#> tutoring                               0.50
-#> sd((Intercept)|school)                 0.71
-#> sd(tutoring|school)                    0.49
-#> cor((Intercept),tutoring|school)       0.03
+compare_scaling(slopes)
+#> Estimates by scale of the weights within clusters (the fit used "effective")
+#> 
+#>                                  effective    size by_slope    none unweighted
+#> (Intercept)                         0.5375  0.5719   0.5436  0.7569    0.05421
+#> income                              0.5014  0.5472   0.5024  0.6204    0.50825
+#> tutoring                            0.3586  0.3645   0.4339  0.2970    0.49568
+#> sd((Intercept)|school)              1.1821  1.4192   0.9835  2.3230    0.85752
+#> sd(tutoring|school)                 0.7709  1.0853   0.6780  2.1242    0.63540
+#> cor((Intercept),tutoring|school)   -1.0000 -0.9077  -0.4935 -0.8793   -0.32843
+fixef(population)
+#> (Intercept)      income    tutoring 
+#>   0.3922939   0.4942181   0.4962154
+VarCorr(population)
+#>  Groups Name        Variance Std.Dev. Corr 
+#>  school (Intercept) 0.5082   0.7129        
+#>         tutoring    0.2446   0.4946    0.03
 ```
 
 

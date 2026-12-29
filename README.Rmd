@@ -7,7 +7,7 @@ options(width = 95)
 
 # turboglmm <img src="man/figures/logo.png" align="right" height="160" alt="The turboglmm logo: a snail whose shell is a turbocharger wheel around the curves of a mixed logistic model" />
 
-*turboglmm* fits generalized linear mixed models in R by maximum likelihood or restricted maximum likelihood (REML). Its formula syntax is that of *lme4*, and it covers the response distributions, zero-inflation models, and dispersion models that are often fitted with *glmmTMB*. It is intended for two situations in which these models can be difficult to use: data sets for which a fit takes minutes or longer, and data sets that lead to convergence warnings or implausible estimates. On crossed designs with 73,000 to 100,000 binary observations, *turboglmm* required 10 to 21 times less computing time than *glmmTMB* and 36 to 150 times less than *lme4*, at the same maximized likelihood.
+*turboglmm* is designed to be a performant package that fits generalized linear mixed models in R with maximum likelihood or restricted maximum likelihood (REML). Its formula syntax is that of *lme4*, and it covers the response distributions, zero-inflation models, and dispersion models that are available in *glmmTMB*. It is intended for two situations in which these models can be difficult to use: data sets for which a fit takes minutes or longer, and data sets that lead to convergence warnings or implausible estimates. On crossed designs with 73,000 to 100,000 binary observations, *turboglmm* required 10 to 21 times less computing time than *glmmTMB* and 36 to 150 times less than *lme4*, at the same maximized likelihood.
 
 The package is under development, and its interface may change.
 
@@ -21,7 +21,7 @@ remotes::install_github("jaredhuling/turboglmm", build_vignettes = TRUE)
 
 ## Example
 
-The `cbpp` data from *lme4* record how many cattle in each of 15 herds contracted a contagious lung disease in four successive periods. We model the number of cases as binomial, with a random intercept for each herd because herds differ in their risk.
+The `cbpp` data from *lme4* record how many cattle in each of 15 herds contracted a contagious lung disease in four successive periods. Here we model the number of cases as binomial, with a random intercept for each herd because herds differ in their risk.
 
 ```{r, message = FALSE}
 library(turboglmm)
@@ -30,7 +30,7 @@ fit <- turboglmm(cbind(incidence, size - incidence) ~ period + (1 | herd), data 
 summary(fit)
 ```
 
-The layout, the estimates, and the standard errors are those of `lme4::glmer()`. The p-values are larger, because *turboglmm* uses a t distribution with between-within degrees of freedom and *lme4* uses a normal distribution, which corresponds to infinite degrees of freedom. The p-values of *lme4* are obtained with `summary(fit, ddf = "asymptotic")`.
+The layout, the estimates, and the standard errors are those of `lme4::glmer()`. The p-values are larger, because *turboglmm* uses a t distribution with between-within degrees of freedom and *lme4* uses a normal distribution. The p-values of *lme4* can be obtained with `summary(fit, ddf = "asymptotic")`.
 
 The coefficients are log odds ratios relative to the first period, and they indicate that the disease became less frequent. A joint test addresses whether incidence differed between periods at all.
 
@@ -38,7 +38,7 @@ The coefficients are log odds ratios relative to the first period, and they indi
 test_effects(fit, "period")
 ```
 
-Log odds ratios do not state how many animals were affected. The following averages do, because they are on the probability scale and refer to a population of herds rather than to a typical herd.
+The model also provides the probability that an animal contracts the disease. The function `average_predictions()` estimates this probability for each period, averaged over the differences in risk between herds, and `average_effects()` compares it with the probability in the first period.
 
 ```{r average}
 risk <- average_predictions(fit, "period")
@@ -83,7 +83,7 @@ The following vignettes provide further guidance.
 | Many correlated coefficients | Reduced-rank covariance matrices such as `rr(0 + species \| site, d = 2)`, for the joint analysis of many species, items, or outcomes, with loadings and scores from `latent_factors()` |
 | Correlated residuals | For Gaussian models, `correlation` with autoregressive, exponential, squared-exponential, Matérn, compound symmetric, Toeplitz, and unstructured correlation, for repeated measures, irregular times, and spatial coordinates |
 | Excess zeros and unequal dispersion | Separate models for the zero-inflation probability (`ziformula`) and the dispersion (`dispformula`), each with fixed and random effects |
-| Times to an event | Cox models for `Surv(time, status)` and `Surv(start, stop, status)` with random intercepts and slopes for one grouping factor, `strata()`, tied times, and weights, estimated by adaptive quadrature. Predictions and nested or crossed random effects are not available yet |
+| Times to an event | Cox models for `Surv(time, status)` and `Surv(start, stop, status)` with random intercepts and slopes for one grouping factor, `strata()`, tied times, and weights, estimated by adaptive quadrature. Survival probabilities, expected numbers of recurrent events, and their averages over a population. Nested or crossed random effects are not available yet |
 | Nonlinear covariate effects | The smooth terms `s()` and `t2()` of *mgcv*, including one random curve for each group, as in `s(x) + s(x, id, bs = "fs")`, with thousands of groups |
 | Estimation | Maximum likelihood or REML, which is the default for Gaussian models, with the Laplace approximation, adaptive Gauss-Hermite quadrature for one grouping factor, or a second-order correction for crossed factors (`correct_laplace()`) |
 | Tests of terms and contrasts | `test_effects()`: Wald tests with small-sample degrees of freedom (Satterthwaite or Kenward-Roger for Gaussian models, between-within for others), likelihood ratio, score, and parametric bootstrap tests, and a sign-flip score test that does not require the variances and correlations to be correct. `check_fit()` and `check_tests()` examine whether the p-values are reliable |

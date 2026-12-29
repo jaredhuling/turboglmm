@@ -15,6 +15,7 @@ power(object, ...)
   groups = NULL,
   per_group = NULL,
   icc = NULL,
+  ddf = NULL,
   find = NULL,
   target = 0.8,
   width = NULL,
@@ -38,6 +39,8 @@ power(object, ...)
 
 \item{groups, per_group, icc}{Values that replace those of the plan. With several values, the power is computed for each combination, and \code{plot()} draws the power curves. These arguments are not available for plans with \code{data}, apart from \code{icc}.
 For groups of unequal size, \code{per_group} in this function multiplies the sizes in the plan so that they have this mean.}
+
+\item{ddf}{Degrees of freedom of the test, if they should differ from those in the plan. Several values are compared on the same simulated studies.}
 
 \item{find}{Quantity to search for: \code{"effect"}, \code{"groups"}, \code{"per_group"}, or \code{"icc"}.}
 

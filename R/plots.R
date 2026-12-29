@@ -166,6 +166,7 @@ plot.turboglmm_smooth <- function(x, ...) {
 #' @param x Result of `average_predictions()` or `average_effects()`.
 #' @export
 plot.turboglmm_average <- function(x, ...) {
+    if (!is.null(attr(x, "type")) && length(unique(x$time)) > 2L) return(plot_over_time(x))
     compare <- attr(x, "compare"); v <- attr(x, "variable"); d <- as.data.frame(x); class(d) <- "data.frame"; means <- compare == "none"
     main <- if (!means) "contrast" else if (!is.null(v)) v else NULL; rest <- setdiff(names(d)[seq_len(match("estimate", names(d)) - 1L)], c(main, "category", "model.only"))
     if (is.null(main) && length(rest)) { main <- rest[1L]; rest <- rest[-1L] } # averages by subgroup only
@@ -186,13 +187,25 @@ plot.turboglmm_average <- function(x, ...) {
     p + (if (flip) ggplot2::coord_flip()) + (if (!means && compare != "difference") ggplot2::scale_y_log10())
 }
 
+# Averages from a Cox model at more than two times: step functions of time with pointwise confidence limits. The estimates are constant between the times
+# in the table only if these include the event times, so that a line is drawn through the values otherwise.
+plot_over_time <- function(x) {
+    compare <- attr(x, "compare"); means <- compare == "none"; v <- if (means) attr(x, "variable") else "contrast"; d <- as.data.frame(x); class(d) <- "data.frame"; rest <- setdiff(names(d)[seq_len(match("estimate", names(d)) - 1L)], c(v, "time"))
+    one <- !means && length(unique(d$contrast)) == 1L; by <- if (!is.null(v) && !one) v else if (length(rest)) rest[1L]; panel <- setdiff(rest, by); if (!is.null(by)) d$by <- factor(d[[by]], unique(d[[by]])); if (length(panel)) d$panel <- factor(d[[panel[1L]]], unique(d[[panel[1L]]]))
+    limits <- ggplot2::aes(ymin = .data$conf.low, ymax = .data$conf.high); p <- ggplot2::ggplot(d, if (is.null(by)) ggplot2::aes(.data$time, .data$estimate) else ggplot2::aes(.data$time, .data$estimate, color = .data$by, fill = .data$by)) +
+        (if (!means) ggplot2::geom_hline(yintercept = if (compare == "difference") 0 else 1, color = "gray60")) + (if (is.null(by)) ggplot2::geom_ribbon(limits, fill = plot_colors[1L], alpha = 0.2) else ggplot2::geom_ribbon(limits, alpha = 0.12, linetype = 0, show.legend = FALSE)) +
+        (if (is.null(by)) ggplot2::geom_line(linewidth = 0.8, color = plot_colors[1L]) else ggplot2::geom_line(linewidth = 0.8)) + (if (!is.null(by)) list(color_scale(by, nlevels(d$by)), ggplot2::scale_fill_manual(values = rep_len(plot_colors, nlevels(d$by)), guide = "none"))) + (if (length(panel)) ggplot2::facet_wrap(~ panel)) +
+        ggplot2::labs(x = "Time", y = paste0(average_label(x), if (one) sprintf("\n(%s)", d$contrast[1L]))) + plot_theme()
+    p + (if (means && attr(x, "type") == "survival") ggplot2::coord_cartesian(ylim = c(0, 1))) + (if (!means && compare != "difference") ggplot2::scale_y_log10())
+}
+
 #' @rdname power
 #' @param x Result of `power()` for several designs.
 #' @param xlab,ylab,ylim Labels and limits of the axes.
 #' @export
 plot.turboglmm_power <- function(x, xlab = NULL, ylab = "Power", ylim = c(0, 1), ...) {
-    v <- attr(x, "varied"); if (!length(v)) stop("a power curve needs power() with several values of 'groups', 'per_group', or 'icc'", call. = FALSE)
-    lab <- c(groups = "Number of groups", per_group = "Observations in each group", icc = "Intraclass correlation"); by <- setdiff(v, v[1L]); if (length(by) > 1L) stop("plot() is available for at most two varying quantities", call. = FALSE)
+    v <- attr(x, "varied"); if (!length(setdiff(v, "ddf"))) stop("a power curve needs power() with several values of 'groups', 'per_group', or 'icc'", call. = FALSE)
+    lab <- c(groups = "Number of groups", per_group = "Observations in each group", icc = "Intraclass correlation", ddf = "Degrees of freedom"); by <- setdiff(v, v[1L]); if (length(by) > 1L) stop("plot() is available for at most two varying quantities", call. = FALSE)
     d <- as.data.frame(x); class(d) <- "data.frame"; d$key <- if (length(by)) factor(d[[by]]) else factor("all"); d$x <- d[[v[1L]]]; k <- nlevels(d$key); title <- if (length(by)) lab[[by]]
     kind <- c("With the effect", "Without the effect"); p <- ggplot2::ggplot(d, ggplot2::aes(.data$x, .data$power, color = .data$key, shape = .data$key)) + ggplot2::geom_hline(yintercept = c(attr(x, "alpha"), 0.8), color = "gray80", linetype = 2) +
         ggplot2::geom_linerange(ggplot2::aes(ymin = .data$conf.low, ymax = .data$conf.high), show.legend = FALSE)

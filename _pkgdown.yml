@@ -60,6 +60,7 @@ reference:
   - test_effects
   - check_tests
   - test_random
+  - test_proportional
   - anova.turboglmm
   - confint.turboglmm
   - cluster_robust

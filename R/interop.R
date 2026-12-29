@@ -28,6 +28,7 @@ get_vcov.turboglmm <- function(model, vcov = NULL, ...) {
 }
 #' @exportS3Method marginaleffects::get_predict
 get_predict.turboglmm <- function(model, newdata = NULL, type = "response", ...) {
+    if (is_cox(model) && !identical(type, "link")) stop("for a Cox model, marginaleffects can be used with type = \"link\", the logarithm of the hazard ratio. Its standard errors would omit the uncertainty of the baseline hazard for other types; use average_predictions() or average_effects() with 'times' for survival probabilities", call. = FALSE)
     dots <- list(...); keep <- intersect(names(dots), c("re.form", "allow.new.levels", "marginal"))
     p <- do.call(predict.turboglmm, c(list(model, newdata, type = if (is.null(type)) "response" else type), dots[keep]))
     out <- if (is.matrix(p)) data.frame(group = rep(colnames(p), each = nrow(p)), estimate = as.numeric(p)) else data.frame(estimate = as.numeric(p))

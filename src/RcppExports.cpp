@@ -93,6 +93,38 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// cox_solve_cpp
+Eigen::MatrixXd cox_solve_cpp(List data, List rule, Eigen::VectorXd beta, Eigen::VectorXd theta, Eigen::VectorXd alpha, Eigen::MatrixXd rhs);
+RcppExport SEXP _turboglmm_cox_solve_cpp(SEXP dataSEXP, SEXP ruleSEXP, SEXP betaSEXP, SEXP thetaSEXP, SEXP alphaSEXP, SEXP rhsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< List >::type data(dataSEXP);
+    Rcpp::traits::input_parameter< List >::type rule(ruleSEXP);
+    Rcpp::traits::input_parameter< Eigen::VectorXd >::type beta(betaSEXP);
+    Rcpp::traits::input_parameter< Eigen::VectorXd >::type theta(thetaSEXP);
+    Rcpp::traits::input_parameter< Eigen::VectorXd >::type alpha(alphaSEXP);
+    Rcpp::traits::input_parameter< Eigen::MatrixXd >::type rhs(rhsSEXP);
+    rcpp_result_gen = Rcpp::wrap(cox_solve_cpp(data, rule, beta, theta, alpha, rhs));
+    return rcpp_result_gen;
+END_RCPP
+}
+// cox_groups_cpp
+List cox_groups_cpp(List data, List rule, Eigen::VectorXd beta, Eigen::VectorXd theta, Eigen::VectorXd alpha, Eigen::VectorXi which);
+RcppExport SEXP _turboglmm_cox_groups_cpp(SEXP dataSEXP, SEXP ruleSEXP, SEXP betaSEXP, SEXP thetaSEXP, SEXP alphaSEXP, SEXP whichSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< List >::type data(dataSEXP);
+    Rcpp::traits::input_parameter< List >::type rule(ruleSEXP);
+    Rcpp::traits::input_parameter< Eigen::VectorXd >::type beta(betaSEXP);
+    Rcpp::traits::input_parameter< Eigen::VectorXd >::type theta(thetaSEXP);
+    Rcpp::traits::input_parameter< Eigen::VectorXd >::type alpha(alphaSEXP);
+    Rcpp::traits::input_parameter< Eigen::VectorXi >::type which(whichSEXP);
+    rcpp_result_gen = Rcpp::wrap(cox_groups_cpp(data, rule, beta, theta, alpha, which));
+    return rcpp_result_gen;
+END_RCPP
+}
 // set_threads_cpp
 int set_threads_cpp(int n);
 RcppExport SEXP _turboglmm_set_threads_cpp(SEXP nSEXP) {
@@ -690,6 +722,8 @@ static const R_CallMethodDef CallEntries[] = {
     {"_turboglmm_cox_moments_cpp", (DL_FUNC) &_turboglmm_cox_moments_cpp, 5},
     {"_turboglmm_cox_restricted_cpp", (DL_FUNC) &_turboglmm_cox_restricted_cpp, 8},
     {"_turboglmm_cox_log_det_cpp", (DL_FUNC) &_turboglmm_cox_log_det_cpp, 6},
+    {"_turboglmm_cox_solve_cpp", (DL_FUNC) &_turboglmm_cox_solve_cpp, 6},
+    {"_turboglmm_cox_groups_cpp", (DL_FUNC) &_turboglmm_cox_groups_cpp, 6},
     {"_turboglmm_set_threads_cpp", (DL_FUNC) &_turboglmm_set_threads_cpp, 1},
     {"_turboglmm_one_thread_cpp", (DL_FUNC) &_turboglmm_one_thread_cpp, 0},
     {"_turboglmm_openmp_info_cpp", (DL_FUNC) &_turboglmm_openmp_info_cpp, 0},

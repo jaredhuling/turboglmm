@@ -66,7 +66,7 @@ replace_vcov <- function(object, R, robust) {
 
 # Clusters of a fit: a factor, its label, and the number of levels.
 cluster_ids <- function(object, cluster, independent = TRUE) {
-    M <- engine_of(object)$model; n <- object$nobs
+    M <- (if (is_cox(object)) model_of(object) else engine_of(object))$model; n <- object$nobs
     if (is.null(cluster)) {
         if (!length(M$terms) && !is.null(M$rescor)) { f <- M$rescor$f; label <- M$rescor$name }
         else if (!length(M$terms)) stop("'cluster' is needed for a model without random effects", call. = FALSE)

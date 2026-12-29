@@ -110,3 +110,10 @@ test_that("mistakes in a plan are reported", {
 test_that("stats::power() still creates link functions", {
     expect_equal(power(0.5)$name, stats::power(0.5)$name); expect_equal(power()$name, "identity"); expect_error(power(iris), "plan_study"); expect_equal(power(lambda = 1 / 3)$linkfun(8), 2)
 })
+
+test_that("tests with different degrees of freedom are compared on the same studies", {
+    p <- trial(means = c(0, 0.5), icc = 0.05, total_sd = 1, groups = 6); r <- power(p, ddf = c("auto", "asymptotic"), nsim = 60, seed = 5)
+    expect_identical(r$ddf, c("auto", "asymptotic")); expect_true(r$power[2] >= r$power[1]); expect_equal(r$power[2], power(p, ddf = "asymptotic", nsim = 60, seed = 5)$power); expect_output(print(r), "asymptotic"); expect_error(plot(r), "several values")
+    expect_s3_class(plot(power(p, groups = c(6, 8), ddf = c("auto", "asymptotic"), nsim = 20, seed = 5)), "ggplot")
+    expect_error(power(p, ddf = c("auto", "asymptotic"), find = "groups", nsim = 60), "single values")
+})
