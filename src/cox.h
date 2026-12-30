@@ -159,7 +159,10 @@ public:
             T.resize(G); R = 0;
             for (Index i = 0; i < G; ++i) {
                 const Eigen::MatrixXd B = scale.matrix().asDiagonal() * group_risk(d.group[i], d.group[i + 1], deviations(i, plain)); Eigen::SelfAdjointEigenSolver<Eigen::MatrixXd> e(B.transpose() * B); const Eigen::VectorXd& v = e.eigenvalues(); Index keep = 0;
-                for (Index s = 0; s < Q; ++s) keep += v[s] > 1e-13; T[i] = B * e.eigenvectors().rightCols(keep); R += keep; if (R > limit && K > limit) return NAN_VALUE();
+                for (Index s = 0; s < Q; ++s) keep += v[s] > 1e-13;
+                T[i] = B * e.eigenvectors().rightCols(keep);
+                R += keep;
+                if (R > limit && K > limit) return NAN_VALUE();
             }
         }
         if (std::min(K, R) > limit) return NAN_VALUE();

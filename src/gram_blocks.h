@@ -153,7 +153,9 @@ bool gram_blocks(double s, bool solve, bool inM, double nu, int what) {
     if (what == 2) {
         const auto below = [&](const Mat& o, const Mat& x) { Mat out(q0, o.cols()); // the part for factor 0
             for (Index j = 0; j < m0; ++j) { const Index rj = rptr[j + 1] - rptr[j]; const Eigen::Map<const Mat> bo(gBo.data() + rptr[j] * K0, rj, K0); Mat y = gBx.middleCols(j * K0, K0).transpose() * x;
-                for (Index r = 0; r < rj; ++r) y.noalias() += bo.row(r).transpose() * o.row(rrow[rptr[j] + r]); out.middleRows(j * K0, K0).noalias() = s * Eigen::Map<const Mat>(gH.data() + j * K0 * K0, K0, K0) * y; }
+                for (Index r = 0; r < rj; ++r) y.noalias() += bo.row(r).transpose() * o.row(rrow[rptr[j] + r]);
+                out.middleRows(j * K0, K0).noalias() = s * Eigen::Map<const Mat>(gH.data() + j * K0 * K0, K0, K0) * y;
+            }
             return out; };
         u.head(q0) = below(vo, w); u.tail(q2) = -vo;
         if (solve && p) { Mat I = Mat::Zero(px, p); I.topRows(p).setIdentity(); KX.resize(q, p); KX.topRows(q0) = below(Mat(-Kx.leftCols(p)), I); KX.bottomRows(q2) = Kx.leftCols(p); Cllt = cl; }

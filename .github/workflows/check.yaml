@@ -30,7 +30,7 @@ jobs:
             {"os": "macos-latest", "r": "release"},
             {"os": "ubuntu-latest", "r": "devel"},
             {"os": "ubuntu-latest", "r": "oldrel-1"},
-            {"os": "ubuntu-22.04", "r": "4.1", "deps": "\"hard\"",
+            {"os": "ubuntu-22.04", "r": "4.1", "deps": "\"hard\"", "extra": "ggplot2@3.5.2",
              "args": "c(\"--no-manual\", \"--ignore-vignettes\")", "build": "c(\"--no-manual\", \"--no-build-vignettes\")"}
           ]') }}
     runs-on: ${{ matrix.config.os }}
@@ -46,11 +46,12 @@ jobs:
           r-version: ${{ matrix.config.r }}
           use-public-rspm: true
       # The job for the oldest supported version of R installs required packages only. It also
-      # checks that the tests skip what needs a suggested package.
+      # checks that the tests skip what needs a suggested package. Only this job
+      # uses ggplot2 3.5.2 because newer versions depend on S7, which requires R >= 4.2.
       - uses: r-lib/actions/setup-r-dependencies@v2
         with:
           dependencies: ${{ matrix.config.deps || '"all"' }}
-          extra-packages: any::rcmdcheck, any::testthat
+          extra-packages: any::rcmdcheck, any::testthat ${{ matrix.config.extra }}
       # Many Macs with R have no Fortran compiler. The package needs none, so the check builds it
       # with R's Fortran libraries replaced by one that does not exist. Linking to them would fail.
       - name: Make the Fortran libraries unavailable

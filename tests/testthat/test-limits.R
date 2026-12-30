@@ -22,7 +22,9 @@ test_that("counts with an identity link are fitted, and the mean stays positive"
     g <- rowsum(dpois(d$y, mu, log = TRUE), d$id); ll <- sum(log(drop(exp(g) %*% (dnorm(u) * (u[2] - u[1])))))
     expect_equal(as.numeric(logLik(a)), ll, tolerance = 1e-4)
     expect_silent(b <- turboglmm(update(f, z ~ .), d, nbinom2("identity"))); expect_lt(max(abs(fixef(b) - c(1.2, 2, -1.6))), 0.5)
-    expect_equal(as.numeric(logLik(lme4::refit(a, d$y))), as.numeric(logLik(a)), tolerance = 1e-7)
+    expect_equal(as.numeric(logLik(refit_response(a, d$y))), as.numeric(logLik(a)), tolerance = 1e-7)
+    if (requireNamespace("lme4", quietly = TRUE))
+        expect_equal(as.numeric(logLik(lme4::refit(a, d$y))), as.numeric(logLik(a)), tolerance = 1e-7)
 })
 
 test_that("a binomial model with a log link is fitted, and probabilities stay below 1", {

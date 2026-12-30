@@ -50,7 +50,13 @@ test_that("formulas without fixed effects keep the response and the intercept", 
     has <- function(f) attr(terms(turboglmm:::parse_formula(f)$fixed), "intercept") == 1L
     expect_false(has(y ~ (1 | g) - 1)); expect_false(has(y ~ (1 | g) + (1 | h) - 1)); expect_false(has(y ~ (1 | g) - 1 + x)); expect_false(has(y ~ (1 | g) + x - 1)); expect_false(has(y ~ 0 + (1 | g))); expect_true(has(y ~ (1 | g) + x)); expect_true(has(log(y) ~ x * z + (1 | g) - x))
     set.seed(8101); d <- data.frame(g = factor(rep(1:12, each = 5)), x = rnorm(60)); d$y <- exp(rnorm(60) + rnorm(12)[d$g]); d$n <- 6L; d$k <- rbinom(60, 6, plogis(rnorm(12)[d$g]))
-    f <- turboglmm(log(y) ~ (1 | g), d); expect_named(fixef(f), "(Intercept)"); expect_equal(logLik(f), logLik(turboglmm(log(y) ~ 1 + (1 | g), d))); expect_equal(fixef(f), lme4::fixef(lme4::lmer(log(y) ~ (1 | g), d)), tolerance = 1e-5)
+    f <- turboglmm(log(y) ~ (1 | g), d)
+    expect_named(fixef(f), "(Intercept)")
+    expect_equal(logLik(f), logLik(turboglmm(log(y) ~ 1 + (1 | g), d)))
+    # With equal group sizes, the intercept is the overall mean on the log scale.
+    expect_equal(unname(fixef(f)), mean(log(d$y)), tolerance = 1e-5)
+    if (requireNamespace("lme4", quietly = TRUE))
+        expect_equal(fixef(f), lme4::fixef(lme4::lmer(log(y) ~ (1 | g), d)), tolerance = 1e-5)
     b <- turboglmm(cbind(k, n - k) ~ (1 | g), d, binomial); expect_equal(logLik(b), logLik(turboglmm(cbind(k, n - k) ~ 1 + (1 | g), d, binomial))); expect_length(fixef(turboglmm(y ~ (1 | g) - 1, d)), 0L)
     expect_equal(logLik(turboglmm(log(y) ~ x + (1 | g), d, REML = FALSE)) > logLik(update(f, REML = FALSE)), TRUE)
 })

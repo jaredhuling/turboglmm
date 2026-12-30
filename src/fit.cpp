@@ -114,7 +114,8 @@ SEXP engine_new_cpp(List data, bool compress = false, bool crossproducts = true)
         h.Kc = h.K; E->own.push_back(static_cast<int>(P.fac.size()));
         if (g.containsElementNamed("member")) { // several levels in each row, see `owner` in engine.h
             const Rcpp::IntegerMatrix lev = g["lev"]; const Mat a = as<Mat>(g["member"]); const RMat Z = h.Z; const int first = static_cast<int>(P.fac.size());
-            if (f == 0) P.hidden = true; P.solver = 1;
+            if (f == 0) P.hidden = true;
+            P.solver = 1;
             for (int s = 0; s < lev.ncol(); ++s) {
                 Factor k = h; k.lev.assign(lev.column(s).begin(), lev.column(s).end()); k.Z = a.col(s).asDiagonal() * Z; k.owner = s ? first : -1;
                 P.fac.push_back(std::move(k)); if (P.parts.size()) part.push_back(as<std::vector<int>>(g["part"]));

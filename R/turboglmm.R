@@ -559,7 +559,8 @@ build_model <- function(spec, frame) {
                      if (!is.null(spec$correlation)) function(lev) make_correlation(spec$correlation, frame, terms, lev), nested = !is.null(spec$survey))
     if (!is.null(spec$survey)) E <- add_survey_weights(E, spec$survey)
     if (!is.null(spec$correlation) && any(resp$wt == 0)) stop("weights of zero cannot be used with 'correlation'; leave out these rows", call. = FALSE)
-    check_offset(off, spec$family$link)
+    note <- offset_diagnostic(off, spec$family$link)
+    if (!is.null(note)) warning(note, call. = FALSE)
     c(E, list(resp = resp, offset = off, fx = fx, zi = zi, dp = dp, terms = terms, smooths = smooths))
 }
 
@@ -720,8 +721,12 @@ fit_model <- function(M, spec, frame, call, formula, REML, nAGQ, start, control)
             if (!isTRUE(r$converged) || extreme[1L] && !extreme[2L] || extreme[1L] == extreme[2L] && r2$value < r$value - 1e-8) { r <- r2; sd1 <- sd2 }
         }
     }
-    if (!isTRUE(r$ok)) stop("the likelihood could not be evaluated at any starting value. Check that the link function suits the response ",
-                            "(for example, a log link for a binomial response fails when fitted probabilities reach 1).", call. = FALSE)
+    if (!isTRUE(r$ok)) {
+        note <- offset_diagnostic(M$offset, spec$family$link)
+        if (!is.null(note)) stop("the likelihood could not be evaluated at any starting value. ", note, call. = FALSE)
+        stop("the likelihood could not be evaluated at any starting value. Check that the link function suits the response ",
+             "(for example, a log link for a binomial response fails when fitted probabilities reach 1).", call. = FALSE)
+    }
     agq_fit <- function(r, k, newton = TRUE) {
         gh <- gauss_hermite(k)
         engine_eval_cpp(ptr, r$psi, FALSE, FALSE, 1e-10)
@@ -790,9 +795,12 @@ fit_model <- function(M, spec, frame, call, formula, REML, nAGQ, start, control)
 
 # An offset is part of the linear predictor. On a log or logit scale, values that differ by more than 50 mean a ratio
 # of more than 1e21 between two rows, which almost always is an exposure that was not transformed to its logarithm.
-check_offset <- function(offset, link) {
-    r <- range(offset, na.rm = TRUE); if (!link %in% c("log", "logit", "probit", "cloglog", "cauchit") || !all(is.finite(r)) || diff(r) <= 50) return(invisible())
-    warning("the offset ranges from ", format(r[1L], digits = 3), " to ", format(r[2L], digits = 3), " on the scale of the linear predictor (", link, " link). An exposure, such as time or sampling effort, is usually included as its logarithm, offset(log(x))", call. = FALSE)
+offset_diagnostic <- function(offset, link) {
+    if (!length(offset) || !link %in% c("log", "logit", "probit", "cloglog", "cauchit")) return(NULL)
+    r <- range(offset, na.rm = TRUE)
+    if (!all(is.finite(r)) || diff(r) <= 50) return(NULL)
+    paste0("The offset ranges from ", format(r[1L], digits = 3), " to ", format(r[2L], digits = 3),
+           " on the scale of the linear predictor (", link, " link). An exposure, such as time or sampling effort, is usually included as its logarithm, offset(log(x))")
 }
 
 # Factor of the penalty for separation: the square root of the average approximate
@@ -881,7 +889,7 @@ moderate_theta <- function(M, sd0) {
 # categorical response by a covariate or by the groups, or a covariate pattern in which
 # every count is zero. The internal columns have unit mean square, so a standard error above
 # 100 there means that the likelihood is flat in some direction of the predictor.
-separation_note <- "separation: some estimates are infinite or nearly so. The model was fitted with a mild penalty that keeps them finite; see turboglmm_prior(). Use control = turboglmm_control(separation = \"warn\") to turn this off."
+separation_note <- "Possible separation. Fitting the model with a mild penalty to keep estimates finite. See turboglmm_prior(). Use control = turboglmm_control(separation = \"warn\") to turn this off."
 # TRUE if a column of the design without negative values is positive only in rows whose responses are all 0 or all 1. The likelihood
 # then increases without limit in the coefficient of this column. An example is a level of a factor without events.
 known_separation <- function(M, link) {

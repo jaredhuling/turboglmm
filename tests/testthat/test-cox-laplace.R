@@ -55,6 +55,12 @@ test_that("comparisons, output, and messages with several grouping factors", {
     expect_output(print(summary(two)), "Laplace Approximation.*levels of a:.*levels of b:"); expect_equal(dim(ranef(two)$b), c(12L, 1L)); expect_equal(nrow(suppressMessages(drop1(two))), 3L); expect_true(all(check_fit(two)$status == "ok"))
     r <- test_proportional(two); expect_equal(row.names(r), c("x", "w", "all terms")); expect_true(all(r$p.value > 0 & r$p.value < 1)); expect_s3_class(plot(r), "ggplot"); a <- average_effects(two, "w", times = 0.5); expect_true(is.finite(a$std.error))
     zero <- quiet(Surv(time, status) ~ 1 + (1 | a) + (1 | b), d); expect_length(fixef(zero), 0L); expect_true(zero$fit$converged)
+    # The starting model has neither fixed coefficients nor random effects.
+    data0 <- turboglmm:::cox_state(zero)$D$data
+    start <- turboglmm:::cox_laplace_cpp(data0, list(), numeric(), numeric(), TRUE, FALSE, FALSE)
+    expect_equal(start$value, as.numeric(survival::coxph(Surv(time, status) ~ 1, d)$loglik[1]))
+    expect_equal(start$factorizations, 0)
+    expect_equal(dim(start$inverse), c(0L, 0L))
     expect_error(turboglmm(Surv(time, status) ~ x + (1 | a) + (1 | b), d, nAGQ = 9), "one grouping factor"); expect_error(turboglmm(Surv(time, status) ~ x + (1 | a), d, nAGQ = 3), "nAGQ")
 })
 

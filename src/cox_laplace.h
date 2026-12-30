@@ -49,13 +49,18 @@ public:
             }
         }
         Vk = (Vk * R.cwiseInverse().asDiagonal()).eval(); const Index c = P - first, step = 96; const M W = (Vk.bottomRows(c) * d.count.cwiseSqrt().asDiagonal()).transpose();
-        K.diagonal().tail(P - p).array() += 1; K.diagonal().head(p).array() += ridge; ++factorizations;
+        if (P > p) K.diagonal().tail(P - p).array() += 1;
+        if (p && ridge != 0) K.diagonal().head(p).array() += ridge;
+        ++factorizations;
         parallel_chunks((c + step - 1) / step, 1, threads, [&](Index lo, Index hi, int) { for (Index i = lo; i < hi; ++i) { const Index a = i * step, k = std::min(step, c - a); K.block(first + a, first + a, c - a, k).noalias() -= W.rightCols(c - a).transpose() * W.middleCols(a, k); } }); // the lower triangle, by blocks of columns
     }
     // Maximum over the elements of x from `first` on (0: coefficients and random effects, p: random effects). The problem is concave. A factorization is used for several steps while they converge quickly.
     bool mode(Index first, int maxit = 100) {
         ok = false; V eta1, e1, R1; value = at(x, eta, e, R); if (!std::isfinite(value)) { x.tail(P - first).setZero(); value = at(x, eta, e, R); if (!std::isfinite(value)) return false; }
         const Index c = P - first; Eigen::LLT<M> f; double last = INFINITY; bool fresh = false; state();
+        // The initial Cox fit omits the random effects and may have no fixed effects either.
+        // Its partial likelihood is already evaluated and there is no matrix to factor.
+        if (!P) { Kinv.resize(0, 0); Vk.resize(0, d.jumps()); logdet = 0; ok = true; return true; }
         for (int it = 0; it < maxit; ++it) {
             const V g = gradient().tail(c); if (it == 0) { information(first); f.compute(K.bottomRightCorner(c, c)); if (f.info() != Eigen::Success) return false; fresh = true; }
             V s = f.solve(g); double dec = g.dot(s);
@@ -65,7 +70,11 @@ public:
             if (h < 1e-10) { if (dec < 1e-9 && fresh) { ok = true; break; } if (fresh) return false; last = 0; continue; }
             x = z; value = v; eta = eta1; e = e1; R = R1; last = dec; fresh = false; state();
         }
-        if (!ok) return false; Kinv.resize(c, c); parallel_chunks(c, 64, threads, [&](Index a, Index b, int) { M I = M::Zero(c, b - a); for (Index j = a; j < b; ++j) I(j, j - a) = 1; Kinv.middleCols(a, b - a) = f.solve(I); }); logdet = 2 * f.matrixLLT().diagonal().array().log().sum(); return std::isfinite(logdet);
+        if (!ok) return false;
+        Kinv.resize(c, c);
+        parallel_chunks(c, 64, threads, [&](Index a, Index b, int) { M I = M::Zero(c, b - a); for (Index j = a; j < b; ++j) I(j, j - a) = 1; Kinv.middleCols(a, b - a) = f.solve(I); });
+        logdet = 2 * f.matrixLLT().diagonal().array().log().sum();
+        return std::isfinite(logdet);
     }
     // Derivatives of the criterion at the mode with respect to theta and, for the marginal criterion, beta. `slope` contains the derivatives of the mode.
     void derivatives(Index first, V& g_theta, V& g_beta, M& slope) {

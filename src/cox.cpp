@@ -24,7 +24,15 @@ static bool eliminate(const CoxModel& M, const CoxDerivatives& D, Mat& B, Vec& a
 // (beta, alpha), and the logarithm of the denominator is concave as well, so that it lies below its tangent. The first part minus this tangent is a lower bound of the log likelihood with the same
 // score, and Newton's method for the bound increases the likelihood.
 static bool eliminate_bound(CoxModel& M, const CoxDerivatives& D, Mat& B, Vec& a0, Mat& S, Vec& g, int& products) {
-    if (!M.before) return false; CoxDerivatives F; const std::shared_ptr<CoxModel> before = M.before; M.before.reset(); M.derivatives_one(F); F.g_xi = D.g_xi; F.g_alpha = D.g_alpha; const bool ok = eliminate(M, F, B, a0, S, g, products); M.before = before; return ok;
+    if (!M.before) return false;
+    CoxDerivatives F;
+    const std::shared_ptr<CoxModel> before = M.before;
+    M.before.reset();
+    M.derivatives_one(F);
+    F.g_xi = D.g_xi; F.g_alpha = D.g_alpha;
+    const bool ok = eliminate(M, F, B, a0, S, g, products);
+    M.before = before;
+    return ok;
 }
 
 // Newton's method for all parameters. A direction of negative curvature, which can occur away from the maximum, is followed uphill with the absolute value of its curvature.
