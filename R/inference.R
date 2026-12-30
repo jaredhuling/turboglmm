@@ -142,6 +142,34 @@ bootstrap <- function(object, statistic = function(f) fixef(f), nsim = 500L, cor
     out
 }
 
+# Compare rows before any ML refits. A count alone misses two predictors with
+# missing values in different rows. Use the same representation of binomial
+# responses for proportions with trial weights and success/failure matrices.
+comparison_sample <- function(m) {
+    model <- model_of(m)$model
+    r <- model$resp
+    rows <- attr(m$frame, "row.names")
+    if (isTRUE(model$all_used))
+        return(list(rows = rows, response = as.numeric(r$y), trials = as.numeric(r$size)))
+    i <- used_rows(r)
+    list(rows = rows[i], response = as.numeric(r$y[i]), trials = as.numeric(r$size[i]))
+}
+
+# A difference in term names does not prove non-nesting (e.g., relevelled
+# factors). Verify column containment for ordinary dense fixed effects.
+different_fixed_spaces <- function(small, large) {
+    if (is_cox(small) || any(small$smooth) || any(large$smooth)) return(FALSE)
+    a <- model_of(small)$model; b <- model_of(large)$model
+    x <- a$fx$X; z <- b$fx$X
+    if (!ncol(x) || is_sparse(x) || is_sparse(z)) return(FALSE)
+    if (!isTRUE(a$all_used)) x <- x[used_rows(a$resp), , drop = FALSE]
+    if (!isTRUE(b$all_used)) z <- z[used_rows(b$resp), , drop = FALSE]
+    if (!ncol(z)) return(any(x != 0))
+    matched <- match(colnames(x), colnames(z))
+    if (!anyNA(matched) && all(vapply(seq_along(matched), function(j) all(x[, j] == z[, matched[j]]), TRUE))) return(FALSE)
+    qr(cbind(z, x))$rank > qr(z)$rank
+}
+
 #' Likelihood ratio tests and term deletion
 #'
 #' With several models, `anova()` computes likelihood ratio tests between successive models, ordered by
@@ -149,6 +177,12 @@ bootstrap <- function(object, statistic = function(f) fixef(f), nsim = 500L, cor
 #' for all others, in which main effects are averaged over the levels of interacting factors (type III
 #' tests). These tests do not depend on the contrasts used in the fit. The function `drop1()` computes a likelihood ratio test
 #' for each term that can be removed from the model.
+#'
+#' Fit nested models to the same observations in the same order. For models other than Cox models,
+#' `anova()` compares the row names, responses and trial counts of the observations that contribute
+#' to the likelihood. For ordinary dense designs, it also omits the test if the fixed effects of the
+#' smaller model are outside the span of those of the larger model. The analyst must still check nesting,
+#' including the covariance structures, and the comparability of the weights and likelihoods.
 #'
 #' A test of whether a variance is zero requires care, because zero is on the boundary of the parameter
 #' space and the p-value from the chi-squared distribution is then too large. For a single variance
@@ -175,6 +209,11 @@ anova.turboglmm <- function(object, ...) {
     for (m in mods) no_survey(m, "a likelihood ratio test")
     nms <- vapply(as.list(substitute(list(object, ...)))[-1L][c(TRUE, vapply(dots, inherits, TRUE, "turboglmm"))], deparse1, "")
     if (length(unique(vapply(mods, `[[`, 1, "nused"))) > 1L) stop("the models were fitted to different numbers of observations", call. = FALSE)
+    if (!any(vapply(mods, is_cox, TRUE))) {
+        sample1 <- comparison_sample(mods[[1L]])
+        for (m in mods[-1L]) if (!identical(sample1, comparison_sample(m)))
+            stop("the models must use the same rows, responses and trial counts in the same order", call. = FALSE)
+    }
     if (any(vapply(mods, function(m) isTRUE(m$corrected), TRUE))) {
         mods <- lapply(mods, function(m) suppressMessages(correct_laplace(refit_points(m, 1L))))
         if (!all(vapply(mods, function(m) isTRUE(m$corrected) || !length(m$Sigma), TRUE))) stop("one of the models could not be corrected, so the likelihoods are not comparable; compare the uncorrected fits", call. = FALSE)
@@ -204,6 +243,12 @@ anova.turboglmm <- function(object, ...) {
     o <- order(vapply(mods, `[[`, 1, "npar")); mods <- mods[o]
     np <- vapply(mods, `[[`, 1, "npar"); ll <- vapply(mods, `[[`, 1, "loglik")
     chi <- c(NA, pmax(0, 2 * diff(ll))); df <- c(NA, diff(np))
+    nonnested <- rep(FALSE, length(mods))
+    for (i in which(df > 0)) nonnested[i] <- different_fixed_spaces(mods[[i - 1L]], mods[[i]])
+    if (any(nonnested)) {
+        warning("likelihood ratio test omitted for models whose fixed effects are not nested", call. = FALSE)
+        chi[nonnested] <- df[nonnested] <- NA
+    }
     nt <- vapply(mods, function(m) length(m$varpar), 1L); rk <- lapply(mods, reduced_ranks); irregular <- c(FALSE, vapply(seq_along(mods)[-1L], function(i) length(rk[[i]]) > 0L && !identical(rk[[i]], rk[[i - 1L]]), TRUE))
     tab <- data.frame(npar = np, AIC = vapply(mods, stats::AIC, 0), BIC = vapply(mods, stats::BIC, 0), logLik = ll, Chisq = chi, Df = df,
                       "Pr(>Chisq)" = ifelse(df > 0 & !irregular, stats::pchisq(chi, df, lower.tail = FALSE), NA), check.names = FALSE, row.names = make.unique(nms[o]))

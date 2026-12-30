@@ -64,7 +64,7 @@ bind_design <- function(L) column_storage(do.call(cbind, lapply(L, function(X) {
 # Design of the fixed effects at new data. `fx` is the design of the fit.
 new_fixed_design <- function(fx, newdata) {
     tt <- if (is.null(fx$own_terms)) fx$terms else fx$own_terms; n <- nrow(newdata)
-    if (length(all.vars(tt))) { mf <- stats::model.frame(tt, newdata, xlev = fx$xlev, na.action = stats::na.pass); X <- design_matrix(tt, mf, fx$contrasts, if (is_sparse(fx$X)) TRUE else FALSE); off <- stats::model.offset(mf) }
+    if (length(all.vars(tt))) { mf <- prediction_frame(tt, newdata, fx$xlev); X <- design_matrix(tt, mf, fx$contrasts, if (is_sparse(fx$X)) TRUE else FALSE); off <- stats::model.offset(mf) }
     else { X <- matrix(1, n, attr(tt, "intercept"), dimnames = list(NULL, rep("(Intercept)", attr(tt, "intercept")))); off <- NULL }
     if (length(fx$matrix_terms)) {
         mats <- lapply(fx$matrix_terms, function(l) {

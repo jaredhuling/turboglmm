@@ -29,6 +29,11 @@ A fitted model.
 The model is fitted again with the same design, and the estimates of \code{object} are the starting values. This is faster than a new
 call of \code{\link[=turboglmm]{turboglmm()}} and gives the same estimates. For a fit by \code{turboglmm()}, \code{lme4::refit(object, newresp, newweights)} is equivalent.
 }
+\details{
+Unless you supply new \code{data}, \code{\link[stats:update]{stats::update()}} on a refit uses the rows of the refit, with its response
+and prior weights. A new \code{subset} then refers to these rows. If you supply new \code{data}, the original
+formula, subset and weight expressions are evaluated with those data unless you change them too.
+}
 \examples{
 set.seed(1)
 d <- data.frame(id = gl(20, 10), x = rnorm(200))

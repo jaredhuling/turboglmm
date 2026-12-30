@@ -587,6 +587,10 @@ simulate.turboglmm <- function(object, nsim = 1L, seed = NULL, re.form = NA, ...
 #'
 #' The model is fitted again with the same design, and the estimates of `object` are the starting values. This is faster than a new
 #' call of [turboglmm()] and gives the same estimates. For a fit by `turboglmm()`, `lme4::refit(object, newresp, newweights)` is equivalent.
+#'
+#' Unless you supply new `data`, [stats::update()] on a refit uses the rows of the refit, with its response
+#' and prior weights. A new `subset` then refers to these rows. If you supply new `data`, the original
+#' formula, subset and weight expressions are evaluated with those data unless you change them too.
 #' @param object A fitted model.
 #' @param newresp New response, in the form used in the original fit. The default is the response of `object`.
 #' @param newweights New prior weights, with the meaning of the argument `weights` of [turboglmm()]. The default is the weights of
@@ -617,7 +621,9 @@ refit_response <- function(object, newresp = NULL, newweights = NULL, hessian = 
     M$data$y <- M$resp$y[M$perm]; M$data$size <- M$resp$size[M$perm]; M$data$wt <- M$resp$wt[M$perm]
     ctl <- object$control; ctl$hessian <- hessian
     if (isTRUE(object$corrected)) ctl$hessian <- TRUE
-    out <- fit_model(M, object$spec, frame, object$call, object$formula, object$REML, object$nAGQ, object, ctl)
+    spec <- object$spec
+    spec$refitted <- isTRUE(spec$refitted) || !is.null(newresp) || !is.null(newweights)
+    out <- fit_model(M, spec, frame, object$call, object$formula, object$REML, object$nAGQ, object, ctl)
     if (isTRUE(object$corrected)) correct_laplace(out) else out
 }
 
@@ -645,8 +651,9 @@ print_header <- function(x, tests = NULL) {
     cat("Formula: ", paste(deparse(x$formula), collapse = "\n"), "\n", sep = "")
     if (!is.null(x$spec$ziformula)) cat("Zero inflation: ", deparse1(x$spec$ziformula), "\n", sep = "")
     if (length(all.vars(x$spec$dispformula)) || "offset" %in% all.names(x$spec$dispformula) || any(x$component == "disp")) cat("Dispersion: ", deparse1(x$spec$dispformula), "\n", sep = "")
-    if (!is.null(d <- x$call$data) && nchar(d <- deparse1(d)) < 60L) cat("   Data: ", d, "\n", sep = "")
-    if (!is.null(w <- x$call$weights)) cat("Weights: ", deparse1(w), "\n", sep = "")
+    if (!is.null(d <- x$call$data) && is.language(d) && nchar(d <- deparse1(d)) < 60L) cat("   Data: ", d, "\n", sep = "")
+    if (isTRUE(x$spec$refitted)) cat("Refit with the response and weights in model.frame()\n")
+    else if (!is.null(w <- x$call$weights)) cat("Weights: ", if (is.numeric(w)) "supplied vector" else deparse1(w), "\n", sep = "")
     if (!is.null(x$survey)) return(print_design(x))
     cat("\n")
     if (linear && x$REML) cat("REML criterion at convergence: ", format(round(-2 * x$loglik, 1L), nsmall = 1L), "\n", sep = "")

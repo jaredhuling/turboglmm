@@ -301,7 +301,10 @@
 #'   Sampling weights of a survey require [svyglmm()].
 #' @param offset Offset for the linear predictor. Terms of the form `offset()` in the
 #'   formula are also available.
-#' @param subset,na.action,contrasts As in [stats::glm()].
+#' @param subset,na.action As in [stats::glm()].
+#' @param contrasts Contrasts for the fixed effects of the mean model, as in [stats::glm()].
+#'   To use a particular coding for both fixed and random slopes, set `contrasts()` on the factor
+#'   before fitting. Predictions use the coding of the fitted model.
 #' @param REML If `TRUE`, restricted maximum likelihood is used. The default is `TRUE` for
 #'   Gaussian models with the identity link, as in `lme4::lmer()`, and for Cox models, and `FALSE` otherwise.
 #'   For other families, `TRUE` integrates the fixed effects out of the Laplace
@@ -457,11 +460,37 @@ turboglmm <- function(formula, data = NULL, family = stats::gaussian(), ziformul
     fit_model(M, spec, frame, cl, formula, REML, nAGQ, start, control)
 }
 
+# Construct the data only when update() is requested. Most refits are bootstrap
+# replicates that never need a second call or a copy of the original data.
+refit_call <- function(object, call) {
+    d <- original_data(object)
+    if (is.null(d)) {
+        d <- object$frame
+        attr(d, "terms") <- attr(d, "na.action") <- NULL
+    }
+    # A replacement response is already on the scale of the left hand side,
+    # including for log(y) and cbind(successes, failures).
+    if (identical(call$formula[[2L]], object$formula[[2L]])) {
+        lhs <- call$formula[[2L]]
+        if (!is.name(lhs)) {
+            name <- make.unique(c(names(d), ".refit_response"))[ncol(d) + 1L]
+            call$formula[[2L]] <- lhs <- as.name(name)
+        }
+        d[[as.character(lhs)]] <- frame_response(object$frame)
+    }
+    call$data <- d
+    call$subset <- NULL
+    call$weights <- stats::model.weights(object$frame)
+    call
+}
+
 #' @importFrom stats update
 #' @export
 update.turboglmm <- function(object, formula., ..., evaluate = TRUE) {
     call <- object$call; call$formula <- if (missing(formula.)) object$formula else stats::update.formula(object$formula, formula.)
-    new <- match.call(expand.dots = FALSE)$...; for (k in names(new)) call[[k]] <- new[[k]]
+    new <- match.call(expand.dots = FALSE)$...
+    if (isTRUE(object$spec$refitted) && !"data" %in% names(new)) call <- refit_call(object, call)
+    for (k in names(new)) call[[k]] <- new[[k]]
     if (!evaluate) return(call)
     # Arguments of the original call are looked up first where the formula was created, so that
     # update() also works for a model that was fitted inside a function.

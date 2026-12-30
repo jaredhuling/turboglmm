@@ -55,7 +55,11 @@ Sampling weights of a survey require \code{\link[=svyglmm]{svyglmm()}}.}
 \item{offset}{Offset for the linear predictor. Terms of the form \code{offset()} in the
 formula are also available.}
 
-\item{subset, na.action, contrasts}{As in \code{\link[stats:glm]{stats::glm()}}.}
+\item{subset, na.action}{As in \code{\link[stats:glm]{stats::glm()}}.}
+
+\item{contrasts}{Contrasts for the fixed effects of the mean model, as in \code{\link[stats:glm]{stats::glm()}}.
+To use a particular coding for both fixed and random slopes, set \code{contrasts()} on the factor
+before fitting. Predictions use the coding of the fitted model.}
 
 \item{REML}{If \code{TRUE}, restricted maximum likelihood is used. The default is \code{TRUE} for
 Gaussian models with the identity link, as in \code{lme4::lmer()}, and for Cox models, and \code{FALSE} otherwise.

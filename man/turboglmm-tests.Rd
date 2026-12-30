@@ -28,6 +28,12 @@ tests). These tests do not depend on the contrasts used in the fit. The function
 for each term that can be removed from the model.
 }
 \details{
+Fit nested models to the same observations in the same order. For models other than Cox models,
+\code{anova()} compares the row names, responses and trial counts of the observations that contribute
+to the likelihood. For ordinary dense designs, it also omits the test if the fixed effects of the
+smaller model are outside the span of those of the larger model. The analyst must still check nesting,
+including the covariance structures, and the comparability of the weights and likelihoods.
+
 A test of whether a variance is zero requires care, because zero is on the boundary of the parameter
 space and the p-value from the chi-squared distribution is then too large. For a single variance
 in otherwise independent random effects, half of the p-value is appropriate. A note is

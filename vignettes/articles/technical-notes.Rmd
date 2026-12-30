@@ -1,0 +1,130 @@
+---
+title: "Checks for refitting, prediction and model comparison"
+description: "Reproducible checks of responses, weights, factor coding and likelihood ratio tests in turboglmm."
+---
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", message = FALSE)
+options(width = 78)
+library(turboglmm)
+turboglmm_threads(1)
+```
+
+This note illustrates how to check that a refit uses the intended response and weights, that predictions retain the original coding of a factor, and that two fitted models can be compared by a likelihood ratio test. Several questions in the *lme4* issue tracker prompted these checks. The examples describe the behavior of *turboglmm* 0.0.1.
+
+The `sleepstudy` data in *lme4* contain ten measurements of reaction time in milliseconds for each of 18 participants. We start with a linear trend in reaction time over days of sleep deprivation and a random intercept for each participant.
+
+```{r}
+library(turboglmm)
+d <- lme4::sleepstudy
+fit <- turboglmm(Reaction ~ Days + (1 | Subject), d)
+fixef(fit)
+```
+
+## Updating a refit
+
+In a parametric bootstrap, we simulate a response, fit a model to the simulated response and sometimes use `update()` to fit a simpler model to the same response. If `update()` retrieves the original response, the two models refer to different data. A statistic computed from the simpler model alone could even be identical in every bootstrap sample.
+
+We can check which response each model uses by making a change with a known effect on the slope. Adding twice the day number to each reaction time should increase the estimated slope by exactly 2 milliseconds per day. The estimated intercept and the residuals should stay the same.
+
+```{r}
+y <- d$Reaction + 2 * d$Days
+r <- refit_response(fit, newresp = y)
+u <- update(r)
+round(rbind(original = fixef(fit), refit = fixef(r), updated = fixef(u)), 4)
+stopifnot(abs(fixef(u)["Days"] - fixef(fit)["Days"] - 2) < 1e-5)
+```
+
+The same principle applies to prior weights. For illustration, give the measurements on the first five days twice the weight of the others. We compare an update that drops the slope with a fresh fit to the modified data.
+
+```{r}
+w <- ifelse(d$Days < 5, 2, 1)
+rw <- refit_response(r, newweights = w)
+reduced <- update(rw, . ~ . - Days)
+changed <- transform(d, Reaction = y, weight = w)
+direct <- turboglmm(Reaction ~ 1 + (1 | Subject), changed, weights = weight)
+round(c(updated = unname(fixef(reduced)), direct = unname(fixef(direct))), 4)
+stopifnot(abs(logLik(reduced) - logLik(direct)) < 1e-5)
+```
+
+Supply one response or weight per row of `model.frame(fit)`, in that order. After a refit, `update()` keeps those rows even when the new formula omits a predictor that had missing values. If you supply a new data set in `update()`, the original response, subset and weight expressions apply to the new data unless you change them as well.
+
+Related questions concern [bootstrap statistics](https://github.com/lme4/lme4/issues/514) and [replacement weights](https://github.com/lme4/lme4/issues/338).
+
+## Factor coding in predictions
+
+Suppose we compare the last five days of the study with the first five. We allow the difference between periods to vary among participants. With treatment coding, the random intercept is the participant's deviation in the first period and the random slope is the participant's deviation from the average change between periods. The double bar specifies that these two random effects are independent.
+
+```{r}
+d$period <- factor(ifelse(d$Days < 5, "early", "late"),
+                   levels = c("early", "late"))
+contrasts(d$period) <- contr.treatment(2)
+period_fit <- turboglmm(Reaction ~ period + (1 + period || Subject), d)
+```
+
+For prediction, we reverse the order of the factor levels and change the default to sum coding. Each row still refers to the same participant and period. The predicted reaction times should therefore agree with the original fitted values.
+
+```{r}
+nd <- d
+nd$period <- factor(as.character(nd$period), levels = c("late", "early"))
+predict_with_sum_coding <- function(fit, data) {
+    old <- options(contrasts = c("contr.sum", "contr.poly"))
+    on.exit(options(old))
+    predict(fit, data)
+}
+difference <- predict_with_sum_coding(period_fit, nd) - predict(period_fit)
+max(abs(difference))
+stopifnot(max(abs(difference)) < 1e-7)
+```
+
+The maximum absolute difference is zero because *turboglmm* saves the factor levels and contrast coding used to construct the random slopes.
+
+Changing the coding **before fitting** can change the model. For example, with sum coding, the random intercept describes a participant's average deviation over the two periods. Independence of this average and the change between periods is a different assumption from independence of the initial deviation and the change. To specify the coding of both the fixed and random effects, set the contrasts on the factor as above. The `contrasts` argument of `turboglmm()` applies to the fixed effects of the mean model.
+
+Related questions concern [coding random slopes](https://github.com/lme4/lme4/issues/1068) and [independence for factor coefficients](https://github.com/lme4/lme4/issues/818).
+
+## Likelihood ratio tests
+
+A comparison of a linear trend with a quadratic trend illustrates two requirements of a likelihood ratio test. The observations must be the same, and the smaller model must be a special case of the larger model. Here setting the coefficient of the squared term to zero gives the linear model. Because the fixed effects differ, `anova()` refits the models by maximum likelihood.
+
+```{r}
+quadratic <- update(fit, . ~ . + I(Days^2))
+anova(fit, quadratic)
+```
+
+### Different observations
+
+Removing the first observation from one fit and the second from the other leaves 179 observations in each. Comparing the two maximized log likelihoods would confound the change in data with the change in model.
+
+```{r}
+a <- update(fit, data = d[-1, ])
+b <- update(quadratic, data = d[-2, ])
+tryCatch(anova(a, b), error = conditionMessage)
+```
+
+For models other than Cox models, `anova()` compares row names, responses and trial counts in the order of the observations that contribute to the likelihood. Rows of weight zero do not contribute. When missingness differs among predictors, first select the complete cases for all variables in the comparison, then fit both models to those rows.
+
+### Different trends
+
+A model with an indicator for the second period and a squared day term has more coefficients than the linear model. No choice of those coefficients gives an arbitrary linear trend over all ten days. For these models `anova()` reports the information criteria and log likelihoods and omits the likelihood ratio test.
+
+```{r}
+other <- turboglmm(Reaction ~ period + I(Days^2) + (1 | Subject), d)
+anova(fit, other)
+```
+
+For ordinary dense designs, the check asks whether the columns for the smaller model's fixed effects are linear combinations of the columns for the larger model. This check does not cover sparse designs, smooth terms or Cox models. In every case, check the covariance structures, weights and likelihoods yourself. For example, a test of a zero variance can require a different reference distribution because a variance cannot be negative.
+
+Related questions concern [identical samples](https://github.com/lme4/lme4/issues/622) and [non-nested models](https://github.com/lme4/lme4/issues/617).
+
+## Repeated random intercepts
+
+In `(1 | Subject) + (1 + Days | Subject)`, each term includes a random intercept. The two intercepts enter the model only through their sum, so the data cannot distinguish their two variances. *turboglmm* rejects the repeated intercept. Use `(1 + Days | Subject)` for a correlated intercept and slope, or `(1 | Subject) + (0 + Days | Subject)` for independent effects.
+
+A related ambiguity arises with `Days * (1 | Subject)`. Specify the desired slope directly. For a common slope use `Days + (1 | Subject)`, and for slopes that vary among participants use `Days + (1 + Days | Subject)`.
+
+See the discussions of [redundant intercepts](https://github.com/lme4/lme4/issues/625) and [formula syntax](https://github.com/lme4/lme4/issues/196).
+
+## Disclaimer
+
+Jared Huling developed *turboglmm* with assistance from Claude and Codex. Codex also assisted with the preparation and testing of this technical note.

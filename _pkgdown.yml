@@ -39,6 +39,7 @@ articles:
   contents:
   - speed
   - accuracy
+  - articles/technical-notes
 
 reference:
 - title: Fitting models

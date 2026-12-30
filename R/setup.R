@@ -49,6 +49,9 @@ mark_constant <- function(e, back = FALSE) {
     if (!is.call(e)) return(e)
     if (is.name(e[[1L]])) {
         h <- as.character(e[[1L]])
+        # Stop at the bar so that (x * z | g) and (1 | g * h) remain valid.
+        if (!back && h %in% c("*", ":") && any(c("|", "||") %in% all.names(e)))
+            stop("random effects must be added to the formula. Use x + (1 | g) for a random intercept or x + (1 + x | g) for a random intercept and slope", call. = FALSE)
         if (back) e[[1L]] <- as.name(sub("^\\.function_", "", h)) else if (h %in% re_specials && !any(c("|", "||") %in% all.names(e))) e[[1L]] <- as.name(paste0(".function_", h))
     }
     if (identical(e[[1L]], as.name("|")) && length(e) == 3L) { if (!back && is.numeric(e[[3L]])) e[[3L]] <- quote(.one_group) else if (back && identical(e[[3L]], quote(.one_group))) e[[3L]] <- 1 }
@@ -141,14 +144,22 @@ orthogonalize <- function(X, use = NULL) {
     list(X = full[, piv, drop = FALSE] %*% B, B = B, keep = piv)
 }
 
+# model.frame() drops contrasts when it resets factor levels, even when the
+# levels are unchanged. Keep matching factors and check all other levels.
+prediction_frame <- function(tt, data, xlev) {
+    for (v in names(xlev)) if (is.factor(data[[v]]) && identical(levels(data[[v]]), xlev[[v]]))
+        xlev[[v]] <- NULL
+    stats::model.frame(tt, data, na.action = stats::na.pass, xlev = xlev)
+}
+
 term_matrix <- function(bar, data, tt = NULL, xlev = NULL) {
     if (is_curve(bar)) return(list(Z = curve_design(bar, data)))
     if (is.null(tt)) { tt <- stats::terms(stats::as.formula(call("~", bar$lhs))); environment(tt) <- bar$env }
     if (length(attr(tt, "term.labels"))) {
-        mf <- stats::model.frame(tt, data, na.action = stats::na.pass, xlev = xlev)
-        tt <- attr(mf, "terms"); Z <- stats::model.matrix(tt, mf); xlev <- stats::.getXlevels(tt, mf)
+        mf <- prediction_frame(tt, data, xlev)
+        tt <- attr(mf, "terms"); Z <- stats::model.matrix(tt, mf, contrasts.arg = bar$contrasts); xlev <- stats::.getXlevels(tt, mf)
     } else Z <- matrix(1, nrow(data), 1L, dimnames = list(NULL, "(Intercept)"))
-    list(Z = unname_rows(Z), xlev = xlev, tt = tt)
+    list(Z = unname_rows(Z), xlev = xlev, tt = tt, contrasts = attr(Z, "contrasts"))
 }
 unname_rows <- function(Z) { rownames(Z) <- NULL; attr(Z, "assign") <- attr(Z, "contrasts") <- NULL; Z }
 
@@ -220,11 +231,22 @@ make_terms <- function(bars, data, cov = NULL, cov_inverse = NULL) {
                  backsolve(R, diag(k)) / rms
              } else if (type == "rr") diag(sqrt(colSums(Z != 0) / pmax(colSums(Z^2), 1e-300)), k) # scale of the nonzero elements
              else diag(1 / sqrt(mean(rms^2)), k)
+        b$contrasts <- m$contrasts
         out[[i]] <- c(b, list(k = k, names = names_k, xlev = m$xlev, tt = m$tt, known = FALSE, extra = extra, A = A, Z = Z, f = g, levels = levels_g))
         out[[i]]$type <- type; out[[i]]$fname <- b$name; if (!is.null(Q)) { out[[i]]$Q <- Q; out[[i]]$fname <- paste0(b$name, " (inverse covariance)") }
         if (!is.null(W)) { out[[i]]$W <- W; out[[i]]$fname <- deparse1(b$group) }
     }
     for (i in seq_along(out)) if (term_part(out[[i]]) != "cond") out[[i]]$name <- paste0(out[[i]]$part, "~", out[[i]]$name)
+    if (length(out) > 1L) {
+        # Two free intercept variances for the same groups enter the covariance only through their sum.
+        intercept <- vapply(out, function(t) t$type %in% c("us", "diag") && "(Intercept)" %in% t$names && !is_curve(t), TRUE)
+        groups <- vapply(out[intercept], function(t) paste(term_part(t), deparse1(t$group)), "")
+        duplicate <- anyDuplicated(groups)
+        if (duplicate) {
+            g <- out[intercept][[duplicate]]$name
+            stop("repeated random intercept for '", g, "'. Include the intercept only once. For a separate slope use (0 + x | ", g, ")", call. = FALSE)
+        }
+    }
     out
 }
 
