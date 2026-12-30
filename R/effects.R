@@ -7,6 +7,8 @@
 #'
 #' By default the predictions are also averaged over the distribution of the random effects, so that they refer to new groups from the same
 #' population. With `marginal = FALSE` they refer to a group whose random effects are zero.
+#' With a nonlinear link, the average over new groups depends on the assumed normal distribution of the random effects.
+#' For example, in a logistic model, two distributions with the same mean and variance can give different average probabilities.
 #'
 #' A variable that is a factor, a character or logical vector, or has only the values 0 and 1 is compared with its first value. For other numeric variables
 #' `average_effects()` returns the average slope, that is, the average rate of change of the mean per unit of the variable, unless `values`

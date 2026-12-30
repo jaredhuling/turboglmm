@@ -11,26 +11,26 @@ vignette: >
 
 This vignette reports how long mixed models of different sizes take to fit, which settings affect the time, and what is possible with very large data. It also describes the situations in which another package is as fast or faster, since these are relevant to the decision whether to switch.
 
-All times are CPU seconds with one thread on an Apple M4 Max computer, for the function call as a user would write it, including the calculation of standard errors. The data are simulated. For responses that are not Gaussian, the likelihood of a mixed model has to be approximated, and *glmmTMB* and *lme4* use the Laplace approximation by default. We use the same approximation in *turboglmm* (`nAGQ = 1`), and REML in each package for Gaussian responses, so that all packages maximize the same function. The other settings are the defaults. By default, *turboglmm* also compares the Laplace approximation with a more accurate method, and the section on [default settings](#defaults) reports the additional time. Times on other computers will differ, but we expect the comparisons to be similar. The scripts are in the folder `bench/study` of the source repository.
+Except where indicated, we measured CPU seconds with one thread on an Apple M4 Max. We timed the model fitting call with its usual output. For *MixedModels.jl*, we excluded the initial compilation in Julia. We turned off the use of Apple's Accelerate library in *turboglmm* for the comparisons, since it is unavailable on other systems. We report its effect [separately](#accelerate).
+
+We used REML for Gaussian responses and the Laplace approximation for the other responses. This requires `REML = TRUE` in *glmmTMB* for Gaussian responses and `nAGQ = 1` in *turboglmm* for the other responses. With one grouping factor, *turboglmm* also checks the accuracy of the approximation by default. The [cost of this check](#defaults) depends on the number of random coefficients.
 
 
+|Model                                           | turboglmm| glmmTMB| lme4| MixedModels.jl|
+|:-----------------------------------------------|---------:|-------:|----:|--------------:|
+|Binary, random intercept, 1,000,000 rows        |       1.8|      41|   70|              6|
+|Gaussian, random intercept, 1,000,000 rows      |     0.059|      34|  2.1|          0.084|
+|Binary, six coefficients per group, 20,000 rows |      0.39|     3.5|   90|            4.2|
 
-| Model and data | Computing time in seconds |
-|:----------------------------------------|:------------------------------------------------------------|
-| One random intercept, up to 10,000 rows | Less than 0.4 in each package for Gaussian and binary responses, so that speed is not a reason to change |
-| One random intercept, Gaussian response, 1,000,000 rows | *turboglmm* 0.56, *glmmTMB* 35, *lme4* 2.2 |
-| One random intercept, binary response, 1,000,000 rows | *turboglmm* 2, *glmmTMB* 44, *lme4* 73 |
-| One random intercept, negative binomial response, 20,000 rows | *turboglmm* 0.1, *glmmTMB* 4.1, *lme4* 14 |
-| Six random coefficients for each group, binary response, 20,000 rows | *turboglmm* 0.22, *glmmTMB* 3.8, *lme4* 100 |
-| Two crossed factors with 100,000 levels each, 1,000,000 rows | *turboglmm* 66, with a separate algorithm for designs of this size, which is described in the section on [crossed random effects](#crossed). The other packages were not timed, because their predicted times exceed 100 seconds |
+For the same random intercept models with up to 10,000 rows, every fit took less than 0.4 seconds. At that size the differences matter mainly when fitting the model many times.
 
 ## Number of rows and groups
 
-We consider a model with two covariates and one random intercept, with 50 observations in each group. The time increases approximately in proportion to the number of rows for all three packages.
+We consider a model with two covariates and one random intercept, with 50 observations in each group. The axes are logarithmic, so that each step represents a tenfold increase.
 
 <img src="speed-figs/rows-1.png" alt="Computing time against the number of rows for binary and Gaussian responses" width="100%" />
 
-For binary data, *glmmTMB* required 9.5 to 22 times and *lme4* 13 to 37 times the computing time of *turboglmm*. For Gaussian data, *lme4* is much closer, with 2.3 to 3.9 times. For a linear mixed model with a simple structure, the choice between these two packages therefore matters little for speed unless the data are very large or the model is fitted many times.
+For binary data, *glmmTMB* required 7.2 to 22 times and *lme4* 10 to 38 times the computing time of *turboglmm*. For Gaussian data the two fastest packages on this computer were *MixedModels.jl* and *turboglmm*. At 10,000 rows their times were 0.57 and 2 milliseconds, respectively.
 
 With the number of rows fixed at 100,000, the number of groups has a smaller effect.
 
@@ -42,22 +42,52 @@ Random slopes add variances and correlations to the model, and k random coeffici
 
 <img src="speed-figs/coefficients-1.png" alt="Computing time against the number of random coefficients" width="100%" />
 
-With one random coefficient *lme4* required 1.9 seconds and with six 100 seconds. The corresponding times are 0.83 and 3.8 for *glmmTMB*, and 0.038 and 0.22 for *turboglmm*.
+With one random coefficient *lme4* required 1.7 seconds and with six 90 seconds. The corresponding times are 0.79 and 3.5 for *glmmTMB*, and 0.032 and 0.39 for *turboglmm*.
 
 ## Response distribution
 
-The table reports seconds for 20,000 rows and 500 groups. The negative binomial, Gamma, and beta distributions require more time than the binary and Poisson models in every package that supports them. Their likelihoods contain gamma functions, and an additional parameter is estimated.
+We used 20,000 observations in 500 groups for each response distribution. The times are in CPU seconds. The negative binomial, Gamma, and beta models each require the estimation of a dispersion parameter in addition to the regression coefficients and the variance of the random intercept.
 
 
-|Response              | turboglmm| glmmTMB|          lme4|
-|:---------------------|---------:|-------:|-------------:|
-|Gaussian (REML)       |     0.016|    0.63|         0.035|
-|binary                |     0.039|    0.68|          0.85|
-|Poisson               |      0.03|    0.58|           0.9|
-|negative binomial     |       0.1|     4.1|            14|
-|Gamma, log link       |     0.098|     1.2|            39|
-|beta                  |      0.23|     5.6| not available|
-|zero-inflated Poisson |     0.077|       1| not available|
+|Response              | turboglmm| glmmTMB|    lme4| MixedModels.jl|
+|:---------------------|---------:|-------:|-------:|--------------:|
+|Gaussian (REML)       |     0.003|    0.56|   0.031|         0.0015|
+|Binary                |     0.033|    0.63|    0.72|          0.091|
+|Poisson               |     0.027|    0.54|    0.79|           0.17|
+|Negative binomial     |     0.051|     3.8|      13|        not run|
+|Gamma, log link       |     0.044|     1.1|      39|        not run|
+|Beta                  |      0.25|     5.3| not run|        not run|
+|Zero-inflated Poisson |     0.089|       1| not run|        not run|
+
+The reported log likelihoods for *turboglmm* and *glmmTMB* agreed to three decimal places in these examples. For the Gamma and negative binomial responses, *lme4* reported values higher by 0.78 and 0.047, respectively. The packages use different approximations for these models, so we also evaluated all three sets of estimates by numerical integration over each group's random intercept.
+
+
+|Response          |Package   | Reported log likelihood| By numerical integration|
+|:-----------------|:---------|-----------------------:|------------------------:|
+|Gamma             |turboglmm |              -26314.640|               -26314.333|
+|Gamma             |glmmTMB   |              -26314.640|               -26314.333|
+|Gamma             |lme4      |              -26313.863|               -26331.624|
+|Negative binomial |turboglmm |              -36134.892|               -36134.190|
+|Negative binomial |glmmTMB   |              -36134.892|               -36134.190|
+|Negative binomial |lme4      |              -36134.845|               -36134.225|
+
+For this calculation we used the coefficients and random intercept standard deviation from each fit. For the Gamma response we used the reciprocal of the squared residual standard deviation as the shape parameter. For the negative binomial response we used the estimated size parameter. With this common calculation, the log likelihood was higher at the estimates from *turboglmm* and *glmmTMB* in both examples. The comparison is specific to these two data sets.
+
+For both models, the default fit in *turboglmm* retained the Laplace estimates. The four-point quadrature check already evaluates the log likelihood at those estimates, and `fit$fit$quadrature_check$loglik` gives that value. It differed from numerical integration by 0.0004 for the Gamma response and 0.0019 for the negative binomial response. Refitting with 31 points improved the integrated log likelihood by less than 0.0001 in each case.
+
+## Predictors with many columns
+
+A factor such as hospital can add hundreds of columns to a model when we estimate a separate fixed effect for each hospital. With one indicator per hospital, each row has just one nonzero entry among these columns. Storing only those entries reduces the memory needed for the design matrix. The covariance matrix of the estimated coefficients can still be large.
+
+We fitted Gaussian models with 100,000 observations, a random intercept for each of 2,000 groups and one factor among the fixed effects. The levels of the factor vary within groups. We used `sparseX = c(cond = TRUE)` in *glmmTMB*. In *turboglmm*, sparse storage is automatic for these designs with 100 or more columns. We timed only *turboglmm* at 5,000 columns.
+
+
+|Fixed effects | turboglmm| glmmTMB|    lme4| MixedModels.jl|
+|:-------------|---------:|-------:|-------:|--------------:|
+|10            |     0.014|     1.5|     0.3|          0.017|
+|100           |     0.033|     2.2|     2.9|           0.22|
+|1,000         |      0.42|     7.5|     130|             14|
+|5,000         |        29| not run| not run|        not run|
 
 ## Crossed random effects {#crossed}
 
@@ -77,7 +107,7 @@ The figure shows the times for two factors with the same number of levels and 10
 
 <img src="speed-figs/crossed-1.png" alt="Computing time against the number of levels of two crossed factors" width="100%" />
 
-With 100,000 levels for each factor and 1,000,000 rows, the iterative method required 66 seconds. The comparison with *glmmTMB* and *lme4* ends at 1,000 levels, because we did not time fits that were predicted to exceed 100 seconds.
+With 100,000 levels for each factor and 1,000,000 rows, the iterative method required 59 seconds. In the comparison of R packages we skipped a larger fit if the time projected from the preceding fit exceeded 100 seconds. For *MixedModels.jl* we ran the comparison through 3,000 levels.
 
 ### Accuracy of the iterative method
 
@@ -88,10 +118,10 @@ To examine the actual error, we fitted the same data with both methods for desig
 
 | Levels| Seconds, direct| Seconds, iterative| Largest difference (standard errors)| Reported error (standard errors)| Difference in log likelihood|
 |------:|---------------:|------------------:|------------------------------------:|--------------------------------:|----------------------------:|
-|    100|           0.007|              0.024|                               0.0010|                           0.0007|                        0.002|
-|    300|           0.039|              0.069|                               0.0002|                           0.0006|                        0.010|
+|    100|           0.024|              0.084|                               0.0010|                           0.0007|                        0.002|
+|    300|            0.04|              0.068|                               0.0002|                           0.0006|                        0.010|
 |  1,000|            0.86|               0.25|                               0.0003|                           0.0006|                        0.006|
-|  3,000|              21|               0.79|                               0.0009|                           0.0006|                        0.002|
+|  3,000|              20|               0.78|                               0.0010|                           0.0006|                        0.002|
 
 The largest difference was 0.0010 standard errors, which has no practical importance. For more levels the direct method was not run, so that only the reported error is available. It was at most 0.0007 standard errors. The log likelihood is less precise, with an estimated error of up to 0.08, which matters if models are compared. The functions `summary()` and `anova()` report the size of the error.
 
@@ -108,32 +138,46 @@ The functions `check_laplace()`, `correct_laplace()`, and `cluster_robust()` are
 |  30,000|   300,000|       0.1|       0.8| not run| not run|
 | 100,000| 1,000,000|       0.2|       1.4| not run| not run|
 
-The table reports the largest amount of memory in gigabytes that the whole R process used for the models of the figure. The column *Data only* is a process that only creates the data. The *glmmTMB* process for 3,000 levels required 884 CPU seconds, compared with 21 seconds for the fit with *turboglmm*. The entries *not run* were omitted because of their expected computing time. If the direct method would require more than 70% of the installed memory, the iterative method is used, or the fit is stopped before the memory is allocated if that method is not available. The limit can be changed with `options(turboglmm.memory_gb = )`.
+These peak memory measurements in gigabytes are from an earlier run of the Poisson example, with the same numbers of rows and levels. They include the whole R process. The column *Data only* is for a process that just generates the data. We omitted fits with long expected computing times. The default memory limit for the direct method is 70% of installed memory and can be changed with `options(turboglmm.memory_gb = )`.
 
 ## Gaussian models with many rows
 
-For Gaussian models, *turboglmm* replaces rows that belong to the same combination of groups by a smaller data set with the same likelihood. The number of rows then affects only the preparation of the data. The table reports seconds for two crossed factors with 500 and 100 levels, which have 50,000 combinations. The entry *not run* indicates a predicted time of more than 100 seconds.
+For a Gaussian model with crossed random intercepts, *turboglmm* combines observations that belong to the same groups. It keeps the sums and cross-products needed to compute the likelihood, even if a covariate varies among those observations. We used a continuous covariate and two factors with 500 and 100 levels. With three million observations there are still at most 50,000 combinations of groups.
 
 
-|      Rows| turboglmm| glmmTMB|  lme4|
-|---------:|---------:|-------:|-----:|
-|    10,000|     0.029|    0.33| 0.049|
-|   100,000|      0.28|     3.4|  0.86|
-| 1,000,000|       1.1|      31|   3.9|
-| 3,000,000|       2.4| not run|    15|
+|Rows      | turboglmm| glmmTMB| lme4| MixedModels.jl|
+|:---------|---------:|-------:|----:|--------------:|
+|10,000    |     0.006|    0.34| 0.05|         0.0054|
+|100,000   |     0.015|     3.1| 0.51|          0.026|
+|1,000,000 |     0.074|      32|  3.7|           0.14|
+|3,000,000 |      0.16| not run|   16|           0.47|
 
-If nearly every row has its own combination of groups, no rows can be combined, and the iterative method described above is used when there are many levels. With 3,000,000 rows and factors with 200,000 and 80,000 levels, the fit required 60 seconds.
+If nearly every row has its own combination of groups, no rows can be combined, and the iterative method described above is used when there are many levels. With 3,000,000 rows and factors with 200,000 and 80,000 levels, the fit required 92 seconds.
+
+## Apple's Accelerate library {#accelerate}
+
+On Macs with Apple silicon and macOS 15 or later, *turboglmm* uses Accelerate for large matrix products by default. To measure how much this affects fitting time, we fitted the four binary models from the README with and without Accelerate. We alternated the order and took the median of three CPU times for each setting, using one thread. The first three models have 100,000 observations. The fourth uses the 73,421 course evaluations in `lme4::InstEval`.
+
+
+|Model                                        | Without (seconds)| With (seconds)|
+|:--------------------------------------------|-----------------:|--------------:|
+|One random intercept                         |             0.187|          0.181|
+|Two crossed random intercepts                |             0.607|          0.597|
+|Two crossed intercepts and one random slope  |              0.98|          0.982|
+|Course evaluations, three crossed intercepts |              2.15|            1.5|
+
+To repeat the comparisons without Accelerate, set `Sys.setenv(TURBOGLMM_ACCELERATE = "0")` before the first fit in a new R session.
 
 ## Threads
 
 
 |Model                                                        | 1 thread| 2 threads| 4 threads|
 |:------------------------------------------------------------|--------:|---------:|---------:|
-|One random intercept, 20,000 groups, 1,000,000 rows          |      1.3|      0.92|      0.74|
-|Two crossed factors, 20,000 and 1,000 levels, 1,000,000 rows |      6.8|       3.8|       2.3|
-|Two crossed factors, 30,000 levels each, 300,000 rows        |      8.6|       5.3|       3.4|
+|One random intercept, 20,000 groups, 1,000,000 rows          |      1.4|      0.99|      0.66|
+|Two crossed factors, 20,000 and 1,000 levels, 1,000,000 rows |      6.8|       3.9|       2.3|
+|Two crossed factors, 30,000 levels each, 300,000 rows        |       11|       7.1|       4.2|
 
-These are elapsed seconds. Four threads reduced the time by a factor of 1.8 to 2.9. Part of each fit, such as the construction of the design matrices, uses one thread. In our checks the estimates were identical with one and with three threads. The function `turboglmm_threads()` sets the number for a session. For many small models it is preferable to use several processes with one thread each.
+These are elapsed seconds. Four threads reduced the time by a factor of 2.1 to 2.9. Part of each fit, such as the construction of the design matrices, uses one thread. In our checks the estimates were identical with one and with three threads. The function `turboglmm_threads()` sets the number for a session. For many small models it is preferable to use several processes with one thread each.
 
 ## Cost of the default settings {#defaults}
 
@@ -142,11 +186,11 @@ For models with one grouping factor, *turboglmm* by default compares the Laplace
 
 | Random coefficients| Default| `nAGQ = 1`| `nAGQ = 1`, `hessian = FALSE`|
 |-------------------:|-------:|----------:|-----------------------------:|
-|                   1|    0.29|       0.16|                          0.11|
-|                   2|    0.84|       0.24|                          0.17|
-|                   3|     3.6|       0.39|                          0.23|
+|                   1|    0.33|       0.15|                          0.11|
+|                   2|    0.87|       0.27|                          0.16|
+|                   3|     3.7|       0.47|                          0.22|
 
-The comparison with quadrature increased the time by factors of 1.9, 3.5, and 9.1 for one, two, and three random coefficients. The vignette on accuracy describes when the comparison matters.
+The comparison with quadrature increased the time by factors of 2.3, 3.2, and 8 for one, two, and three random coefficients. The vignette on accuracy describes when the comparison matters.
 
 ## Many responses
 
@@ -155,24 +199,27 @@ In studies of gene expression the same model is fitted to thousands of responses
 
 |Function                     | Milliseconds|
 |:----------------------------|------------:|
-|`turboglmm_many()`           |          1.8|
-|`turboglmm()` in a loop      |          2.1|
+|`turboglmm_many()`           |          2.6|
+|`turboglmm()` in a loop      |          3.1|
 |`glmmTMB()` in a loop        |           25|
-|`lme4::glmer.nb()` in a loop |          210|
+|`lme4::glmer.nb()` in a loop |          220|
 
-On one processor, `turboglmm_many()` is only 16% faster than a loop, because most of the time is spent on the fits. Its main advantages are the collected results and the use of several processes. With four processes (`cores = 4`), 1,000 responses required 0.66 seconds, compared with 1.8 with one.
+For 1,000 responses, `turboglmm_many()` took 2.6 seconds of elapsed time with one process and 0.94 seconds with four processes (`cores = 4`). The loop times are averages over the first 200 responses for *turboglmm*, 100 for *glmmTMB*, and 25 for *lme4*.
 
 ## Recommendations for large data
 
 * The first fit of a large model can use `nAGQ = 1`, and the default can be used for the final model.
-* Rows of a binary or count response that share all covariate values and groups can be combined, as `cbind(successes, failures)` for binary data. The likelihood is unchanged up to a constant, and the time decreases in proportion to the number of rows. For Gaussian models this is not necessary, as described above.
+* For binary responses, rows with identical covariates and group memberships can be combined as `cbind(successes, failures)`. The likelihood changes only by a constant factor. For Gaussian models with random intercepts the package combines rows internally as described above.
+
 * With crossed factors, the number of levels of the smaller factors determines the time of the direct method. A factor with a small number of levels, such as a study site, adds little.
 * A message states the expected time if a fit with the direct method may take more than two minutes.
 
 ## Limitations of this comparison
 
-The data are simulated from the fitted models, and the packages were run with one thread and, apart from the changes named at the beginning, their default settings. *lme4* requires less time with other settings. In a [comparison by Ben Bolker](https://math.mcmaster.ca/~bolker/misc/turboglmm_notes.md) for binary data, the optimizer `bobyqa` without the checks of convergence reduced its time by factors of 1.6 to 8, in which case the Hessian is not computed. The setting `nAGQ = 0` also reduces the time, but it changes the estimates. Each time is for one simulated data set, and it is the shortest of three runs if a run took less than 1.5 seconds. *MixedModels.jl* for Julia is not included in the figures. In separate timings with one thread on an Apple M4 Max processor, it required less time than *turboglmm* for Gaussian models with fewer than about 10,000 rows, for which both need at most a few milliseconds, and about the same time for one large crossed design. *turboglmm* required less time for the other Gaussian models and for binary and count responses. The order for Gaussian models can differ on other processors. Among the R packages in the figures, *turboglmm* was the fastest, but its advantage is small in absolute terms when data are small, and the function `bam()` of *mgcv* can be faster for models with smooth terms and few groups (see the README).
+Each comparison uses one simulated data set per design, except for the course evaluations and the study of many responses. The times depend on the computer, the data and the settings of the optimizer. For the main comparisons we took the shortest of three runs, stopping after a run longer than 1.5 seconds. For small Gaussian models in Julia each run averaged 20 fits. The order of the packages can differ on other processors, particularly for Gaussian models. The scripts are in `bench/study` in the source repository.
+
+In a [comparison by Ben Bolker](https://math.mcmaster.ca/~bolker/misc/turboglmm_notes.md) for binary data, the optimizer `bobyqa` without the convergence checks reduced the time for *lme4* by factors of 1.6 to 8. With those settings the Hessian is not computed. The setting `nAGQ = 0` also reduces the time but changes the estimates. For models with smooth terms and few groups, `bam()` in *mgcv* can be faster than *turboglmm* (see the README).
 
 ## Disclaimer
 
-Claude assisted with the writing of this vignette under the supervision of Jared Huling, who has reviewed all of the writing and work.
+Claude and Codex assisted with the writing of this vignette under the supervision of Jared Huling, who has reviewed all of the writing and work.

@@ -26,6 +26,12 @@ test_that("a strong violation is found for each link, and the order of the thres
     }
 })
 
+test_that("crossed random effects require independent clusters for the ordinal test", {
+    f <- turboglmm(y ~ x + (1 | id) + (1 | g), pd, cumulative())
+    expect_error(test_proportional(f), "crossed.*not independent.*'cluster'")
+    expect_error(test_proportional(f, cluster = ~ id), "more than one cluster")
+})
+
 test_that("output, plots, and messages", {
     f <- turboglmm(y ~ x + g + (1 | id), pd, cumulative()); r <- test_proportional(f)
     expect_output(print(r), "proportional odds.*all terms.*common.*above some"); expect_s3_class(plot(r), "ggplot"); expect_silent(ggplot2::ggplot_build(plot(r)))

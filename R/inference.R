@@ -316,9 +316,9 @@ check_laplace <- function(object, draws = 200L, points = 15L) {
     engine_set_state_cpp(e$ptr, it$u, it$beta)
     if (!length(M$factors) || exact_gaussian(object)) { delta <- 0; sh <- list(step = 0 * psi, saddle = FALSE) }
     else if (single) {
-        gh <- gauss_hermite(points)
-        delta <- -engine_agq_value_cpp(e$ptr, psi, gh$node, log(gh$weight)) + engine_eval_cpp(e$ptr, psi, FALSE, FALSE, 1e-16)$value
-        sh <- agq_shift(e$ptr, psi, it$hessian, points); engine_set_state_cpp(e$ptr, it$u, it$beta)
+        sh <- agq_shift(e$ptr, psi, it$hessian, points)
+        delta <- engine_eval_cpp(e$ptr, psi, FALSE, FALSE, 1e-16)$value - sh$value
+        engine_set_state_cpp(e$ptr, it$u, it$beta)
     } else {
         q <- sum(vapply(M$factors, function(f) f$m * f$K, 1))
         eps <- with_seed(1L, matrix(stats::rnorm(q * draws), q, draws))

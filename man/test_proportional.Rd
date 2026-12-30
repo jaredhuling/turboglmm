@@ -15,7 +15,9 @@ test_proportional(object, cluster = NULL, transform = "km", level = 0.95)
 \arguments{
 \item{object}{A model fitted by \code{\link[=turboglmm]{turboglmm()}} with a \code{Surv()} response or with \code{family = cumulative()}.}
 
-\item{cluster}{For ordinal models, the independent clusters, as in \code{\link[=cluster_robust]{cluster_robust()}}. The default is the grouping variable of the random effects with the fewest levels. In a model without random effects, each row is a cluster.}
+\item{cluster}{For ordinal models, the independent clusters, as in \code{\link[=cluster_robust]{cluster_robust()}}. The default is the grouping variable of the random effects with the fewest levels. In a model without random effects, each row is a cluster.
+With crossed random effects, each level of each grouping factor must occur in just one cluster. For example, if pupils rate several teachers,
+\code{cluster = ~ school} can be used if each pupil and each teacher belongs to only one school. Without independent clusters the test is unavailable.}
 
 \item{transform}{For Cox models, the function of time with which the coefficients may change: \code{"km"} (one minus the Kaplan-Meier estimate for all rows), \code{"identity"}, \code{"log"}, or a function of a vector of times.}
 

@@ -24,6 +24,9 @@ void one_thread_cpp() { always_one_thread(); }
 // [[Rcpp::export]]
 Rcpp::IntegerVector openmp_info_cpp() {
 #ifdef _OPENMP
+    // Even querying the runtime can initialize OpenMP again after a fork.
+    if (thread_setting_process() != current_process())
+        return Rcpp::IntegerVector::create(1, 1, 1, 1);
     return Rcpp::IntegerVector::create(1, omp_get_num_procs(), omp_get_thread_limit(), effective_threads());
 #else
     return Rcpp::IntegerVector::create(0, 1, 1, 1);

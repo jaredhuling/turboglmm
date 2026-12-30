@@ -43,9 +43,36 @@ make compare OUT=new
 
 Each simulated data set has its own seed. Other package versions or another computer can nevertheless lead to small numerical differences, so that a count can change if a fit is close to a limit. The forum data are downloaded from the original questions and compared with `study/forum/checksums.csv`, because their authors can change or remove them. The script `study/forum/search.sh` documents how the questions were found. Its results depend on the number of votes and change over time.
 
-## Other vignettes
+## Computing time
 
-The scripts `study/speed_*.R` belong to the speed vignette, and `survey.R` belongs to the vignette on survey weights. The comments at the beginning of each script describe how it is run.
+The R and Julia comparisons use the versions listed in [accuracy_versions.csv](results/accuracy_versions.csv). The Julia scripts use the project in `julia/`. The script that writes data for Julia also needs the R package *data.table*. Run the commands below from `bench/` on an otherwise idle computer. Keep the output from the two sets of comparisons in the same folder.
+
+```sh
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 TURBOGLMM_ACCELERATE=0
+julia --project=julia -e 'using Pkg; Pkg.instantiate()'
+for study in size gaussian crossed options; do
+    Rscript "study/speed_${study}.R"
+done
+Rscript study/speed_julia.R julia
+Rscript study/speed_columns.R julia
+Rscript study/speed_likelihood.R
+mkdir -p work
+Rscript compare.R work
+julia --project=julia --threads=1 compare.jl work > work/compare_julia.log
+Rscript study/speed_readme.R work
+Rscript mgcv.R
+Rscript large_crossed.R 200000 60000 50000 poisson 4
+Rscript large_crossed.R 1000000 100000 50000 poisson 4
+Rscript large_crossed.R 3000000 200000 80000 gaussian 4
+```
+
+For the paired timings on a Mac with Apple silicon and macOS 15 or later, run `Rscript study/speed_accelerate.R work` and copy `work/speed_accelerate.rds` to `results/`. This script switches the library on and off within the R process. The memory table uses earlier measurements of peak resident memory from `/usr/bin/time -l Rscript study/speed_memory.R 1000 turboglmm`, with the level counts and package names in `results/speed_memory.txt`.
+
+Run `Rscript vignettes/_precompile.R speed` from the package folder to update the vignette. The README uses the comparison in `results/speed_readme.csv`. The results for smooth terms and the large crossed models are printed by the last four commands.
+
+## Survey weights
+
+The script `survey.R` reproduces the comparison in the vignette on survey weights.
 
 ## Vignette on Cox models
 

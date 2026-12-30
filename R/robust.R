@@ -93,7 +93,10 @@ cluster_ids <- function(object, cluster, independent = TRUE) {
         if (dependent_levels(t)) stop(sprintf("the random effects of '%s' are correlated between its levels, so the clusters are not independent", t$name), call. = FALSE)
         id <- t$f
         first <- match(levels(id), id)
-        if (any(f != f[first][as.integer(id)])) stop(sprintf("levels of '%s' are in more than one cluster of '%s', so the clusters are not independent", t$name, label), call. = FALSE)
+        if (any(f != f[first][as.integer(id)])) {
+            if (is.null(cluster)) stop(sprintf("the random effects of '%s' and '%s' are crossed, so the levels of '%s' are not independent. Use 'cluster' only if each level of every grouping factor belongs to a single independent cluster", t$name, label, label), call. = FALSE)
+            stop(sprintf("levels of '%s' are in more than one cluster of '%s', so the clusters are not independent", t$name, label), call. = FALSE)
+        }
     }
     if (independent && !is.null(M$rescor)) { id <- M$rescor$f; if (any(f != f[match(levels(id), id)][as.integer(id)])) stop("rows with correlated residuals are in more than one cluster, so the clusters are not independent", call. = FALSE) }
     list(f = f, label = label, m = m)

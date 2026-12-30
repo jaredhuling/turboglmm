@@ -25,6 +25,8 @@
 #' plot should therefore be considered as well.
 #' @param object A model fitted by [turboglmm()] with a `Surv()` response or with `family = cumulative()`.
 #' @param cluster For ordinal models, the independent clusters, as in [cluster_robust()]. The default is the grouping variable of the random effects with the fewest levels. In a model without random effects, each row is a cluster.
+#'   With crossed random effects, each level of each grouping factor must occur in just one cluster. For example, if pupils rate several teachers,
+#'   `cluster = ~ school` can be used if each pupil and each teacher belongs to only one school. Without independent clusters the test is unavailable.
 #' @param transform For Cox models, the function of time with which the coefficients may change: `"km"` (one minus the Kaplan-Meier estimate for all rows), `"identity"`, `"log"`, or a function of a vector of times.
 #' @param level Confidence level of the intervals in the plot.
 #' @param x Result of `test_proportional()`.

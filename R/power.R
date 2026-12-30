@@ -410,11 +410,11 @@ summarize_studies <- function(r, alpha) {
 #' plan <- plan_study(infection ~ treated + (1 | clinic), family = binomial,
 #'                    groups = 30, per_group = 25, treatment = "treated", assigned = "clinic",
 #'                    means = c(0.30, 0.18), icc = 0.03)
-#' power(plan, groups = c(20, 40), nsim = 100, seed = 1)
-#' \donttest{
+#' # Use more simulations for a study design, for example nsim = 1000.
+#' power(plan, groups = c(20, 40), nsim = 50, seed = 1)
+#' @examplesIf interactive()
 #' power(plan, find = "groups", target = 0.9, nsim = 200, seed = 1)
 #' power(plan, find = "effect", target = 0.8, nsim = 200, seed = 1)
-#' }
 #' @name power
 #' @aliases power.turboglmm_plan
 #' @export

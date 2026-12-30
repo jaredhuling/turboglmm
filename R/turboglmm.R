@@ -269,9 +269,9 @@
 #' The Laplace approximation can use either the observed or the expected
 #' information of the random effects. This package and glmmTMB use the observed
 #' information, whereas lme4 uses the expected information. The two are identical
-#' for canonical links (logit, log for counts, and identity for Gaussian
-#' responses) and differ slightly for other links, such as probit or Gamma with a
-#' log link.
+#' for canonical links (logit for binomial, log for Poisson, and identity for Gaussian
+#' responses). They can differ for other links, including the log link for
+#' Gamma and negative binomial responses.
 #' @param formula Model formula with random-effects terms. A formula without
 #'   random effects is also accepted.
 #' @param data Data frame.
@@ -310,7 +310,10 @@
 #'   3 coefficients per level), and quadrature is used for them even when the Laplace fit failed.
 #'   The output of `summary()` includes the number of points. Models compared by [AIC()] should
 #'   use the same number, and [anova()] refits the models when the numbers differ. See also
-#'   [check_laplace()].
+#'   [check_laplace()]. When the automatic quadrature check confirms the Laplace fit,
+#'   `fit$fit$quadrature_check` gives the number of points (`points`) and the quadrature
+#'   log likelihood (`loglik`) at the Laplace estimates. This value requires no refit.
+#'   `logLik(fit)` still returns the maximized Laplace approximation.
 #' @param cov Named list of known covariance matrices, named by grouping factor.
 #' @param cov_inverse Named list of the inverses of known covariance matrices, named by grouping factor. See the section on related levels.
 #' @param correlation One-sided formula for the correlation of the residuals of a Gaussian model with the identity link, for
@@ -676,13 +679,24 @@ fit_model <- function(M, spec, frame, call, formula, REML, nAGQ, start, control)
         rq
     }
     agq_change <- NULL # largest change, in standard errors, expected from more points
+    agq_delta <- NULL
     if (auto && (rescue || quadrature || isTRUE(r$converged)) && largest_sd(ptr, r, FALSE, M$unit) <= 20) {
         last <- c(31L, 31L, 10L)[M$factors[[1L]]$K]; polished <- TRUE; saddle <- FALSE; first <- if (!several && isTRUE(r$converged)) 4L else if (M$factors[[1L]]$K == 3L) 7L else 10L
         if (!isTRUE(r$converged)) { # the Laplace stage failed: start from its result and from moderate values
             try_agq <- function(r, newton) tryCatch(agq_fit(r, first, newton), error = function(e) NULL)
             two <- Filter(Negate(is.null), list(try_agq(r, FALSE), try_agq(list(psi = c(s$beta, if (reduced) others[[length(others)]] else moderate_theta(M, 0.5), s$aux), converged = FALSE), FALSE))); tries <- tries + 1L
             r2 <- if (length(two)) try_agq(two[[which.min(vapply(two, `[[`, 0, "value"))]], TRUE); if (!is.null(r2) && all(is.finite(r2$psi))) { r <- r2; nAGQ <- first; first <- first + 1L } }
-        settled <- function(k) { check <- agq_shift(ptr, r$psi, r$hessian, k, ncol(M$ox$B)); saddle <<- check$saddle; agq_change <<- max(abs(check$shift)); !is.finite(agq_change) || (agq_change < 0.05 && !check$saddle) }
+        settled <- function(k) {
+            check <- agq_shift(ptr, r$psi, r$hessian, k, ncol(M$ox$B))
+            saddle <<- check$saddle
+            agq_change <<- max(abs(check$shift))
+            if (!is.finite(agq_change)) return(TRUE)
+            if (agq_change >= 0.05 || saddle) return(FALSE)
+            # Both objectives include the same penalties at these estimates.
+            if (nAGQ == 1L && is.finite(check$value))
+                agq_delta <<- list(points = k, change = r$value - check$value)
+            TRUE
+        }
         ladder <- if (!several) seq(first, last, by = 3L) else if (M$factors[[1L]]$K == 3L) c(7L, 10L, 13L) else c(10L, 15L, 21L, 31L)
         for (k in ladder[ladder >= first]) {
             if (isTRUE(r$converged) && settled(k)) {
@@ -701,6 +715,8 @@ fit_model <- function(M, spec, frame, call, formula, REML, nAGQ, start, control)
     if (exact && !engine_gram_cpp(ptr) && engine_rows_cpp(ptr) < length(M$data$y)) ptr <- engine_new_cpp(M$data) # for row-level results
     out <- make_fit(M, spec, frame, call, formula, REML, nAGQ, r, ptr, control, tries)
     out$fit$agq_change <- agq_change; out$fit$crossproducts <- crossproducts
+    if (!is.null(agq_delta) && nAGQ == 1L)
+        out$fit$quadrature_check <- list(points = agq_delta$points, loglik = out$loglik + agq_delta$change)
     if (several) { # see wall() in engine.h
         S <- term_cov(M, out$internal$theta)
         big <- vapply(seq_along(M$terms), function(i) term_part(M$terms[[i]]) != "cond" && sqrt(max(diag(S[[i]]))) > 7.99, TRUE)
@@ -765,7 +781,7 @@ agq_shift <- function(ptr, psi, H, k, p = 0L) { # p: number of fixed effects
     # point is not a maximum of the more accurate likelihood.
     saddle <- FALSE
     for (j in setdiff(which(abs(psi) < 1e-3 * se), seq_len(p))) { e <- replace(numeric(length(psi)), j, 0.1 * se[j]); saddle <- saddle || isTRUE(f(psi + e) - 2 * f0 + f(psi - e) < -1e-4) }
-    list(saddle = saddle, step = step, shift = step / se)
+    list(saddle = saddle, step = step, shift = step / se, value = as.numeric(f0))
 }
 approx_shift <- function(objective, psi, H) {
     V <- safe_inverse(H); se <- sqrt(diag(V)); d <- diag(H); d <- sqrt(pmax(d, 1e-8 * max(d)))

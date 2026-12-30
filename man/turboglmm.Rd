@@ -75,7 +75,10 @@ Models with random effects in \code{ziformula} or \code{dispformula} start at 10
 3 coefficients per level), and quadrature is used for them even when the Laplace fit failed.
 The output of \code{summary()} includes the number of points. Models compared by \code{\link[=AIC]{AIC()}} should
 use the same number, and \code{\link[=anova]{anova()}} refits the models when the numbers differ. See also
-\code{\link[=check_laplace]{check_laplace()}}.}
+\code{\link[=check_laplace]{check_laplace()}}. When the automatic quadrature check confirms the Laplace fit,
+\code{fit$fit$quadrature_check} gives the number of points (\code{points}) and the quadrature
+log likelihood (\code{loglik}) at the Laplace estimates. This value requires no refit.
+\code{logLik(fit)} still returns the maximized Laplace approximation.}
 
 \item{cov}{Named list of known covariance matrices, named by grouping factor.}
 
@@ -404,9 +407,9 @@ Residuals, cluster-robust standard errors, and functions based on simulation are
 The Laplace approximation can use either the observed or the expected
 information of the random effects. This package and glmmTMB use the observed
 information, whereas lme4 uses the expected information. The two are identical
-for canonical links (logit, log for counts, and identity for Gaussian
-responses) and differ slightly for other links, such as probit or Gamma with a
-log link.
+for canonical links (logit for binomial, log for Poisson, and identity for Gaussian
+responses). They can differ for other links, including the log link for
+Gamma and negative binomial responses.
 }
 
 \examples{
