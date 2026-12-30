@@ -1,0 +1,157 @@
+---
+title: "Verbal aggression"
+description: "Ordered answers of 316 people to 24 questions, with crossed effects of people and questions."
+---
+
+```{r setup, include = FALSE}
+source("_article.R")
+library(turboglmm); library(ggplot2); turboglmm_threads(1); options(width = 96)
+```
+
+This vignette shows how to analyze a questionnaire with ordered answers, using a mixed model with crossed random effects of the respondents and the questions. The answers "no", "perhaps", and "yes" have an order but no numerical values. Each person answered all questions, so two answers can be similar because they come from the same person or because they belong to the same question. People may also react differently to the situations that the questions describe. We use the functions that check a fitted model to decide which of these differences the model needs, and we show how much the conclusions depend on them.
+
+## The questionnaire
+
+The data `VerbAgg` in the lme4 package contain the answers of 243 women and 73 men to 24 questions about verbal aggression. Each question combines one of four frustrating situations with a reaction. The [documentation of the difR package](https://search.r-project.org/CRAN/refmans/difR/html/verbal.html) lists the situations. In two of them another party is to blame (a bus fails to stop, or a clerk gives wrong information and a train is missed). In the other two, the respondents are themselves to blame (a store closes just as they arrive, or a telephone call is cut off because they have used up their money).
+
+There are three reactions, which are to curse, to scold, and to shout. Each of them is asked about in two ways, as something the person would *want* to do and as something the person *would* do. For example, the question `S1WantShout` is "A bus fails to stop for me. I want to shout", and `S1DoShout` is about actually shouting in the same situation. The combination of 4 situations, 3 reactions, and these 2 forms, called modes in the data, yields the 24 questions.
+
+```{r}
+d <- lme4::VerbAgg
+d$anger <- as.numeric(scale(d$Anger))
+head(d[c("id", "item", "resp", "mode", "situ", "btype", "Gender", "anger")], 3)
+```
+
+The variable `situ` states who is to blame, `btype` is the reaction, and `anger` is the score of the person on a scale for trait anger, in standard deviations. The table shows how often each answer was given.
+
+```{r, echo = FALSE}
+stopifnot(nrow(d) == 7584, nlevels(d$id) == 316, nlevels(d$item) == 24, all(table(d$id) == 24), sum(d$Gender[!duplicated(d$id)] == "M") == 73)
+share <- prop.table(table(paste(d$Gender, d$mode), d$resp), 1)[c("F want", "F do", "M want", "M do"), ]
+knitr::kable(data.frame(c("Women", "Women", "Men", "Men"), c("want", "do"), matrix(paste0(pct(share), "%"), 4)), align = "llrrr", col.names = c("Respondents", "Mode", "no", "perhaps", "yes"))
+```
+
+Women answered "yes" less often when they were asked what they would do than when they were asked what they would want to do. For men, there is almost no difference. We examine how strong the evidence for this pattern is, and how much it varies between people.
+
+## A model with crossed random effects
+
+Let $Y_{ij}$ be the answer of person $i$ to question $j$. The cumulative logit model describes the odds of an answer above "no" and the odds of an answer above "perhaps",
+
+$$\log\frac{P(Y_{ij} > k)}{P(Y_{ij} \le k)} = x_{ij}^\top\beta + b_i + c_j - \theta_k, \qquad k = 1, 2,$$
+
+where $x_{ij}$ contains the characteristics of the person and of the question. The random effect $b_i \sim N(0, \sigma_b^2)$ is the general tendency of person $i$ to give affirmative answers, and $c_j \sim N(0, \sigma_c^2)$ describes the remaining differences between questions with the same characteristics. The thresholds $\theta_1 < \theta_2$ determine how often each answer is used. The vignette on [ordinal outcomes](ordinal.html) explains this model in more detail.
+
+```{r}
+simple <- turboglmm(resp ~ mode * Gender + situ + btype + anger + (1 | id) + (1 | item),
+                    data = d, family = cumulative())
+check_fit(simple)
+```
+
+The search for the estimates was successful, but the last entry shows a problem with the tests of the coefficients. The model assumes that the difference between the reactions, for example between cursing and shouting, is the same for all people. The data suggest that it varies considerably. An analysis that ignores this variation treats the 24 answers of a person as more informative than they are, and its standard errors are too small.
+
+## Random slopes for the characteristics of the questions
+
+The difference between wanting and doing, and the difference between the two kinds of blame, may vary between people as well. We therefore allow the effects of all three characteristics of the questions to differ between people.
+
+```{r}
+varying <- turboglmm(resp ~ mode * Gender + situ + btype + anger +
+                       (1 + mode + situ + btype | id) + (1 | item), data = d, family = cumulative())
+check_fit(varying)
+```
+
+The tests of the coefficients are no longer a concern, but there is a new message. The likelihood of this model contains an integral over the random effects, which is computed with the Laplace approximation. Each person now has five random effects and only 24 answers, and the approximation is less accurate in this case. According to `check_fit()`, a more accurate calculation would change some estimates by more than half a standard error. The function `correct_laplace()` performs this calculation, which includes the next term of the approximation.
+
+```{r}
+fit <- correct_laplace(varying)
+summary(fit)
+```
+
+```{r, include = FALSE}
+stopifnot(check_fit(simple)$status[5] == "problem", check_fit(varying)$status[4] == "problem", all(check_fit(fit)$status == "ok"))
+z <- summary(fit)$coefficients$cond; z0 <- summary(simple)$coefficients$cond; k <- "modedo:GenderM"
+s <- sqrt(diag(fit$Sigma$id)); s1 <- sqrt(diag(varying$Sigma$id)); below <- c(women = pnorm(-z["modedo", 1] / s[[2]]), men = pnorm(-(z["modedo", 1] + z[k, 1]) / s[[2]]))
+sim <- read.csv("../../bench/gallery/verbal-aggression/correction.csv"); of <- function(m, p) sim[sim$method == m & grepl(p, sim$parameter), ]; ratio <- function(m) range(with(of(m, "sd_id"), mean / truth)); items <- with(of("corrected", "situ|btype|modedo$"), (1 - standard_error / deviation)[is.finite(standard_error)])
+stopifnot(all(ratio("corrected") > 0.99, ratio("corrected") < 1.01), all(ratio("Laplace") < 0.98), length(items) == 4)
+```
+
+Because the correction is an approximation as well, we examined it in 200 data sets that were simulated from this model for the same people and questions. Without the correction, the standard deviations between people were underestimated by `r round(100 * (1 - ratio("Laplace")[2]))` to `r round(100 * (1 - ratio("Laplace")[1]))`% on average. With it, the average error was below 1%. The coefficients were accurate in both cases.
+
+A likelihood ratio test for each group of random effects confirms that people differ in all three respects:
+
+```{r}
+test_random(varying)
+```
+
+## Gender and the difference between desired and actual reactions
+
+In the table of answers, women said less often that they would react aggressively than that they would want to, whereas there was almost no such difference for men. The interaction `modedo:GenderM` describes this pattern in the model. In the first model, without random slopes, its t statistic is `r f1(z0[k, "t value"])`, and in the final model it is `r f1(z[k, "t value"])`. The evidence remains strong, but the first model overstates it, because it treats the `r format(nrow(d), big.mark = ",")` answers as if each one provided separate information about this difference. The final model compares `r sum(d$Gender[!duplicated(d$id)] == "F")` women with `r sum(d$Gender[!duplicated(d$id)] == "M")` men.
+
+The coefficients are log odds ratios for a person with average random effects. For the population of respondents, `average_predictions()` estimates the probability of each answer, averaged over the differences between people and questions.
+
+```{r, fig.height = 3.4, fig.alt = "Estimated probabilities of the answers no, perhaps, and yes for women and men, by mode. For women, the probability of no is higher for do than for want, and the probability of yes is lower. For men, the probabilities for the two modes are similar."}
+plot(average_predictions(fit, "mode", by = "Gender"))
+```
+
+```{r}
+average_effects(fit, "mode", by = "Gender")
+```
+
+```{r, include = FALSE}
+a <- as.data.frame(average_effects(fit, "mode", by = "Gender")); w <- a[a$Gender == "F" & a$category == "yes", ]; m <- a[a$Gender == "M" & a$category == "yes", ]
+b <- as.data.frame(average_effects(fit, "btype")); shout <- b[b$contrast == "shout - curse" & b$category == "yes", ]; u <- as.data.frame(average_effects(fit, "situ")); self <- u[u$category == "yes", ]
+points <- function(x) sprintf("%d", abs(pct(x))); stopifnot(w$conf.high < 0, m$conf.low < 0, m$conf.high > 0)
+```
+
+For women, the probability of the answer "yes" is `r points(w$estimate)` percentage points lower for doing than for wanting (95% confidence interval `r points(w$conf.high)` to `r points(w$conf.low)`). For men the estimated difference is `r points(m$estimate)` percentage point, with an interval from a decrease of `r points(m$conf.low)` to an increase of `r points(m$conf.high)`. The interval is wide because there are only 73 men, so a moderate difference among men cannot be excluded.
+
+These averages do not apply to every person. The difference between doing and wanting has a standard deviation of `r f2(s[[2]])` between people on the logit scale, which is as large as the average difference of `r f2(z["modedo", 1])` among women. The figure shows the estimated distributions.
+
+```{r, fold = "Code for the figure", fig.height = 3, fig.alt = "Two normal curves for the difference between doing and wanting on the logit scale. The curve for women is centered at about -1.2 and the curve for men at about -0.2. Both extend to both sides of zero."}
+average <- fixef(fit)[["modedo"]] + c(Women = 0, Men = fixef(fit)[["modedo:GenderM"]])
+between <- sqrt(VarCorr(fit)$id["modedo", "modedo"])
+curves <- expand.grid(difference = seq(-5, 4, 0.05), group = names(average))
+curves$density <- dnorm(curves$difference, average[as.character(curves$group)], between)
+ggplot(curves, aes(difference, density, color = group, linetype = group)) +
+  geom_vline(xintercept = 0, color = "grey60") + geom_line(linewidth = 0.9) +
+  scale_color_manual(values = c(Women = "#0072B2", Men = "#D55E00")) +
+  labs(x = "Difference between doing and wanting (log odds ratio of a person)", y = "Density",
+       color = NULL, linetype = NULL) +
+  theme_bw() + theme(legend.position = "top", panel.grid.minor = element_blank())
+```
+
+A negative value means that the person is less likely to act in this way than to want to. According to the model, this is the case for `r pct(below[["women"]])`% of women and `r pct(below[["men"]])`% of men.
+
+## Differences between the questions
+
+The characteristics of the questions have large effects as well. The probability of "yes" is `r points(self$estimate)` percentage points lower when the respondents are themselves to blame, and it is `r points(shout$estimate)` percentage points lower for shouting than for cursing. The function `average_effects(fit, "btype")` returns all comparisons between the reactions.
+
+The model describes the questions by their characteristics, and the random effects show which questions differ from what these characteristics would suggest:
+
+```{r}
+questions <- ranef(fit)$item
+questions[order(questions[, 1]), , drop = FALSE][c(1:3, 22:24), , drop = FALSE]
+```
+
+```{r, include = FALSE}
+last <- rownames(questions)[order(-questions[, 1])][1:2]; stopifnot(setequal(last, c("S4DoScold", "S4DoCurse")), summary(fit)$coefficients$cond["situself", 2] > 0.1)
+```
+
+The two highest values belong to the telephone call that is cut off (S4). More people would curse or scold in this situation than the model expects from the other questions. The standard deviation between questions with the same characteristics is `r f2(sqrt(fit$Sigma$item[1]))`, which is small compared with the differences between people.
+
+## Limitations
+
+The characteristics of the questions are compared between only 24 questions. The tests of `mode`, `situ`, and `btype` account for this with 20 degrees of freedom, but the variance between questions is underestimated on average with so few of them. In the simulation described above, the standard errors of these coefficients were `r round(100 * min(items))` to `r round(100 * max(items))`% too small. This does not alter the conclusions here, because the effects are large compared with their standard errors. There are also only four situations, two of each kind, so the comparison of the two kinds of blame may not apply to other situations.
+
+```{r, include = FALSE}
+th <- read.csv("../../bench/gallery/verbal-aggression/thresholds.csv"); rownames(th) <- th$coefficient; low <- function(k) f2(th[k, "perhaps"]); high <- function(k) f2(th[k, "yes"]); exceeded <- round(201 * th$p.value - 1); names(exceeded) <- th$coefficient
+stopifnot(exceeded["anger"] == 0, exceeded["situself"] == 3, sort(exceeded)[3] > 30, fixef(fit)["anger"] > th["anger", "perhaps"], fixef(fit)["anger"] < th["anger", "yes"])
+```
+
+The cumulative model also assumes that each characteristic has the same coefficient for the odds of an answer above "no" and for the odds of an answer above "perhaps", which is the proportional odds assumption. The function `test_proportional()` examines it for independent groups and is not available for crossed random effects. We therefore fitted a separate logistic model for each of the two thresholds and compared the coefficients. Because the coefficients also differ by chance, we repeated the comparison in 200 data sets simulated from the cumulative model, in which the assumption holds.
+
+The coefficients of `mode` (`r low("modedo")` and `r high("modedo")`) and of its interaction with gender (`r low("modedo:GenderM")` and `r high("modedo:GenderM")`) are similar at the two thresholds, and so are most others. The coefficient of `anger`, however, is `r low("anger")` for an answer above "no" and `r high("anger")` for an answer above "perhaps", and none of the 200 simulated data sets had a difference as large as this. Trait anger is therefore more strongly related to a definite "yes" than the model states, and its coefficient of `r f2(fixef(fit)["anger"])` is a compromise between the two values. The difference for `situself` (`r low("situself")` and `r high("situself")`) was also larger than in most simulated data sets, with `r exceeded["situself"]` of 200 at least as large.
+
+Finally, the answers describe what people report about themselves. A difference between women and men in these answers may reflect a difference in behavior or in the willingness to report it, and the data cannot distinguish between the two.
+
+## Disclaimer
+
+Claude assisted with the writing of this article under the supervision of Jared Huling, who has reviewed all of the writing and work.

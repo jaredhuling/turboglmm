@@ -74,3 +74,9 @@ For the article on Catholic and public schools, `standard_errors.R` compares the
 ```sh
 cd gallery/schools && Rscript standard_errors.R
 ```
+
+For the article on verbal aggression, `correction.R` compares the estimates with and without the correction of the Laplace approximation in 200 simulated data sets and takes about six minutes. The script `thresholds.R` compares the coefficients of two logistic models, one for each threshold of the ordered answers, and takes about two minutes.
+
+```sh
+cd gallery/verbal-aggression && Rscript correction.R && Rscript thresholds.R
+```
