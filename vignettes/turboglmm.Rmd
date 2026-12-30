@@ -129,6 +129,56 @@ correct_laplace(crossed)
 
 In this example each estimate would change by at most about a tenth of its standard error, so the Laplace approximation is adequate. More generally, the correction reduces the bias of the estimated standard deviations but also increases their variability, and in our simulations their mean squared error changed little. The vignette on [accuracy](accuracy.html#crossed) compares the estimates before and after the correction with those from the exact likelihood, and it describes what other packages provide for such models.
 
+## Observations that belong to several groups
+
+A student who changes schools is influenced by each of the schools attended, so that the test score of this student does not belong to a single group. The random effect of the score can then be specified as a weighted average of the random effects of these schools. Such models are known as multiple membership models. The following simulated data contain the scores of 1,200 students from 40 schools, of whom 360 attended two schools during a period of five years.
+
+```{r, include = FALSE}
+set.seed(7)
+n <- 1200; moved <- 1:360; offered <- rep(0:1, 20)
+students <- data.frame(school1 = sample(40, n, TRUE), school2 = NA, share1 = 1, income = rnorm(n))
+students$school2[moved] <- (students$school1[moved] + sample(39, 360, TRUE) - 1) %% 40 + 1
+students$share1[moved] <- sample(4, 360, TRUE) / 5
+students$share2 <- 1 - students$share1
+average <- function(v) with(students, share1 * v[school1] + ifelse(is.na(school2), 0, share2 * v[school2]))
+students$tutoring <- average(offered)
+students$score <- 50 + 2 * students$income + 3 * students$tutoring + average(rnorm(40, sd = 3)) + rnorm(n, sd = 6)
+students <- students[sample(n), c("score", "income", "school1", "school2", "share1", "share2", "tutoring")]
+rownames(students) <- NULL
+```
+
+```{r}
+head(students)
+```
+
+The variables `share1` and `share2` contain the proportion of the five years that a student spent in each school, and `school2` is missing if there was only one school. Half of the schools offered a tutoring program, and `tutoring` is the proportion of time that the student spent in these schools. The function `mm()` combines the two school variables into one grouping factor:
+
+```{r}
+several <- turboglmm(
+  score ~ income + tutoring + (1 | mm(school1, school2, weights = cbind(share1, share2))),
+  data = students
+)
+summary(several)
+```
+
+Each of the 40 schools has one random effect, which applies to its students in both variables, and one variance is estimated. The standard deviation of `r sprintf("%.1f", sqrt(several$Sigma[[1]][1]))` points describes the differences between schools for students who attended a single school. For a student who divided the time equally between two schools, the standard deviation of the average is smaller by the factor $\sqrt{0.5^2 + 0.5^2} = 0.71$, because the effects of the two schools partly cancel. The coefficient of `tutoring` compares students who spent all five years in schools with the program with students who spent none there.
+
+Without the argument `weights`, the schools of a student have equal weights. The weights are used as given, and a message is printed if they do not add up to one for some rows. In *brms*, which has the same syntax, they are divided by their sum by default.
+
+A common alternative assigns each student to the last school. The vector `offered` is 1 for the schools with the tutoring program and 0 for the others.
+
+```{r}
+students$last <- ifelse(is.na(students$school2), students$school1, students$school2)
+students$last_tutoring <- offered[students$last]
+single <- turboglmm(score ~ income + last_tutoring + (1 | last), data = students)
+VarCorr(single)
+fixef(single)
+```
+
+This model attributes the entire score to the last school, although some of these students spent only one year there. In the simulation, the true coefficient of tutoring and the true standard deviation between schools were both 3. In 400 data sets that were generated in the same way, the model with `mm()` had average estimates of 2.9 and 3.0, compared with 2.5 for both quantities if students were assigned to their last school. The assignment to one school mixes the effects of different schools, so that the schools appear more similar than they are.
+
+For more than two or three groups for each observation, `(1 | mm(W))` accepts a matrix with one row for each observation and one column for each group, which contains the weights and can be sparse. The section on rows with several levels in `?turboglmm` describes this form, random slopes, and the parts of a model that cannot be combined with `mm()`.
+
 ## Smooth terms
 
 The effect of a continuous covariate need not be linear on the scale of the link function. Smooth terms from *mgcv* can be included in the formula, and they are estimated as random effects whose variance determines the amount of smoothing.
