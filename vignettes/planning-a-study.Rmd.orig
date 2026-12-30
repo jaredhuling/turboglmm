@@ -305,7 +305,7 @@ For Gaussian outcomes with a small intraclass correlation and few groups, the si
 
 | Purpose | Call |
 |:--|:--|
-| Describe a design with groups | `plan_study(y ~ x + (1 \| g), groups = , per_group = , treatment = , assigned = , means = , icc = )` |
+| Describe a design with groups | `plan_study(y ~ x + (1 | g), groups = , per_group = , treatment = , assigned = , means = , icc = )` |
 | Describe any other design | `plan_study(formula, data = , treatment = , coefficients = , sd = , test = )` |
 | Use the estimates of an earlier study | `plan_study(fit, groups = , per_group = , treatment = , assigned = , means = )` |
 | Power and false positive rate | `power(plan)` |

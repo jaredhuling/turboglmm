@@ -80,16 +80,16 @@ The outcome determines the `family`, and the remaining structure of the model is
 
 | Structure | Example |
 |:--|:--|
-| Random intercepts and slopes | `(1 + time \| patient)` |
-| Nested groups | `(1 \| school/class)` |
-| Crossed groups | `(1 \| student) + (1 \| item)` |
-| Observations that belong to several groups, such as students who changed schools | `(1 \| mm(school1, school2))` |
-| Several coefficients with a structured covariance matrix | `diag()`, `cs()`, `ar1()`, `toep()`, as in `cs(0 + treatment \| clinic)` |
-| Process at irregular times | `exp(time \| patient)` |
-| Spatial process | `mat(x + y \| 1)` |
-| Many species, items, or outcomes, with a reduced-rank covariance matrix | `rr(0 + species \| site, d = 2)` |
-| Related levels, such as members of a family | `(1 \| person)` with `cov = list(person = K)` for a known matrix `K`, or `cov_inverse` for its sparse inverse |
-| Correlated residuals in Gaussian models | `correlation = ~ ar1(time \| patient)` |
+| Random intercepts and slopes | <code>(1 + time &#124; patient)</code> |
+| Nested groups | <code>(1 &#124; school/class)</code> |
+| Crossed groups | <code>(1 &#124; student) + (1 &#124; item)</code> |
+| Observations that belong to several groups, such as students who changed schools | <code>(1 &#124; mm(school1, school2))</code> |
+| Several coefficients with a structured covariance matrix | `diag()`, `cs()`, `ar1()`, `toep()`, as in <code>cs(0 + treatment &#124; clinic)</code> |
+| Process at irregular times | <code>exp(time &#124; patient)</code> |
+| Spatial process | <code>mat(x + y &#124; 1)</code> |
+| Many species, items, or outcomes, with a reduced-rank covariance matrix | <code>rr(0 + species &#124; site, d = 2)</code> |
+| Related levels, such as members of a family | <code>(1 &#124; person)</code> with `cov = list(person = K)` for a known matrix `K`, or `cov_inverse` for its sparse inverse |
+| Correlated residuals in Gaussian models | <code>correlation = ~ ar1(time &#124; patient)</code> |
 
 ### Other parts of a model
 
@@ -97,8 +97,8 @@ The outcome determines the `family`, and the remaining structure of the model is
 |:--|:--|
 | Nonlinear effects of covariates | `s(x)` and `t2(x, z)`, as in *mgcv* |
 | One curve for each group | `s(x) + s(x, group, bs = "fs")` |
-| Excess zeros | `ziformula = ~ x + (1 \| group)` |
-| Dispersion or residual variance that depends on covariates | `dispformula = ~ x + (1 \| group)` |
+| Excess zeros | <code>ziformula = ~ x + (1 &#124; group)</code> |
+| Dispersion or residual variance that depends on covariates | <code>dispformula = ~ x + (1 &#124; group)</code> |
 | Different baseline hazards in a Cox model | `strata(hospital)` |
 | Sampling weights of a survey | `svyglmm()` with a design from `survey::svydesign()` |
 
@@ -161,10 +161,10 @@ The table reports CPU seconds with one thread for models that use the Laplace ap
 
 | Random effects | *turboglmm* | MixedModels.jl 5.15 | glmmTMB | lme4 2.1-0 |
 |---|---|---|---|---|
-| `(1 \| g1)` | 0.49 | 1.0 | 5.4 | 16 |
-| `(1 \| g1) + (1 \| g2)` | 0.76 | 3.4 | 16 | 103 |
-| `(1 + X1 \| g1) + (1 \| g2)` | 1.2 | 6.6 | 21 | 176 |
-| `(1 \| s) + (1 \| d) + (1 \| dept)` | 2.2 | 15 | 22 | 80 |
+| <code>(1 &#124; g1)</code> | 0.49 | 1.0 | 5.4 | 16 |
+| <code>(1 &#124; g1) + (1 &#124; g2)</code> | 0.76 | 3.4 | 16 | 103 |
+| <code>(1 + X1 &#124; g1) + (1 &#124; g2)</code> | 1.2 | 6.6 | 21 | 176 |
+| <code>(1 &#124; s) + (1 &#124; d) + (1 &#124; dept)</code> | 2.2 | 15 | 22 | 80 |
 
 The maximized log likelihoods of the four packages agree to within 0.015. The times for *turboglmm* include the standard errors of all parameters, and those for *MixedModels.jl*, a Julia package, exclude compilation. All packages were used with their default settings. For *lme4* these include checks of convergence that require many further evaluations of the likelihood. Ben Bolker [repeated the comparison](https://math.mcmaster.ca/~bolker/misc/turboglmm_notes.md) on another computer and found that *lme4* requires 1.6 to 8 times less time for these models with the optimizer `bobyqa` and without these checks, in which case it does not compute the Hessian. By default, models with one grouping factor are also compared with quadrature, which increased the time by a factor of 1.5 for the model in the first row and by a factor of 2.8 when a random slope was added.
 
