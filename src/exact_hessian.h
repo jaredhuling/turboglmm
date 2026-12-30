@@ -57,7 +57,8 @@ Mat mean_slopes(const Vec& psi) {
     return ok ? G : Mat(0, 0);
 }
 bool beta_hessian(const Vec& psi, Mat& Hb) {
-    const int p = P.p, K = K0; if (!psi.allFinite() || !set_parameters(psi)) return false;
+    const int K = K0;
+    if (!psi.allFinite() || !set_parameters(psi)) return false;
     if (!std::isfinite(find_mode(1e-16))) return false;
     std::atomic<bool> ok(true);
     if (!gh_node.size()) {
