@@ -289,12 +289,12 @@ A random effect in the zero-inflation model describes how the probability of an 
 |                                 | More than 0.1 below the best| Of these, without a warning|
 |:--------------------------------|----------------------------:|---------------------------:|
 |turboglmm, default               |                            1|                           1|
-|turboglmm, Laplace approximation |                           58|                          22|
+|turboglmm, Laplace approximation |                           57|                          22|
 |glmmTMB (Laplace approximation)  |                           65|                          22|
 
 
 
-With the Laplace approximation the two packages are similar, and most of the improvement is due to the quadrature that *turboglmm* uses by default for these models. The settings were chosen to be difficult, and we expect smaller differences for data that are more informative. Quadrature requires more time, so that *turboglmm* can be slower than *glmmTMB*. About 95% of the fits required less than 3 seconds, and the longest one 16 seconds. The vignette on [robustness, convergence, and accuracy](https://jaredhuling.org/turboglmm/articles/accuracy.html) reports how often each package attained the maximum for other types of models, and it includes the data sets in which *turboglmm* did not attain it.
+With the Laplace approximation the two packages are similar, and most of the improvement is due to the quadrature that *turboglmm* uses by default for these models. The settings were chosen to be difficult, and we expect smaller differences for data that are more informative. Quadrature requires more time, so that *turboglmm* can be slower than *glmmTMB*. About 95% of the fits required less than 2 seconds, and the longest one 13 seconds. The vignette on [robustness, convergence, and accuracy](https://jaredhuling.org/turboglmm/articles/accuracy.html) reports how often each package attained the maximum for other types of models, and it includes the data sets in which *turboglmm* did not attain it.
 
 ## Limitations
 
