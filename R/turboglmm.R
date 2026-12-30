@@ -217,8 +217,9 @@
 #' observations than columns. Columns that are linear combinations of preceding columns are omitted, and their coefficients are `NA`. The time
 #' and memory for the covariance matrix of the coefficients increase with the third and second power of their number.
 #'
-#' Ordinary matrices are used for [svyglmm()], models with `correlation`, `rr()`, or terms for positions such as `exp()`, models with random effects in
-#' `ziformula` or `dispformula`, and the argument `beta_sd` of [turboglmm_prior()].
+#' Ordinary matrices are used for Cox models, [svyglmm()], models with smooth terms such as `s(x)`, models with `correlation`, `rr()`, or terms for positions such as `exp()`, models with random effects in
+#' `ziformula` or `dispformula`, and the argument `beta_sd` of [turboglmm_prior()]. The results are the same, but more time and memory are needed. A
+#' sparse matrix in the formula is converted for these models, except for Cox models, which require `as.matrix(W)`.
 #' @section Cox models:
 #' A response `Surv(time, status)` or `Surv(start, stop, status)` from the survival package specifies a Cox proportional hazards model with
 #' random effects, as in `Surv(time, status) ~ treatment + (1 | clinic)`. The baseline hazard is not specified, and `strata()` terms

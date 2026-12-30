@@ -4,6 +4,7 @@ This is the first development version. The README lists the available models and
 
 * Observations that belong to several levels of a grouping factor, such as students who attended more than one school, can be described with `mm()` in the formula, as in `(1 | mm(school1, school2))`. The weights of the levels are equal by default and can be specified. The term `(1 | mm(W))` accepts a matrix with one column for each level. See the section on rows with several levels in `?turboglmm`.
 * `plot_groups()` stopped with an error if the model had another grouping factor with numeric identifiers that varied within the groups.
+* Cox models with a sparse matrix in the formula stop with a message that names the solution, and `?turboglmm` lists all models that use ordinary matrices.
 * Models with a sparse matrix in the formula stopped with an error if `data` was an environment and rows had missing values.
 * The argument `cov_inverse` accepts the inverse of a known covariance matrix between the levels of a grouping factor, such as the sparse inverse of the relationship matrix of a pedigree or a phylogeny. The model is the same as with `cov`, but the computation uses only the nonzero elements, so that thousands of related levels are possible.
 * `test_proportional()` tests whether the coefficients of an ordinal model are equal at all thresholds (proportional odds), and its `plot()` method shows the estimates for each threshold.

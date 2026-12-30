@@ -77,3 +77,8 @@ test_that("the printed summary shows a limited number of coefficients", {
     f <- turboglmm(y ~ x + v + (1 | g), transform(ds, v = factor(rep_len(1:90, n)))); s <- summary(f); expect_equal(nrow(coef(s)), 91L)
     out <- capture.output(print(s)); expect_true(any(grepl("The first 60 of 91 coefficients are shown", out))); expect_false(any(grepl("^v90 ", out))); expect_true(any(grepl("^v90 ", capture.output(print(s, max.coef = Inf)))))
 })
+test_that("a Cox model asks for an ordinary matrix, which gives a fit", {
+    set.seed(5521); n <- 400; d <- data.frame(g = factor(rep(1:40, 10)), time = rexp(n), status = 1); W <- Matrix::sparseMatrix(1:n, rep(1:4, each = 100), x = 1, dims = c(n, 4))[, -1]
+    expect_error(turboglmm(survival::Surv(time, status) ~ W + (1 | g), d), "W <- as.matrix\\(W\\)")
+    W <- as.matrix(W); expect_length(fixef(suppressMessages(turboglmm(survival::Surv(time, status) ~ W + (1 | g), d))), 3L)
+})

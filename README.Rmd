@@ -101,6 +101,8 @@ The outcome determines the `family`, and the remaining structure of the model is
 | Dispersion or residual variance that depends on covariates | <code>dispformula = ~ x + (1 &#124; group)</code> |
 | Different baseline hazards in a Cox model | `strata(hospital)` |
 | Sampling weights of a survey | `svyglmm()` with a design from `survey::svydesign()` |
+| Factors with many levels | <code>y ~ x + lecturer + (1 &#124; student)</code>, stored as a sparse matrix automatically |
+| Many indicator variables, or another sparse matrix `W` from the *Matrix* package | <code>y ~ x + W + (1 &#124; group)</code> |
 
 Most of these parts can be combined, but some outcomes have fewer options:
 
@@ -111,6 +113,17 @@ Most of these parts can be combined, but some outcomes have fewer options:
 Combinations that are not available stop with a message.
 
 The parameters are estimated by maximum likelihood or REML, and REML is the default for Gaussian and Cox models. The likelihood is computed by adaptive Gauss-Hermite quadrature or by the Laplace approximation. The function `turboglmm_many()` fits the same model to each column of a matrix of responses.
+
+### Sparse matrices
+
+A design matrix consists mostly of zeros if a factor has many levels or if there are many indicator variables. With sparse storage only the other elements are kept, which can reduce computing time and memory considerably. The model and its estimates are the same as with an ordinary matrix.
+
+* A factor or an interaction of factors is stored as a sparse matrix automatically if it has at least 30 levels and at most 10% of the elements of the design matrix are not zero.
+* A sparse matrix `W` from the *Matrix* package can be a term of the formula and has one coefficient for each column. An interaction with `W` has to be computed before the model is fitted.
+* The coefficients are estimated without selection or shrinkage, so the model needs more observations than columns.
+* Some models convert sparse matrices to ordinary ones, which gives the same results but requires more memory. Examples are models with smooth terms, correlated residuals, or survey weights. Cox models require `as.matrix(W)`.
+
+The section on many covariates in `?turboglmm` lists all of these models. Known covariance matrices (`cov_inverse`) and the weights in `mm()` can also be sparse.
 
 ## Tests, effects, and predictions
 

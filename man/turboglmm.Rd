@@ -346,8 +346,9 @@ All coefficients are estimated by maximum likelihood or restricted maximum likel
 observations than columns. Columns that are linear combinations of preceding columns are omitted, and their coefficients are \code{NA}. The time
 and memory for the covariance matrix of the coefficients increase with the third and second power of their number.
 
-Ordinary matrices are used for \code{\link[=svyglmm]{svyglmm()}}, models with \code{correlation}, \code{rr()}, or terms for positions such as \code{exp()}, models with random effects in
-\code{ziformula} or \code{dispformula}, and the argument \code{beta_sd} of \code{\link[=turboglmm_prior]{turboglmm_prior()}}.
+Ordinary matrices are used for Cox models, \code{\link[=svyglmm]{svyglmm()}}, models with smooth terms such as \code{s(x)}, models with \code{correlation}, \code{rr()}, or terms for positions such as \code{exp()}, models with random effects in
+\code{ziformula} or \code{dispformula}, and the argument \code{beta_sd} of \code{\link[=turboglmm_prior]{turboglmm_prior()}}. The results are the same, but more time and memory are needed. A
+sparse matrix in the formula is converted for these models, except for Cox models, which require \code{as.matrix(W)}.
 }
 
 \section{Cox models}{
