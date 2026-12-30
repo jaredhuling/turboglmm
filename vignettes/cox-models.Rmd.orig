@@ -178,17 +178,17 @@ infection
 ```
 
 ```{r, include = FALSE}
-hi <- exp(c(fixef(infection), confint(infection, 1))); n <- as.data.frame(average_predictions(infection, "treat", times = 365, type = "events")); stopifnot(n$treat == c("placebo", "rIFN-g"))
+hi <- exp(c(fixef(infection), confint(infection, 1))); n <- as.data.frame(average_predictions(infection, "treat", times = 270, type = "events")); stopifnot(n$treat == c("placebo", "rIFN-g"))
 ```
 
-With `type = "events"`, the averages are expected numbers of events up to the given times.
+With `type = "events"`, `average_predictions()` and `average_effects()` estimate the expected number of events up to a given time. We use 270 days, about nine months, because `r sum(tapply(cgd$tstop, cgd$id, max) >= 270)` of the `r nrow(persons)` patients were followed for at least this time, but only `r sum(tapply(cgd$tstop, cgd$id, max) >= 365)` for a full year.
 
 ```{r}
-average_predictions(infection, "treat", times = 365, type = "events")
-average_effects(infection, "treat", times = 365, type = "events", compare = "ratio")
+average_predictions(infection, "treat", times = 270, type = "events")
+average_effects(infection, "treat", times = 270, type = "events", compare = "ratio")
 ```
 
-The expected number of infections in the first year is `r f2(n$estimate[1])` with placebo and `r f2(n$estimate[2])` with gamma interferon. Their ratio, `r f2(hi[1])`, equals the hazard ratio of the model. For a patient with random effect $b_i$, the expected number up to time $t$ is $H_0(t)\exp(\beta x_i + b_i)$, where $H_0(t)$ is the integral of the baseline hazard from 0 to $t$. The average of $\exp(b_i)$ is the same for both treatments and cancels from the ratio. For recurrent events, the hazard ratio is therefore also the ratio of the expected numbers in the population, in contrast to the hazard ratio for a single event.
+The expected number of infections per patient in the first 270 days is `r f2(n$estimate[1])` with placebo and `r f2(n$estimate[2])` with gamma interferon. Their ratio, `r f2(hi[1])`, equals the hazard ratio of the model. For a patient with random effect $b_i$, the expected number up to time $t$ is $H_0(t)\exp(\beta x_i + b_i)$, where $H_0(t)$ is the integral of the baseline hazard from 0 to $t$. The average of $\exp(b_i)$ is the same for both treatments and cancels from the ratio. For recurrent events, the hazard ratio is therefore also the ratio of the expected numbers in the population, in contrast to the hazard ratio for a single event.
 
 The model assumes that an infection does not change the later hazard of the patient. A covariate for the number of previous infections could describe such a change. Covariates that change over time are specified in the same way as recurrent events, with one row for each period in which the covariates are constant and `status` equal to 0 for the periods that end without an event.
 

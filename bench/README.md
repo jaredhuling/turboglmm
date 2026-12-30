@@ -54,3 +54,11 @@ The script `study/cox_groups.R` compares *turboglmm* and *coxme* in 3,000 simula
 ```sh
 Rscript study/cox_groups.R 1000 4 results/cox_groups.rds
 ```
+
+## Applications on the website
+
+The articles in `vignettes/articles` are part of the website and not of the package. The folder `gallery` contains the scripts for results that are not computed when the website is built. The script for the article on recurrent infections simulates 500 trials and takes about half a minute.
+
+```sh
+cd gallery/recurrent-infections && Rscript run.R
+```

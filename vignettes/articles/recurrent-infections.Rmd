@@ -1,0 +1,217 @@
+---
+title: "Recurrent infections in a clinical trial"
+description: "A Cox model with a random effect for each patient, for repeated infections in a placebo-controlled trial of gamma interferon."
+---
+
+```{r setup, include = FALSE}
+source("_article.R")
+library(turboglmm); library(survival); library(ggplot2); turboglmm_threads(1)
+```
+
+Patients with chronic granulomatous disease, an inherited disorder of the immune system, have repeated serious infections. In a randomized trial, 128 of these patients received either gamma interferon or a placebo, and the times of their infections were recorded over about nine months. The main question is how many infections gamma interferon prevents. Some patients had several infections while most had none, so we use a Cox model with a random effect for each patient, which allows some patients to be more susceptible than others. We can then also ask how much the patients differ, and whether having had one infection makes another more likely.
+
+## Infections of the patients
+
+The data frame `cgd` in the [*survival*](https://CRAN.R-project.org/package=survival) package contains the data of this trial. Its help page names the book *Counting Processes and Survival Analysis* by Fleming and Harrington as the source. A patient has one row for each period that ends with an infection, and usually one more row for the time from the last infection to the end of follow-up. The variables `tstart` and `tstop` are the first and last day of the period since randomization, and `status` is 1 if the period ended with an infection.
+
+```{r}
+library(turboglmm)
+library(survival)
+
+cgd <- survival::cgd
+head(cgd[c("id", "treat", "age", "tstart", "tstop", "status")], 4)
+```
+
+```{r histories, fold = "Code for the figure", fig.height = 5.2, fig.alt = "One horizontal line for each of the 128 patients, in two panels for placebo and gamma interferon. Points on the lines mark infections. The placebo panel has many more points, and several placebo patients have between three and seven of them."}
+library(ggplot2)
+end <- aggregate(tstop ~ id + treat, cgd, max)
+end <- end[order(end$treat, end$tstop), ]
+end$row <- ave(end$tstop, end$treat, FUN = seq_along)
+infections <- merge(cgd[cgd$status == 1, c("id", "tstop")], end[c("id", "treat", "row")])
+label <- as_labeller(c(placebo = "Placebo", "rIFN-g" = "Gamma interferon"))
+ggplot(end, aes(y = row)) +
+  geom_segment(aes(x = 0, xend = tstop, yend = row), color = "gray75", linewidth = 0.4) +
+  geom_point(data = infections, aes(x = tstop, color = treat), size = 1.5, show.legend = FALSE) +
+  facet_wrap(~ treat, labeller = label) +
+  scale_color_manual(values = c("#0072B2", "#D55E00")) +
+  labs(x = "Days since randomization", y = "Patients, ordered by length of follow-up") +
+  theme_bw() + theme(panel.grid = element_blank(), axis.text.y = element_blank(), axis.ticks.y = element_blank())
+```
+
+```{r, include = FALSE}
+patients <- cgd[!duplicated(cgd$id), ]; arms <- table(patients$treat); events <- tapply(cgd$status, cgd$treat, sum); count <- tapply(cgd$status, cgd$id, sum)
+last <- tapply(cgd$tstop, cgd$id, max); several <- sum(count >= 2); none <- tapply(count[as.character(patients$id)] == 0, patients$treat, sum); at <- function(t) sum(last >= t)
+```
+
+Each line represents the follow-up of one patient, and each point is an infection. There were `r events[["placebo"]]` infections among the `r arms[["placebo"]]` patients with placebo and `r events[["rIFN-g"]]` among the `r arms[["rIFN-g"]]` patients with gamma interferon. Most patients (`r sum(count == 0)` of 128) had no infection, `r several` had two or more, and one patient had `r max(count)`. This suggests that some patients are more susceptible than others, in which case the infections of the same patient are not independent.
+
+## Treatment effect
+
+Let $x_i$ equal 1 if patient $i$ received gamma interferon and 0 otherwise. The hazard of an infection at time $t$ since randomization is
+
+$$h_i(t) = h_0(t)\,\exp(\beta x_i + b_i), \qquad b_i \sim N(0, \sigma^2),$$
+
+where $h_0(t)$ can have any form. The random effect $b_i$ describes how susceptible patient $i$ is to infections, compared with other patients who receive the same treatment. The argument `id` identifies the rows that belong to the same patient.
+
+```{r}
+fit <- turboglmm(Surv(tstart, tstop, status) ~ treat + (1 | id), data = cgd, id = id)
+summary(fit)
+```
+
+```{r, include = FALSE}
+hr <- exp(c(fixef(fit)[[1]], confint(fit, 1))); s <- sqrt(fit$Sigma[[1]][1]); mhr <- exp(sqrt(2) * s * qnorm(0.75))
+```
+
+The estimated hazard of infection with gamma interferon is `r f2(hr[1])` times the hazard with placebo (95% confidence interval `r f2(hr[2])` to `r f2(hr[3])`). The standard deviation of the random effects is `r f2(s)`. The median hazard ratio in the output expresses it as a ratio: if two patients with the same treatment are chosen at random, the hazard of the more susceptible patient divided by that of the other has a median of `r f1(mhr)`.
+
+Two simpler analyses are also common for such data. We could use only the first infection of each patient, or we could fit a Cox model without random effects to all infections and use standard errors that allow for the dependence within patients.
+
+```{r}
+first <- coxph(Surv(tstop, status) ~ treat, data = cgd, subset = enum == 1)
+clustered <- coxph(Surv(tstart, tstop, status) ~ treat, data = cgd, cluster = id)
+```
+
+```{r, echo = FALSE}
+row <- function(label, n, hr, low, high, se) data.frame(label = label, n = n, hr = f2(hr), interval = paste(f2(low), "to", f2(high)), se = f2(se))
+wald <- function(label, m) { b <- coef(m)[[1]]; se <- sqrt(vcov(m)[1]); row(label, m$nevent, exp(b), exp(b - 1.96 * se), exp(b + 1.96 * se), se) }
+rows <- rbind(wald("First infections only", first), wald("All infections, clustered standard errors", clustered),
+              row("All infections, random effects", sum(cgd$status), hr[1], hr[2], hr[3], sqrt(vcov(fit)[1])))
+knitr::kable(rows, col.names = c("Analysis", "Infections", "Hazard ratio", "95% interval", "Standard error of the log hazard ratio"), align = "lrrrr", row.names = FALSE)
+stopifnot(diff(range(as.numeric(rows$hr))) < 0.02)
+```
+
+The three estimates are nearly the same. The `r sum(cgd$status) - first$nevent` later infections add little precision here because they occurred in only `r several` patients. The reason to use all infections is that we want to know how many of them the treatment prevents, which first infections alone cannot tell us. The reason to use random effects is that they also describe how much the patients differ.
+
+## Number of infections prevented
+
+To see what a hazard ratio of `r f2(hr[1])` means for patients, we estimate the average number of infections per patient with `average_predictions()` and `type = "events"`. We do this for the first 270 days, about nine months. This is as far as the data support well: `r at(270)` patients were followed for at least 270 days, but only `r at(365)` for a full year.
+
+```{r, include = FALSE}
+n <- as.data.frame(average_predictions(fit, "treat", times = 270, type = "events")); p <- as.data.frame(average_predictions(fit, "treat", times = 270)); stopifnot(n$treat == c("placebo", "rIFN-g"), p$treat == c("placebo", "rIFN-g"))
+dn <- as.data.frame(average_effects(fit, "treat", times = 270, type = "events")); dp <- as.data.frame(average_effects(fit, "treat", times = 270))
+```
+
+```{r}
+average_predictions(fit, "treat", times = 270, type = "events")
+average_effects(fit, "treat", times = 270, type = "events")
+```
+
+Among 100 patients like those in the trial, we would expect about `r round(100 * n$estimate[1])` infections in 270 days with placebo and `r round(100 * n$estimate[2])` with gamma interferon. The treatment thus prevents about `r round(-100 * dn$estimate)` infections (95% confidence interval `r round(-100 * dn$conf.high)` to `r round(-100 * dn$conf.low)`).
+
+A patient may be more interested in the chance of having no infection at all, which the same functions estimate without the argument `type`.
+
+```{r}
+average_predictions(fit, "treat", times = 270)
+average_effects(fit, "treat", times = 270)
+```
+
+The estimated probability of no infection in 270 days is `r pct(p$estimate[1])`% with placebo and `r pct(p$estimate[2])`% with gamma interferon, an increase of `r f1(100 * dp$estimate)` percentage points (95% confidence interval `r f1(100 * dp$conf.low)` to `r f1(100 * dp$conf.high)`). These numbers are averages over patients with different susceptibility, as described by the random effects.
+
+## Comparison of the model with the observed infections
+
+These results depend on the model, so we compare it with the data. The black step functions in the figure are the average numbers of infections computed with `survfit()` separately in each group, without assuming a constant hazard ratio. The colored curves are the averages from our model, with 95% confidence bands.
+
+```{r means, fold = "Code for the figure", fig.height = 3.8, fig.alt = "Average number of infections per patient over 330 days. The curves of the model follow the observed step functions closely in both groups. At 330 days, the average is about one infection with placebo and about 0.35 with gamma interferon."}
+model <- average_predictions(fit, "treat", times = seq(5, 330, by = 5), type = "events")
+steps <- survfit(Surv(tstart, tstop, status) ~ treat, data = cgd, id = id)
+observed <- data.frame(time = steps$time, estimate = steps$cumhaz, treat = rep(levels(cgd$treat), steps$strata))
+observed <- rbind(data.frame(time = 0, estimate = 0, treat = levels(cgd$treat)), observed)
+plot(model) +
+  geom_step(data = subset(observed, time <= 330), aes(x = time, y = estimate, group = treat), color = "black", linewidth = 0.4, inherit.aes = FALSE) +
+  labs(x = "Days since randomization", y = "Average number of infections")
+```
+
+The model follows the observed averages closely in both groups. We also want to know whether it describes the differences between patients well. The table shows how many patients had 0, 1, 2, and 3 or more infections, and how many we would expect from the models with and without random effects, given how long each patient was followed.
+
+```{r counts, fold = "Code for the table"}
+same <- turboglmm(Surv(tstart, tstop, status) ~ treat, data = cgd, id = id)
+patients <- aggregate(cbind(tstop, status) ~ id + treat, cgd, function(x) c(max(x), sum(x)))
+patients <- data.frame(id = patients$id, treat = patients$treat, end = patients$tstop[, 1], infections = patients$status[, 2])
+mean_until_end <- function(model, ...) sapply(seq_len(nrow(patients)), function(i)
+  as.numeric(predict(model, patients[i, ], type = "events", times = patients$end[i], ...)))
+
+# expected numbers of patients with 0, 1, 2, and more infections, for normal random effects with standard deviation s
+expected <- function(mean, s) {
+  z <- seq(-7, 7, length.out = 801); weight <- dnorm(z) / sum(dnorm(z))
+  p <- sapply(mean, function(m) sapply(0:2, function(k) sum(weight * dpois(k, m * exp(s * z - s^2 / 2)))))
+  c(rowSums(p), length(mean) - sum(p))
+}
+counts <- rbind(Observed = table(factor(pmin(patients$infections, 3), 0:3)),
+                "Model with random effects" = expected(mean_until_end(fit, marginal = TRUE), sqrt(VarCorr(fit)$id[1])),
+                "Model without random effects" = expected(mean_until_end(same), 0))
+knitr::kable(round(counts), col.names = c("Number of infections", "0", "1", "2", "3 or more"), align = "lrrrr")
+```
+
+```{r, include = FALSE}
+stopifnot(max(abs(counts[1, ] - counts[2, ])) < 2)
+```
+
+Without random effects, we would expect too few patients with no infection (`r round(counts[3, 1])`, but there were `r counts[1, 1]`) and too few with three or more (`r round(counts[3, 4])`, but there were `r counts[1, 4]`). The numbers expected with random effects are close to the observed ones.
+
+## Susceptibility of single patients
+
+The random effects also indicate which patients are especially prone to infections. The exponential of a patient's random effect, obtained with `ranef()`, is the hazard of this patient relative to a typical patient with the same treatment.
+
+```{r}
+patients$relative <- exp(ranef(fit)$id[as.character(patients$id), 1])
+print(head(patients[order(-patients$relative), ], 5), row.names = FALSE)
+```
+
+```{r, include = FALSE}
+top <- patients[which.max(patients$relative), ]; typical <- as.numeric(predict(fit, top, type = "events", times = top$end, re.form = NA)); second <- patients[order(-patients$relative), ][2, ]
+stopifnot(top$id == 2, second$treat == "rIFN-g")
+```
+
+Patient `r top$id` had `r top$infections` infections in `r top$end` days, and we would expect `r f1(typical)` for a typical patient with placebo. The observed number is `r f1(top$infections / typical)` times the expected one, but the predicted relative hazard is only `r f1(top$relative)`. The prediction is closer to 1 because a large number of infections in one patient is partly due to chance. The second patient in the list had only `r second$infections` infections, but this patient received gamma interferon, for which fewer infections are expected.
+
+## Previous infections
+
+An infection might increase the risk of further infections, for example if it damages an organ, or reduce it if the patient subsequently receives better preventive care. A natural way to examine this is a covariate for the number of previous infections.
+
+```{r}
+cgd$previous <- cgd$enum - 1
+no_effects <- turboglmm(Surv(tstart, tstop, status) ~ treat + previous, data = cgd, id = id)
+with_effects <- turboglmm(Surv(tstart, tstop, status) ~ treat + previous + (1 | id), data = cgd, id = id)
+```
+
+```{r, include = FALSE}
+b0 <- exp(c(fixef(no_effects)[["previous"]], confint(no_effects, "previous"))); b1 <- exp(c(fixef(with_effects)[["previous"]], confint(with_effects, "previous")))
+sim <- readRDS("../../bench/gallery/recurrent-infections/previous.rds"); stopifnot(all(sim$converged), b0[2] > 1, b1[1] < 1, b1[3] > 1)
+```
+
+```{r, echo = FALSE}
+knitr::kable(data.frame(c("Without random effects", "With random effects"), f2(c(b0[1], b1[1])), c(paste(f2(b0[2]), "to", f2(b0[3])), paste(f2(b1[2]), "to", f2(b1[3])))),
+             col.names = c("Model", "Hazard ratio for each previous infection", "95% interval"), align = "lrr")
+```
+
+Without random effects, each previous infection appears to increase the hazard by `r round(100 * (b0[1] - 1))`%. It would be easy to conclude that one infection leads to the next. However, a susceptible patient tends to have had more infections in the past and to have more in the future, so we would see such an association even if an infection had no effect on later ones.
+
+To see how large this association can be, we simulated `r nrow(sim)` trials with the treatments and lengths of follow-up of these patients, a hazard ratio of 0.34 for the treatment, and random effects with a standard deviation of 0.87. Previous infections had no effect, so the correct hazard ratio was 1. The median hazard ratio from the model without random effects was `r f2(exp(median(sim$without)))`, and in `r pct(mean(exp(sim$without) >= b0[1]))`% of the trials the hazard ratio was at least as large as the estimate of `r f2(b0[1])` above. Differences between patients alone can therefore explain the estimate.
+
+With random effects, the estimate is below 1, but the confidence interval includes 1. In the simulated trials, this model could not separate the two explanations well with 128 patients: the median hazard ratio was `r f2(exp(median(sim$with)))`, slightly below the correct value, and `r pct(mean(exp(sim$with) <= b1[1]))`% of the trials gave a value of `r f2(b1[1])` or less. The data therefore do not provide evidence that an infection changes the risk of later infections. We also do not include the number of previous infections in the model for the treatment effect, because it is itself affected by the treatment.
+
+## Assessment of the proportional hazards assumption
+
+We have assumed that gamma interferon reduces the hazard by the same factor throughout the trial. The function `test_proportional()` tests this assumption against a hazard ratio that changes over time.
+
+```{r proportional, fig.height = 3.4, fig.alt = "Estimated log hazard ratio of gamma interferon over time with a 95% confidence band. The curve varies around the dashed line of the constant estimate and is below zero until about day 350. It rises above zero at the end, where the band is widest."}
+proportional <- test_proportional(fit)
+proportional
+plot(proportional) + labs(x = "Days since randomization")
+```
+
+```{r, include = FALSE}
+path <- plot(proportional)$data; above <- path$time[path$estimate > 0]; positive <- floor(max(path$time[path$estimate <= 0])); late <- sum(cgd$status == 1 & cgd$tstop > positive)
+outside <- path$time[path$conf.low > fixef(fit)[[1]] | path$conf.high < fixef(fit)[[1]]]
+stopifnot(min(above) > positive, length(outside) == 1, outside == max(cgd$tstop[cgd$status == 1]))
+```
+
+The test does not provide evidence of a change. The estimated log hazard ratio varies around the constant value, which is within the pointwise confidence limits at all times except day `r outside`, the day of the last infection. The estimate is above zero only after day `r positive`, when at most `r at(positive)` patients were still observed and only `r late` infections occurred. The confidence limits are wide because there were only `r sum(cgd$status)` infections, so moderate changes of the treatment effect during the trial cannot be excluded.
+
+## Limitations
+
+The random effects are assumed to be normally distributed and constant during the follow-up. The table of the numbers of infections supports the model but cannot verify these assumptions. The estimates for single patients are uncertain, since most patients had at most one infection. The patients were treated in `r nlevels(factor(cgd$center))` centers, and the article on [Cox models with random effects](../cox-models.html) shows how random effects for the centers are added. That article also describes the estimation method, the comparison with strata, and persons who enter a study late.
+
+## Disclaimer
+
+Claude assisted with the writing of this article under the supervision of Jared Huling, who has reviewed all of the writing and work.
