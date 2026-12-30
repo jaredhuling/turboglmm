@@ -1,0 +1,82 @@
+name: CRAN candidate
+"on": workflow_dispatch
+permissions:
+  contents: read
+
+# Build once. The source archive in the artifact is the file to send to
+# win-builder and, after review, to CRAN. Neither upload happens here.
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: r-lib/actions/setup-pandoc@v2
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: release
+          use-public-rspm: true
+      - uses: r-lib/actions/setup-r-dependencies@v2
+        with:
+          dependencies: '"all"'
+      - name: Build with R-release from the committed sources
+        shell: bash
+        run: |
+          mkdir "$RUNNER_TEMP/candidate"
+          git archive --prefix=turboglmm/ "$GITHUB_SHA" | tar -x -C "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP/candidate"
+          echo "$GITHUB_SHA" > commit.txt
+          R --version | tee build-version.txt
+          R CMD build ../turboglmm
+          sha256sum turboglmm_*.tar.gz | tee SHA256SUMS
+      - uses: actions/upload-artifact@v7
+        with:
+          name: source
+          path: ${{ runner.temp }}/candidate
+          if-no-files-found: error
+
+  check:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: r-lib/actions/setup-pandoc@v2
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: devel
+          use-public-rspm: true
+      - uses: r-lib/actions/setup-r-dependencies@v2
+        with:
+          dependencies: '"all"'
+      - name: Install tools for shell scripts and the PDF manual
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends devscripts qpdf tidy ghostscript \
+            texlive-latex-extra texlive-fonts-recommended texlive-plain-generic lmodern
+      - uses: actions/download-artifact@v8
+        with:
+          name: source
+          path: ${{ runner.temp }}/candidate
+      - name: Check the release archive with R-devel
+        shell: bash
+        working-directory: ${{ runner.temp }}/candidate
+        env:
+          R_RD4PDF: times,hyper
+        run: |
+          test "$(cat commit.txt)" = "$GITHUB_SHA"
+          sha256sum -c SHA256SUMS
+          R --version | tee check-version.txt
+          unset NOT_CRAN
+          R CMD check --as-cran turboglmm_*.tar.gz 2>&1 | tee check.log
+          sha256sum -c SHA256SUMS
+          if grep -Eq '^Status: .*([0-9]+ ERROR|[0-9]+ WARNING)' check.log; then exit 1; fi
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: check-logs
+          path: |
+            ${{ runner.temp }}/candidate/check-version.txt
+            ${{ runner.temp }}/candidate/check.log
+            ${{ runner.temp }}/candidate/turboglmm.Rcheck/00*.*
+            ${{ runner.temp }}/candidate/turboglmm.Rcheck/tests/*.Rout*
