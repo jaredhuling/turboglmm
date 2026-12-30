@@ -62,3 +62,9 @@ The articles in `vignettes/articles` are part of the website and not of the pack
 ```sh
 cd gallery/recurrent-infections && Rscript run.R
 ```
+
+For the article on national soccer teams, `data.R` downloads a fixed version of the [international results](https://github.com/martj42/international_results) collected by Mart Jürisoo (license CC0-1.0) and stores the matches used in the article. The script `tournaments.R` predicts 17 tournaments and takes less than a minute.
+
+```sh
+cd gallery/soccer && Rscript data.R && Rscript tournaments.R
+```

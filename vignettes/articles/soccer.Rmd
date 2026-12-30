@@ -1,0 +1,163 @@
+---
+title: "Strength of national soccer teams"
+description: "A multiple membership model in which each match depends on the strengths of two teams, with predictions for the 2026 World Cup."
+---
+
+```{r setup, include = FALSE}
+source("_article.R")
+library(turboglmm); library(ggplot2); turboglmm_threads(1)
+```
+
+This vignette shows how to fit a mixed model in which each observation belongs to two groups, using the results of international soccer matches. The result of a match depends on the strengths of both teams, so the model needs a random effect for each of them. Because the strengths of all teams are estimated together, the model also accounts for the fact that some teams mostly play weak opponents and others mostly play strong ones, which can make the average result of a team misleading. We fit the model to the matches between the World Cups of 2022 and 2026, and then check how well it predicts the results of the 2026 World Cup.
+
+## Matches
+
+The data are from a [collection of international results](https://github.com/martj42/international_results) for men's teams that is maintained by Mart Jürisoo and released under a CC0 license. We use the matches that were played after the final of the 2022 World Cup, up to and including the final of the 2026 World Cup.
+
+```{r}
+matches <- read.csv("data/soccer.csv")
+matches$difference <- matches$home_score - matches$away_score
+matches$at_home <- ifelse(matches$neutral, 0, 1)
+
+world_cup <- subset(matches, tournament == "FIFA World Cup")
+before <- subset(matches, date < min(world_cup$date))
+head(before[c("date", "home_team", "away_team", "difference", "at_home")], 4)
+```
+
+```{r, include = FALSE}
+teams <- unique(c(before$home_team, before$away_team)); played <- table(c(before$home_team, before$away_team)); n <- function(x) format(x, big.mark = ",")
+stopifnot(nrow(world_cup) == 104, max(before$date) < min(world_cup$date))
+```
+
+There are `r n(nrow(before))` matches of `r length(teams)` teams before the World Cup, and `r nrow(world_cup)` matches of the World Cup itself. The variable `difference` is the number of goals of the first team minus the number of goals of the second. About `r round(100 * mean(before$neutral))`% of the earlier matches were played in a stadium that was not the home of either team, and `at_home` is 0 for them.
+
+## A model with two teams for each match
+
+Let $b_j$ be the strength of team $j$. For match $i$, in which team $h$ is listed first and team $a$ second, the model for the goal difference is
+
+$$y_i = \beta\, x_i + b_h - b_a + \varepsilon_i, \qquad b_j \sim N(0, \sigma_b^2), \qquad \varepsilon_i \sim N(0, \sigma^2),$$
+
+where $x_i$ is 1 if the first team played at home. The strengths are measured in goals. If two teams meet at a neutral place, the expected goal difference is the difference between their strengths, and an average team has a strength of zero. The coefficient $\beta$ is the advantage of playing at home. There is no intercept, because the order of the teams has no meaning at a neutral place.
+
+Each match depends on two levels of the same grouping factor, one with the weight 1 and the other with the weight -1. This is specified with `mm()`:
+
+```{r}
+before$plus <- 1
+before$minus <- -1
+fit <- turboglmm(difference ~ 0 + at_home + (1 | mm(home_team, away_team, weights = cbind(plus, minus))),
+                 data = before)
+summary(fit)
+```
+
+```{r, include = FALSE}
+home <- c(fixef(fit)[[1]], confint(fit, 1)); sb <- sqrt(fit$Sigma[[1]][1]); se <- sigma(fit)
+```
+
+The message is a reminder for models in which the weights are shares of a total. Here the weights describe a difference, so they add up to zero as intended. If we had used the terms `(1 | home_team) + (1 | away_team)`, each team would have had two unrelated strengths, one for the matches in which it is listed first and one for the others.
+
+Playing at home is worth `r f2(home[1])` goals (95% confidence interval `r f2(home[2])` to `r f2(home[3])`). The strengths of the teams have a standard deviation of `r f1(sb)` goals. The residual standard deviation is `r f1(se)` goals, so the result of a single match also depends to a large extent on things other than the strengths of the teams.
+
+## Strength and average result
+
+The estimated strengths are obtained with `ranef()`. We compare them with the average goal difference of each team, and we also compute the average strength of its opponents.
+
+```{r}
+effects <- as.data.frame(ranef(fit))
+strength <- setNames(effects$condval, effects$grp)
+average <- with(before, tapply(c(difference, -difference), c(home_team, away_team), mean))
+opponents <- with(before, tapply(strength[c(away_team, home_team)], c(home_team, away_team), mean))
+```
+
+```{r, echo = FALSE}
+played <- table(c(before$home_team, before$away_team))[names(strength)]; average <- average[names(strength)]; opponents <- opponents[names(strength)]
+rs <- rank(-strength); ra <- rank(-average, ties.method = "min"); show <- c("Spain", "Argentina", "Japan", "Brazil", "Ecuador", "New Caledonia")
+knitr::kable(data.frame(show, as.integer(played[show]), f2(average[show]), ra[show], f2(opponents[show]), f2(strength[show]), rs[show]), row.names = FALSE, align = "lrrrrrr",
+             col.names = c("Team", "Matches", "Average goal difference", "Rank by average", "Average strength of opponents", "Estimated strength", "Rank by strength"))
+stopifnot(rs["Spain"] == 1, rs["Argentina"] == 2, ra["Brazil"] > 40, rs["Brazil"] < 10, ra["New Caledonia"] < 15, rs["New Caledonia"] > 150, opponents["New Caledonia"] < -2, opponents["Brazil"] > 2)
+```
+
+The two rankings differ considerably for some teams. New Caledonia had an average goal difference of `r f1(average["New Caledonia"])`, the `r ra["New Caledonia"]`th best of all `r length(teams)` teams, but against weak opponents, and its estimated strength is below that of an average team. Brazil has only the `r ra["Brazil"]`th best average because its opponents were strong, and is ranked `r rs["Brazil"]`th by the model.
+
+The estimates are also closer to zero for teams with few matches. A team that won its only two or three matches by several goals does not appear at the top of the ranking, because such a result can easily be due to chance.
+
+## Teams of the World Cup
+
+```{r strengths, fold = "Code for the figure", fig.height = 7.4, fig.alt = "Estimated strengths of the 48 teams of the World Cup before the tournament, in descending order with 95% intervals. Spain is first with about 3.6 goals and Argentina second. The eight teams that reached the quarterfinals are marked, and all of them are among the 18 strongest teams."}
+quarterfinalists <- with(tail(world_cup, 8), unique(c(home_team, away_team)))
+cup <- data.frame(team = unique(c(world_cup$home_team, world_cup$away_team)))
+cup$strength <- strength[cup$team]
+cup$margin <- 1.96 * effects$condsd[match(cup$team, effects$grp)]
+cup$stage <- ifelse(cup$team %in% quarterfinalists, "Reached the quarterfinals", "Eliminated earlier")
+ggplot(cup, aes(strength, reorder(team, strength), color = stage)) +
+  geom_linerange(aes(xmin = strength - margin, xmax = strength + margin), linewidth = 0.5) +
+  geom_point(size = 1.8) +
+  scale_color_manual(values = c("gray60", "#0072B2")) +
+  labs(x = "Estimated strength before the World Cup (goals)", y = NULL, color = NULL) +
+  theme_bw() + theme(legend.position = "top", panel.grid.minor = element_blank(), panel.grid.major.y = element_blank(), axis.text.y = element_text(size = 7))
+```
+
+```{r, include = FALSE}
+stopifnot(length(quarterfinalists) == 8, nrow(cup) == 48); inside <- sort(rank(-cup$strength)[match(quarterfinalists, cup$team)]); last <- tail(world_cup, 1); stopifnot(last$home_team == "Spain", last$away_team == "Argentina", last$difference == 1)
+top <- sort(cup$strength, decreasing = TRUE)
+```
+
+The figure shows the `r nrow(cup)` teams that took part in the 2026 World Cup, with their strengths estimated from the matches before the tournament and 95% intervals. Spain and Argentina had the highest estimates. They met in the final, which Spain won 1 to 0. Of the eight teams that reached the quarterfinals, `r sum(inside <= 10)` were among the ten strongest of the tournament according to the model, and all were among the `r max(inside)` strongest.
+
+The intervals of neighboring teams overlap widely. The ten strongest teams differ by only `r f1(top[1] - top[10])` goals, which is about half of the residual standard deviation. The order within this group is therefore quite uncertain, and the best team often does not win.
+
+## Predictions for the World Cup
+
+For the final, we can ask which results were plausible beforehand. The function `predict()` with `interval = "prediction"` returns the expected goal difference and an interval for the result of a single match.
+
+```{r}
+world_cup$plus <- 1
+world_cup$minus <- -1
+final <- tail(world_cup, 1)
+predict(fit, newdata = final, interval = "prediction")
+```
+
+```{r, include = FALSE}
+pf <- predict(fit, final, interval = "prediction")
+```
+
+The model expected the final to be nearly even, with an advantage of `r f1(pf[1, "fit"])` goals for Spain, and any result between a defeat by `r round(-pf[1, "lwr"])` goals and a victory by `r round(pf[1, "upr"])` was compatible with the data.
+
+We now look at all `r nrow(world_cup)` matches. In each of them we call the team with the higher expected result the favorite. The probability that the favorite wins is computed as the probability of a goal difference above 0.5, and the probability of a defeat as that of a difference below -0.5.
+
+```{r}
+expected <- predict(fit, newdata = world_cup, se.fit = TRUE)
+deviation <- sqrt(sigma(fit)^2 + expected$se.fit^2)
+world_cup$advantage <- abs(expected$fit)
+world_cup$win <- 1 - pnorm(0.5, mean = world_cup$advantage, sd = deviation)
+world_cup$defeat <- pnorm(-0.5, mean = world_cup$advantage, sd = deviation)
+world_cup$result <- world_cup$difference * sign(expected$fit)
+```
+
+```{r, echo = FALSE}
+band <- cut(world_cup$advantage, c(0, 0.5, 1, 2, Inf), c("Less than 0.5 goals", "0.5 to 1 goal", "1 to 2 goals", "More than 2 goals"))
+count <- function(x) { v <- as.vector(tapply(x, band, sum)); c(v, sum(v)) }; pair <- function(observed, expected) paste0(count(observed), " (", f1(count(expected)), ")")
+z <- data.frame(c(levels(band), "All matches"), count(rep(1, nrow(world_cup))), with(world_cup, pair(result > 0, win)), with(world_cup, pair(result == 0, 1 - win - defeat)), with(world_cup, pair(result < 0, defeat)))
+knitr::kable(z, col.names = c("Expected advantage of the favorite", "Matches", "Wins (expected)", "Draws (expected)", "Defeats (expected)"), align = "lrrrr")
+others <- read.csv("../../bench/gallery/soccer/tournaments.csv"); total <- colSums(others[-(1:2)]); stopifnot(abs(sum(world_cup$win) - others$expected_wins[others$tournament == "FIFA World Cup" & others$year == 2026]) < 1)
+error <- function(p) sqrt(mean((world_cup$difference - p)^2)); simple <- error(average[world_cup$home_team] - average[world_cup$away_team] + home[1] * world_cup$at_home); model <- error(expected$fit)
+```
+
+Each cell contains the number of matches with this result for the favorite, and in parentheses the number that the model expected. Favorites won `r sum(world_cup$result > 0)` matches, more than the expected `r round(sum(world_cup$win))`, and lost only `r sum(world_cup$result < 0)`, whereas `r round(sum(world_cup$defeat))` defeats were expected. Matches that were decided by a penalty shootout count as draws, because the data contain the score before the shootout.
+
+One tournament cannot show whether such differences are due to chance or to the model. We therefore repeated the analysis for `r nrow(others) - 1` earlier tournaments: the World Cups since 2006, and recent European, South American, and African championships, each predicted from the matches of the preceding three and a half years. In all `r nrow(others)` tournaments together, favorites won `r total[["wins"]]` of `r total[["matches"]]` matches, and `r round(total[["expected_wins"]])` wins were expected. The large number of wins in 2026 is thus not typical. However, there were `r total[["draws"]]` draws, and only `r round(total[["expected_draws"]])` were expected. The model describes the probability that the favorite wins well, but it predicts too few draws and too many defeats of the favorite.
+
+The typical error of the predicted goal difference, measured by the root mean squared error, was `r f2(model)` goals. If we use the difference between the average results of the two teams instead of their estimated strengths, and the same home advantage, the error is `r f2(simple)` goals, and it is `r f2(error(0))` if each match is predicted to be a draw. The residual standard deviation of the model is `r f2(se)` goals, so an error of about this size would remain even if the strengths were known.
+
+## Limitations
+
+The strengths are assumed to be constant between the two World Cups, although teams change with their players and coaches. A friendly match counts as much as a match of a tournament.
+
+The normal distribution is only an approximation for goal differences, which are whole numbers and usually small. This may be the reason for the underestimated number of draws. The model also assumes the same variance for all matches, although the results of very unequal teams vary more.
+
+Nine of the `r length(teams)` teams never played a team outside their own small group. Their strengths can be compared with those of the other teams only through the assumption that all strengths have the same distribution.
+
+The section on observations that belong to several groups in the [introduction](turboglmm.html) describes `mm()` for a more common situation, students who attended more than one school.
+
+## Disclaimer
+
+Claude assisted with the writing of this article under the supervision of Jared Huling, who has reviewed all of the writing and work.

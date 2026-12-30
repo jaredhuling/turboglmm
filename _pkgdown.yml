@@ -31,6 +31,7 @@ articles:
   desc: Analyses of real data that show how the package is used in different fields.
   contents:
   - articles/recurrent-infections
+  - articles/soccer
 - title: Computing time and accuracy
   navbar: Computing time and accuracy
   contents:

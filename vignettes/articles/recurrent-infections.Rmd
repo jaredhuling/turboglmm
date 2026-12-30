@@ -210,7 +210,7 @@ The test does not provide evidence of a change. The estimated log hazard ratio v
 
 ## Limitations
 
-The random effects are assumed to be normally distributed and constant during the follow-up. The table of the numbers of infections supports the model but cannot verify these assumptions. The estimates for single patients are uncertain, since most patients had at most one infection. The patients were treated in `r nlevels(factor(cgd$center))` centers, and the article on [Cox models with random effects](../cox-models.html) shows how random effects for the centers are added. That article also describes the estimation method, the comparison with strata, and persons who enter a study late.
+The random effects are assumed to be normally distributed and constant during the follow-up. The table of the numbers of infections supports the model but cannot verify these assumptions. The estimates for single patients are uncertain, since most patients had at most one infection. The patients were treated in `r nlevels(factor(cgd$center))` centers, and the article on [Cox models with random effects](cox-models.html) shows how random effects for the centers are added. That article also describes the estimation method, the comparison with strata, and persons who enter a study late.
 
 ## Disclaimer
 
