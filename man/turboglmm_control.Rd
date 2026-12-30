@@ -57,7 +57,7 @@ Settings for the optimization, the treatment of separation, and the computation 
 \details{
 With the direct solver, the time for crossed random effects increases with up to the cube of the number of levels
 of the smaller grouping factors. This becomes impractical for data such as ratings of tens of thousands of products by
-as many customers. The iterative solver requires only products of the matrix with vectors. It uses the
+as many customers. The iterative solver requires only products of the matrix with vectors. The solver uses the
 preconditioned conjugate gradient method for linear systems and stochastic Lanczos quadrature (Ubaru,
 Chen, and Saad, 2017) for the log determinant in the Laplace approximation. Kündig and Sigrist (2026) study this
 combination of methods for crossed random effects.
@@ -76,8 +76,8 @@ The iterative solver is available for random effects in the main formula. The fu
 }
 \references{
 Kündig, P. and Sigrist, F. (2026). Scalable Krylov subspace methods for generalized
-mixed-effects models with crossed random effects. \emph{arXiv preprint} arXiv:2505.09552.
+mixed-effects models with crossed random effects. \emph{Journal of Computational and Graphical Statistics}. \doi{10.1080/10618600.2026.2759707}
 
 Ubaru, S., Chen, J., and Saad, Y. (2017). Fast estimation of tr(f(A)) via stochastic Lanczos
-quadrature. \emph{SIAM Journal on Matrix Analysis and Applications}, 38(4), 1075-1099.
+quadrature. \emph{SIAM Journal on Matrix Analysis and Applications}, 38(4), 1075-1099. \doi{10.1137/16M1104974}
 }

@@ -50,6 +50,7 @@ A test that ignores the random effects therefore rejects a true assumption too o
 
 \section{Ordinal models}{
 
+As in the Brant test described by Liu et al. (2023), the test compares coefficients from separate logistic regressions.
 For each threshold, a binary model with the same covariates and random effects is fitted to the outcome "above this category". If the cumulative model is correct,
 the coefficients of all of these models are equal. Their joint covariance matrix is estimated from the contributions of the clusters to the score functions,
 as in \code{\link[=cluster_robust]{cluster_robust()}}, because the binary outcomes of one observation are dependent. The test is Hotelling's test for the differences between the
@@ -80,6 +81,9 @@ fit <- turboglmm(rating ~ treated + (1 | id), d, cumulative())
 test_proportional(fit)
 \dontshow{\}) # examplesIf}
 }
+\references{
+Liu, A., He, H., Tu, X. M., and Tang, W. (2023). On testing proportional odds assumptions for proportional odds models. \emph{General Psychiatry}, 36, e101048. \doi{10.1136/gpsych-2023-101048}
+}
 \seealso{
-\code{\link[=turboglmm]{turboglmm()}} for Cox models, \link{turboglmm_families} for cumulative models, \code{vignette("ordinal")}, and \code{vignette("cox-models")}.
+\code{\link[survival:cox.zph]{survival::cox.zph()}} for Cox models without random effects, \code{\link[=turboglmm]{turboglmm()}} for Cox models, \link{turboglmm_families} for cumulative models, \code{vignette("ordinal")}, and \code{vignette("cox-models")}.
 }

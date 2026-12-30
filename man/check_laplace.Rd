@@ -11,19 +11,25 @@ check_laplace(object, draws = 200L, points = 15L)
 
 \item{draws}{Number of random draws for one part of the second-order term with several grouping factors.}
 
-\item{points}{Number of quadrature points for a model with one grouping factor.}
+\item{points}{Positive whole number of quadrature points per random effect for a model with one grouping factor.}
 }
 \value{
 A data frame of class \code{turboglmm_laplace}: for each parameter the estimate, the approximate
 corrected estimate, and the change in standard errors. In the data frame, standard deviations are on
 the log scale and correlations on the inverse hyperbolic tangent scale, to which their standard errors refer. The printed table
 shows them on their original scale. The corrected values are \code{NA} for covariance matrices that are estimated as singular. The attribute \code{loglik} holds
-the change of the log likelihood at the current estimates.
+the change in log likelihood relative to the Laplace approximation, evaluated at the
+Laplace estimates. The attribute \code{refitted} indicates whether the baseline required a refit.
+Coefficients for dispersion, shape, zero inflation and thresholds are on the scales
+returned by \code{vcov(object, component = "all")} and have the corresponding row names.
 }
 \description{
 The Laplace approximation can be inaccurate for binary data or small counts when there are few
-observations per level and the variances of the random effects are large. This function estimates, without
-refitting the model, how much each parameter estimate is affected.
+observations per level and the variances of the random effects are large. This function estimates
+how much the estimates would change with a more accurate approximation. The comparison
+starts at the Laplace estimates obtained by maximum likelihood. If the supplied fit used
+quadrature, REML or the soft penalty for separation, the model is first refitted to obtain
+these estimates. The correction itself uses one Newton step.
 }
 \details{
 For a model with one grouping factor and at most 3 coefficients per level, the calculation uses the

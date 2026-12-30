@@ -25,7 +25,7 @@ standard error and its p-value are too small. The function fits the model again 
 problem if the likelihood improves by more than would be expected by chance in 5\% of data sets with a constant effect. With more than three
 such coefficients, those with the strongest signs of variation are examined, and with more than 20,000 rows, a part of the data is used. The same condition
 leads to a note below the table of \code{summary()}. For models with overdispersion, the row refers to the p-values as well. A note with 12 or fewer groups states that the data
-cannot show reliably whether an effect is constant. It describes the design and appears for correct models too. The absence of a
+cannot show reliably whether an effect is constant. This note describes the design and can appear even when the model is correct. The absence of a
 message does not guarantee that a p-value is accurate, in particular for binary responses with small groups. The
 checks do not depend on the p-values and do not change them.
 }

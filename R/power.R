@@ -33,7 +33,7 @@
 #' deviations, for independent coefficients, or a covariance matrix.
 #'
 #' @section Fitted models:
-#' A model fitted by [turboglmm()] to data from an earlier study can take the place of `formula`. It supplies the variances of the random effects, the dispersion, and the
+#' A model fitted by [turboglmm()] to data from an earlier study can take the place of `formula`. The fitted model supplies the variances of the random effects, the dispersion, and the
 #' coefficients. The effect of interest must still be given in `means` or `coefficients`, because the power for the estimated effect
 #' only restates the p-value of the earlier study.
 #' @param formula Formula of the planned analysis, as in [turboglmm()], or a fitted model. The left-hand side is the name of the response, which need not exist.

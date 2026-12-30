@@ -13,13 +13,13 @@ library(turboglmm)
 turboglmm_threads(1)
 ```
 
-The package *turboglmm* fits linear and generalized linear mixed models by maximum likelihood or restricted maximum likelihood. Models are specified with the formula syntax of *lme4*, and the response can be continuous, binary, a count, a proportion, or ordinal. The random effects can be nested or crossed, and separate models for excess zeros and for the dispersion are available, as in *glmmTMB*. The computations are designed for large data sets, and the covariates do not need to be rescaled before fitting. For a fitted model, the package provides tests that account for a small number of groups, average effects on the scale of the response, such as risk differences, and checks of the fit.
+This vignette introduces the main functions of *turboglmm*. We fit a mixed logistic model, estimate a difference in risk and examine the uncertainty of the estimate. Later examples illustrate crossed random effects, observations that belong to several groups, smooth curves, zero inflation and fitting the same model to many responses.
 
-This vignette introduces the main functions with simulated and real data, beginning with a random intercept model for a binary outcome. It also explains the default settings that affect the results, such as the approximation of the likelihood and the reference distribution of the tests.
+## Treatment assigned to clinics
 
-## Random intercept model for a binary outcome
+Suppose 60 clinics enroll 12 patients each. We assign 30 clinics to each treatment, and all patients in a clinic receive the same treatment. We would like to estimate how much treatment changes the probability of a binary outcome, averaged over patients of different ages and clinics with different baseline risks.
 
-Suppose that 60 clinics each contribute 12 patients, and that a treatment is assigned to 30 of the clinics. The outcome is binary, and clinics differ in their baseline risk. We simulate data from this design with a log odds ratio of 0.5 for the treatment.
+We simulate outcomes for the 720 patients using a treatment log odds ratio of 0.5. The term `(1 | clinic)` gives each clinic a random intercept and allows patients in the same clinic to have similar outcomes after accounting for age and treatment.
 
 ```{r}
 set.seed(1)
@@ -30,59 +30,11 @@ fit <- turboglmm(y ~ treated + age + (1 | clinic), d, binomial)
 summary(fit)
 ```
 
-The formula syntax is that of *lme4*, so `(1 | clinic)` specifies a random intercept for each clinic. The estimated standard deviation of the intercepts, 0.89, is on the log odds scale and is close to the value of 0.9 used in the simulation. The estimated log odds ratio for the treatment, 0.23, is less than the true value of 0.5 by about one standard error.
-
-The likelihood of this model is an integral over the random effects that has no closed form. The Laplace approximation to this integral is fast, but it can be inaccurate for binary data with few observations per group. For models with one grouping factor, the default `nAGQ = "auto"` therefore compares it with adaptive Gauss-Hermite quadrature and uses quadrature when the two would yield different estimates. The first line of the output shows that 4 quadrature points were used here.
-
-The function `check_fit()` reports the state of the fit in words.
-
-```{r}
-check_fit(fit)
-```
-
-For Gaussian models with the identity link the likelihood has a closed form and no approximation is needed. These models are fitted by REML by default, as in *lme4*. A comparison of models with different fixed effects requires maximum likelihood, in which case the models are refitted and a message reports this.
-
-## Tests with a small number of groups
-
-The treatment in this example varies only between clinics, so the information about its effect depends primarily on the number of clinics. A normal reference distribution does not account for the uncertainty in the estimated variance of the clinics, and as a result it tends to reject too often when there are few groups. For models that are not Gaussian, *turboglmm* uses a t distribution with between-within degrees of freedom: a coefficient of a covariate that is constant within groups receives degrees of freedom based on the number of groups, and other coefficients receive degrees of freedom based on the number of observations. Gaussian models use Satterthwaite degrees of freedom. For these models, `ddf = "kenward-roger"` also adjusts the standard errors for the estimation of the variances and correlations, which matters most when many of them are estimated from few groups.
-
-```{r}
-coef(summary(fit))
-coef(summary(fit, ddf = "asymptotic"))
-```
-
-The second table shows the normal tests used by *lme4* and *glmmTMB* for binary data. With 60 clinics the two p-values for the treatment are nearly the same. The difference is larger with fewer groups. In simulations of binary and Poisson models with a treatment assigned to whole groups, normal tests at the 5% level rejected a true null hypothesis in 7 to 15% of samples with 8 groups, compared with 2 to 9% for between-within tests.
-
-Both tests assume that the variances and correlations in the model are correct. Cluster-robust standard errors relax this assumption, because they estimate the variability of the coefficients from the contributions of the individual clinics to the score.
-
-```{r}
-robust <- cluster_robust(fit)
-confint(robust)
-```
-
-The object returned by `cluster_robust()` contains the new standard errors, and `confint()`, `summary()`, and `anova()` use them in subsequent calculations. These standard errors are justified when the number of clusters is large and can be too small with fewer than about 30 clusters.
-
-The function `test_effects()` tests a term of the formula or a contrast by a method that suits the data. The sign-flip score test, based on the work of Hemerik, Goeman, and Finos (2020) and De Santis et al. (2026), is useful when there are few clusters and the variances may be incorrect. It compares the observed score with the values obtained by changing the signs of the contributions of whole clusters.
-
-```{r}
-test_effects(fit, "treated", method = "flip")
-test_effects(fit, "treated", method = "lr")
-```
-
-The help page `?test_effects` describes the five available methods and reports how often each rejected a true hypothesis in simulations.
-
-## Tests and intervals for random effects
-
-A variance cannot be negative, so the hypothesis that it is zero lies on the boundary of the possible values, and the usual chi-squared distribution yields p-values that are too large. The function `test_random()` accounts for this. A profile likelihood interval is a useful complement, because it describes which standard deviations are compatible with the data.
-
-```{r}
-test_random(fit)
-confint(fit, method = "profile", component = "varpar")
-```
+The estimated log odds ratio for treatment is 0.23, about one standard error below the value of 0.5 used in the simulation. The estimated standard deviation of the random intercepts is 0.89 on the log odds scale, close to the value of 0.9 used to generate the clinic effects.
 
 ## Effects on the probability scale
 
-With a nonlinear link, the probability for a clinic whose random effect is zero differs from the average probability over all clinics. The first describes a typical clinic. The second describes the population of clinics, and it is often the more relevant quantity when a treatment would be used in clinics that were not part of the study.
+Consider two patients aged 50, one assigned to each treatment. We can predict the probability of the outcome in a clinic with a random intercept of zero or average the probability over clinics. For patients who will be treated in new clinics, the average is often of greater interest. With a nonlinear link the average probability depends on the distribution of the clinic effects, which we assume to be normal.
 
 ```{r}
 new <- data.frame(treated = 0:1, age = 50)
@@ -100,7 +52,63 @@ average_effects(fit, "treated")
 average_effects(fit, "treated", compare = "ratio")
 ```
 
-The estimated difference is about 5 percentage points, and the confidence interval includes zero as well as the difference of about 10 percentage points that corresponds to the simulation. When the treatment is randomized, this quantity is an estimate of the average treatment effect.
+Averaging over patient ages and differences in baseline risk between clinics, we estimate that the probability of the outcome is 4.5 percentage points higher with treatment. The 95% confidence interval ranges from a decrease of 6.7 points to an increase of 15.7 points. The data are compatible both with no effect and with the increase of about 10 percentage points used in the simulation.
+
+## Accuracy of the fitted model
+
+With only 12 binary observations per clinic, the Laplace approximation to the likelihood can affect the estimates. For this model, `nAGQ = "auto"` first fits the model by the Laplace approximation and estimates how much the parameters would change with adaptive Gauss-Hermite quadrature. The default tolerance is 0.05 standard errors. The summary reports that the fit used four quadrature points.
+
+For this fit, `check_fit()` reports whether the search converged and whether increasing the number of quadrature points is likely to change the estimates appreciably.
+
+```{r}
+check_fit(fit)
+```
+
+For ordinary generalized linear mixed models this automatic check requires a single grouping factor, at most three random coefficients per level, maximum likelihood and a Hessian. See `?turboglmm` for the remaining restrictions.
+
+## Tests with a small number of groups
+
+The 720 patients contribute information about age, which varies within clinics. Treatment varies only between the 60 clinics. The default [between-within test](https://doi.org/10.1186/s12874-015-0026-x) therefore uses 58 degrees of freedom for treatment, allowing for the intercept and the treatment coefficient. A normal reference distribution can give p-values that are too small when there are few clinics because it neglects uncertainty in the estimated variance between clinics.
+
+```{r}
+coef(summary(fit))
+coef(summary(fit, ddf = "asymptotic"))
+```
+
+The second table shows the normal tests used by *lme4* and *glmmTMB* for binary data. With 60 clinics the two p-values for the treatment are nearly the same. The difference is larger with fewer groups. In simulations of binary and Poisson models with a treatment assigned to whole groups, normal tests at the 5% level rejected a true null hypothesis in 7 to 15% of samples with 8 groups, compared with 2 to 9% for between-within tests.
+
+Both tests assume that the variances and correlations in the model are correct. Cluster-robust standard errors relax this assumption, because they estimate the variability of the coefficients from the contributions of the individual clinics to the score (see [Zeileis, Köll, and Graham, 2020](https://doi.org/10.18637/jss.v095.i01)).
+
+```{r}
+robust <- cluster_robust(fit)
+confint(robust)
+```
+
+The object returned by `cluster_robust()` contains the new standard errors, and `confint()`, `summary()`, and `anova()` use them in subsequent calculations. These standard errors are justified when the number of clusters is large and can be too small with fewer than about 30 clusters.
+
+The function `test_effects()` tests a term of the formula or a contrast by a method that suits the data. The sign-flip score test is useful when there are few independent clusters and the variances may be misspecified. Hemerik, Goeman, and Finos (2020) propose changing the signs of individual score contributions in generalized linear models. In a mixed model, *turboglmm* changes one sign per cluster and applies the standardization of De Santis et al. (2025) to the cluster contributions.
+
+```{r}
+test_effects(fit, "treated", method = "flip")
+test_effects(fit, "treated", method = "lr")
+```
+
+The help page `?test_effects` describes the five available methods and reports how often each rejected a true hypothesis in simulations.
+
+## Gaussian responses
+
+For Gaussian models with an identity link, the likelihood has a closed form. The default is restricted maximum likelihood (REML), as in *lme4*. When models have different fixed effects, `anova()` refits them by maximum likelihood for the comparison.
+
+Tests of fixed effects use [Satterthwaite degrees of freedom](https://doi.org/10.18637/jss.v082.i13) by default. With `ddf = "kenward-roger"` (Kenward and Roger, 1997), the standard errors are also adjusted for uncertainty in the estimated variances and correlations. The adjustment matters most when many covariance parameters are estimated from few groups.
+
+## Tests and intervals for random effects
+
+Zero is the smallest possible variance. At this boundary the usual chi-squared distribution yields p-values that are too large. The function `test_random()` accounts for this. A profile likelihood interval shows which standard deviations are compatible with the data.
+
+```{r}
+test_random(fit)
+confint(fit, method = "profile", component = "varpar")
+```
 
 ## Separation
 
@@ -112,7 +120,7 @@ sep <- turboglmm(y ~ treated + rare + (1 | clinic), d, binomial)
 fixef(sep)
 ```
 
-*turboglmm* detects this situation, refits the model with the penalty of Sterzinger and Kosmidis (2023), and reports that it did so. The penalty becomes negligible as the sample size increases, and the estimate for `rare` is large but finite. The data still contain little information about the size of this effect, so the estimate should be interpreted with caution. The help page `?turboglmm_prior` describes the penalty.
+*turboglmm* detects this situation, refits the model with the penalty of Sterzinger and Kosmidis (2023), and reports the use of the penalty. The penalty becomes negligible as the sample size increases, and the estimate for `rare` is large but finite. The data still contain little information about the size of this effect, so the estimate should be interpreted with caution. The help page `?turboglmm_prior` describes the penalty.
 
 ## Crossed random effects
 
@@ -127,11 +135,11 @@ check_laplace(crossed)
 correct_laplace(crossed)
 ```
 
-In this example each estimate would change by at most about a tenth of its standard error, so the Laplace approximation is adequate. More generally, the correction reduces the bias of the estimated standard deviations but also increases their variability, and in our simulations their mean squared error changed little. The vignette on [accuracy](accuracy.html#crossed) compares the estimates before and after the correction with those from the exact likelihood, and it describes what other packages provide for such models.
+In this example each estimate would change by at most about a tenth of its standard error, so the Laplace approximation is adequate. More generally, the correction reduces the bias of the estimated standard deviations but also increases their variability, and in our simulations their mean squared error changed little. The vignette on [accuracy](accuracy.html#crossed) compares the estimates before and after the correction with those from the exact likelihood and describes what other packages provide for such models.
 
 ## Observations that belong to several groups
 
-A student who changes schools is influenced by each of the schools attended, so that the test score of this student does not belong to a single group. The random effect of the score can then be specified as a weighted average of the random effects of these schools. Such models are known as multiple membership models. The following simulated data contain the scores of 1,200 students from 40 schools, of whom 360 attended two schools during a period of five years.
+A student who changes schools is influenced by each of the schools attended, so that the test score of this student does not belong to a single group. The random effect of the score can then be specified as a weighted average of the random effects of these schools. Such models are known as multiple membership models (Browne, Goldstein, and Rasbash, 2001). The following simulated data contain the scores of 1,200 students from 40 schools, of whom 360 attended two schools during a period of five years.
 
 ```{r, include = FALSE}
 set.seed(7)
@@ -196,7 +204,7 @@ The estimated curve resembles the sine function used in the simulation, and the 
 
 ### One curve for each group
 
-The random intercept shifts the curve of a group up or down, and it does not change its shape. In studies of growth or of repeated measurements over time, the shape often differs between subjects as well. The data set `ChickWeight` contains the weights of 50 chicks on four diets, measured up to 12 times during three weeks. The following model has a curve for each diet and, in addition, a random curve for each chick, which is specified by `bs = "fs"` as in *mgcv*. We compare it with a model in which the chicks differ in their intercepts and slopes.
+The random intercept shifts the curve of a group up or down without changing the shape of the curve. In studies of growth or of repeated measurements over time, the shape often differs between subjects as well. The data set `ChickWeight` contains the weights of 50 chicks on four diets, measured up to 12 times during three weeks. The following model has a curve for each diet and, in addition, a random curve for each chick, specified by `bs = "fs"` as in *mgcv* (see [Pedersen et al., 2019](https://doi.org/10.7717/peerj.6876)). We compare the model with random curves to a model in which the chicks differ in their intercepts and slopes.
 
 ```{r, eval = requireNamespace("mgcv", quietly = TRUE)}
 w <- as.data.frame(ChickWeight)
@@ -213,9 +221,9 @@ plot_groups(curves_fit, "Time", groups = c("1", "24", "45")) +
   ggplot2::labs(x = "Day", y = "Log weight")
 ```
 
-The plots of the package are *ggplot2* objects, so labels, themes, and layers can be added to them, as with `labs()` here.
+Chick 24 stopped growing after about one week, which a straight line for the deviation from its diet cannot describe. The curves of the chicks are random effects, so they are shrunk toward the curve of the diet when a chick has few measurements, and the uncertainty of the comparison between diets accounts for the variation between chicks.
 
-Chick 24 stopped growing after about one week, which a straight line for the deviation from its diet cannot describe. The curves of the chicks are random effects, so they are shrunk toward the curve of the diet when a chick has few measurements, and the uncertainty of the comparison between diets accounts for the variation between chicks. The number of groups can be large, because only the coefficients of a row's own group enter the computation for that row. The help page `?smooth_terms` describes further options, for example deviations whose variance differs between treatments.
+The plot is a *ggplot2* object, so `labs()` can change its labels. The number of groups can be large because only the coefficients of a row's own group enter the computation for that row. The help page `?smooth_terms` describes further options, for example deviations whose variance differs between treatments.
 
 ## Random effects for zero inflation and dispersion
 
@@ -234,7 +242,7 @@ The term `zi~clinic` is the random intercept of the zero-inflation model, on the
 
 ## One model for many responses
 
-In genomics and imaging studies the same model is often fitted to thousands of responses. The function `turboglmm_many()` fits these models and adjusts the p-values for multiple testing with the method of Benjamini and Hochberg. We simulate 40 responses, the first five of which differ between the two groups.
+In genomics and imaging studies the same model is often fitted to thousands of responses. The function `turboglmm_many()` fits these models and adjusts the p-values across responses separately for each coefficient using the method of [Benjamini and Hochberg (1995)](https://doi.org/10.1111/j.2517-6161.1995.tb02031.x). We simulate 40 responses, the first five of which differ between the two groups.
 
 ```{r}
 set.seed(4)
@@ -252,12 +260,16 @@ Fitted models can be used with *emmeans* and *marginaleffects* for contrasts and
 
 ## References
 
-De Santis, R., Goeman, J. J., Hemerik, J., Davenport, S., and Finos, L. (2026). Inference in generalized linear models with robustness to misspecified variances. *arXiv preprint* arXiv:2209.13918.
+Browne, W. J., Goldstein, H., and Rasbash, J. (2001). Multiple membership multiple classification (MMMC) models. *Statistical Modelling*, 1(2), 103-124. [doi:10.1177/1471082X0100100202](https://doi.org/10.1177/1471082X0100100202)
 
-Hemerik, J., Goeman, J. J., and Finos, L. (2020). Robust testing in generalized linear models by sign flipping score contributions. *Journal of the Royal Statistical Society: Series B*, 82(3), 841-864.
+De Santis, R., Goeman, J. J., Hemerik, J., Davenport, S., and Finos, L. (2025). Inference in generalized linear models with robustness to misspecified variances. *Journal of the American Statistical Association*, 120(552), 2762-2771. [doi:10.1080/01621459.2025.2491775](https://doi.org/10.1080/01621459.2025.2491775)
 
-Sterzinger, P. and Kosmidis, I. (2023). Maximum softly-penalized likelihood for mixed effects logistic regression. *Statistics and Computing*, 33(2), 53.
+Hemerik, J., Goeman, J. J., and Finos, L. (2020). Robust testing in generalized linear models by sign flipping score contributions. *Journal of the Royal Statistical Society: Series B*, 82(3), 841-864. [doi:10.1111/rssb.12369](https://doi.org/10.1111/rssb.12369)
+
+Kenward, M. G. and Roger, J. H. (1997). Small sample inference for fixed effects from restricted maximum likelihood. *Biometrics*, 53(3), 983-997. [doi:10.2307/2533558](https://doi.org/10.2307/2533558)
+
+Sterzinger, P. and Kosmidis, I. (2023). Maximum softly-penalized likelihood for mixed effects logistic regression. *Statistics and Computing*, 33(2), 53. [doi:10.1007/s11222-023-10217-3](https://doi.org/10.1007/s11222-023-10217-3)
 
 ## Disclaimer
 
-Claude assisted with the writing of this vignette under the supervision of Jared Huling, who has reviewed all of the writing and work.
+Claude and Codex assisted with the writing of this vignette under the supervision of Jared Huling, who has reviewed all of the writing and work.

@@ -8,13 +8,15 @@ source("_article.R")
 library(turboglmm); library(ggplot2); turboglmm_threads(1); options(width = 96)
 ```
 
-This vignette shows how to analyze a questionnaire with ordered answers, using a mixed model with crossed random effects of the respondents and the questions. The answers "no", "perhaps", and "yes" have an order but no numerical values. Each person answered all questions, so two answers can be similar because they come from the same person or because they belong to the same question. People may also react differently to the situations that the questions describe. We use the functions that check a fitted model to decide which of these differences the model needs, and we show how much the conclusions depend on them.
+This article illustrates how to analyze ordered questionnaire responses when each person answers the same set of questions. We fit a cumulative logit model with crossed random effects for people and questions and examine how the choice of random slopes affects inference.
+
+A bus fails to stop. One question asks whether the respondent would want to shout and another whether the respondent would shout. We compare how often respondents answered "yes" to the two forms of the question and whether the difference varied between women and men.
 
 ## The questionnaire
 
 The data `VerbAgg` in the lme4 package contain the answers of 243 women and 73 men to 24 questions about verbal aggression. Each question combines one of four frustrating situations with a reaction. The [documentation of the difR package](https://search.r-project.org/CRAN/refmans/difR/html/verbal.html) lists the situations. In two of them another party is to blame (a bus fails to stop, or a clerk gives wrong information and a train is missed). In the other two, the respondents are themselves to blame (a store closes just as they arrive, or a telephone call is cut off because they have used up their money).
 
-There are three reactions, which are to curse, to scold, and to shout. Each of them is asked about in two ways, as something the person would *want* to do and as something the person *would* do. For example, the question `S1WantShout` is "A bus fails to stop for me. I want to shout", and `S1DoShout` is about actually shouting in the same situation. The combination of 4 situations, 3 reactions, and these 2 forms, called modes in the data, yields the 24 questions.
+There are three reactions, which are to curse, to scold, and to shout. Each of them is asked about in two ways, as something the person would *want* to do and as something the person *would* do. For example, the question `S1WantShout` is "A bus fails to stop for me. I want to shout", and `S1DoShout` asks whether the respondent would shout in the same situation. The combination of 4 situations, 3 reactions, and these 2 forms, called modes in the data, yields the 24 questions.
 
 ```{r}
 d <- lme4::VerbAgg
@@ -46,7 +48,7 @@ simple <- turboglmm(resp ~ mode * Gender + situ + btype + anger + (1 | id) + (1 
 check_fit(simple)
 ```
 
-The search for the estimates was successful, but the last entry shows a problem with the tests of the coefficients. The model assumes that the difference between the reactions, for example between cursing and shouting, is the same for all people. The data suggest that it varies considerably. An analysis that ignores this variation treats the 24 answers of a person as more informative than they are, and its standard errors are too small.
+The random intercepts allow some people to answer affirmatively more often than others and some questions to elicit more affirmative answers than others. The model assumes, however, that the difference between reactions such as cursing and shouting is the same for all respondents. The last row of `check_fit()` suggests that this assumption affects the tests of the coefficients.
 
 ## Random slopes for the characteristics of the questions
 
@@ -58,7 +60,7 @@ varying <- turboglmm(resp ~ mode * Gender + situ + btype + anger +
 check_fit(varying)
 ```
 
-The tests of the coefficients are no longer a concern, but there is a new message. The likelihood of this model contains an integral over the random effects, which is computed with the Laplace approximation. Each person now has five random effects and only 24 answers, and the approximation is less accurate in this case. According to `check_fit()`, a more accurate calculation would change some estimates by more than half a standard error. The function `correct_laplace()` performs this calculation, which includes the next term of the approximation.
+Allowing the slopes to vary resolves the warning about the tests. The model now has five random effects per person and only 24 answers per person. With so little information about each random effect, the Laplace approximation to the likelihood is less accurate. According to `check_fit()`, a more accurate calculation would change some estimates by more than half a standard error. The function `correct_laplace()` performs this calculation, which includes the next term of the approximation.
 
 ```{r}
 fit <- correct_laplace(varying)
@@ -73,9 +75,9 @@ sim <- read.csv("../../bench/gallery/verbal-aggression/correction.csv"); of <- f
 stopifnot(all(ratio("corrected") > 0.99, ratio("corrected") < 1.01), all(ratio("Laplace") < 0.98), length(items) == 4)
 ```
 
-Because the correction is an approximation as well, we examined it in 200 data sets that were simulated from this model for the same people and questions. Without the correction, the standard deviations between people were underestimated by `r round(100 * (1 - ratio("Laplace")[2]))` to `r round(100 * (1 - ratio("Laplace")[1]))`% on average. With it, the average error was below 1%. The coefficients were accurate in both cases.
+To assess the accuracy of the correction, we simulated 200 data sets from this model for the same people and questions. Without the correction, the standard deviations between people were underestimated by `r round(100 * (1 - ratio("Laplace")[2]))` to `r round(100 * (1 - ratio("Laplace")[1]))`% on average. After correction, the average error was below 1%. The coefficients were accurate in both cases.
 
-A likelihood ratio test for each group of random effects confirms that people differ in all three respects:
+Likelihood ratio tests provide evidence of differences between people in all three sets of slopes.
 
 ```{r}
 test_random(varying)
@@ -83,7 +85,7 @@ test_random(varying)
 
 ## Gender and the difference between desired and actual reactions
 
-In the table of answers, women said less often that they would react aggressively than that they would want to, whereas there was almost no such difference for men. The interaction `modedo:GenderM` describes this pattern in the model. In the first model, without random slopes, its t statistic is `r f1(z0[k, "t value"])`, and in the final model it is `r f1(z[k, "t value"])`. The evidence remains strong, but the first model overstates it, because it treats the `r format(nrow(d), big.mark = ",")` answers as if each one provided separate information about this difference. The final model compares `r sum(d$Gender[!duplicated(d$id)] == "F")` women with `r sum(d$Gender[!duplicated(d$id)] == "M")` men.
+In the table of answers, women said less often that they would react aggressively than that they would want to, whereas there was almost no such difference for men. The interaction `modedo:GenderM` describes this pattern in the model. In the first model, without random slopes, its t statistic is `r f1(z0[k, "t value"])` and the corresponding t statistic in the final model is `r f1(z[k, "t value"])`. The evidence for the interaction remains strong. The first model overstates the evidence because the random intercepts alone impose a common difference between question forms for people of the same gender. Allowing this difference to vary by person reflects the uncertainty of comparing `r sum(d$Gender[!duplicated(d$id)] == "F")` women with `r sum(d$Gender[!duplicated(d$id)] == "M")` men.
 
 The coefficients are log odds ratios for a person with average random effects. For the population of respondents, `average_predictions()` estimates the probability of each answer, averaged over the differences between people and questions.
 
@@ -118,7 +120,7 @@ ggplot(curves, aes(difference, density, color = group, linetype = group)) +
   theme_bw() + theme(legend.position = "top", panel.grid.minor = element_blank())
 ```
 
-A negative value means that the person is less likely to act in this way than to want to. According to the model, this is the case for `r pct(below[["women"]])`% of women and `r pct(below[["men"]])`% of men.
+A negative value means that the respondent is less likely to report that they would react aggressively than that they would want to. According to the model, this is the case for `r pct(below[["women"]])`% of women and `r pct(below[["men"]])`% of men.
 
 ## Differences between the questions
 
@@ -135,7 +137,7 @@ questions[order(questions[, 1]), , drop = FALSE][c(1:3, 22:24), , drop = FALSE]
 last <- rownames(questions)[order(-questions[, 1])][1:2]; stopifnot(setequal(last, c("S4DoScold", "S4DoCurse")), summary(fit)$coefficients$cond["situself", 2] > 0.1)
 ```
 
-The two highest values belong to the telephone call that is cut off (S4). More people would curse or scold in this situation than the model expects from the other questions. The standard deviation between questions with the same characteristics is `r f2(sqrt(fit$Sigma$item[1]))`, which is small compared with the differences between people.
+The two highest values belong to the telephone call that is cut off (S4). Respondents reported that they would curse or scold more often in this situation than we would predict from the characteristics of the questions alone. The standard deviation between questions with the same characteristics is `r f2(sqrt(fit$Sigma$item[1]))`, which is small compared with the differences between people.
 
 ## Limitations
 
@@ -146,7 +148,7 @@ th <- read.csv("../../bench/gallery/verbal-aggression/thresholds.csv"); rownames
 stopifnot(exceeded["anger"] == 0, exceeded["situself"] == 3, sort(exceeded)[3] > 30, fixef(fit)["anger"] > th["anger", "perhaps"], fixef(fit)["anger"] < th["anger", "yes"])
 ```
 
-The cumulative model also assumes that each characteristic has the same coefficient for the odds of an answer above "no" and for the odds of an answer above "perhaps", which is the proportional odds assumption. The function `test_proportional()` examines it for independent groups and is not available for crossed random effects. We therefore fitted a separate logistic model for each of the two thresholds and compared the coefficients. Because the coefficients also differ by chance, we repeated the comparison in 200 data sets simulated from the cumulative model, in which the assumption holds.
+The cumulative model also assumes that each characteristic has the same coefficient for the odds of an answer above "no" and for the odds of an answer above "perhaps", which is the proportional odds assumption. The function `test_proportional()` tests this assumption for independent groups. The test is unavailable for crossed random effects. We therefore fitted a separate logistic model for each of the two thresholds and compared the coefficients. Because the coefficients also differ by chance, we repeated the comparison in 200 data sets simulated from the cumulative model, in which the assumption holds.
 
 The coefficients of `mode` (`r low("modedo")` and `r high("modedo")`) and of its interaction with gender (`r low("modedo:GenderM")` and `r high("modedo:GenderM")`) are similar at the two thresholds, and so are most others. The coefficient of `anger`, however, is `r low("anger")` for an answer above "no" and `r high("anger")` for an answer above "perhaps", and none of the 200 simulated data sets had a difference as large as this. Trait anger is therefore more strongly related to a definite "yes" than the model states, and its coefficient of `r f2(fixef(fit)["anger"])` is a compromise between the two values. The difference for `situself` (`r low("situself")` and `r high("situself")`) was also larger than in most simulated data sets, with `r exceeded["situself"]` of 200 at least as large.
 
@@ -154,4 +156,4 @@ Finally, the answers describe what people report about themselves. A difference 
 
 ## Disclaimer
 
-Claude assisted with the writing of this article under the supervision of Jared Huling, who has reviewed all of the writing and work.
+Claude and Codex assisted with the writing of this article under the supervision of Jared Huling, who has reviewed all of the writing and work.

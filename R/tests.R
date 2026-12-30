@@ -6,7 +6,7 @@
 #'
 #' The methods differ in what they assume and in the computation they require.
 #' \describe{
-#'   \item{`"wald"`}{Compares the estimate with its standard error. It requires no further fit. With `ddf` other than
+#'   \item{`"wald"`}{Compares the estimate with its standard error without refitting the model. With `ddf` other than
 #'     `"asymptotic"`, the reference distribution is F or t, which accounts for a small number of groups. After
 #'     [cluster_robust()], the robust covariance matrix is used.}
 #'   \item{`"lr"`}{Compares the likelihood with that of a fit under the hypothesis. Unlike the Wald test, it does not
@@ -15,13 +15,13 @@
 #'     distribution for `ddf = "asymptotic"`.}
 #'   \item{`"score"`}{Uses the derivative of the log likelihood at the fit under the hypothesis.}
 #'   \item{`"flip"`}{Compares the score with the values obtained by changing the signs of the contributions of whole clusters
-#'     at random. It does not require the variances and correlations in the model to be correct, only that the clusters are independent and that
+#'     at random. The sign-flip test allows misspecified variances and correlations but requires that the clusters are independent and that
 #'     the mean is correct. The method is that of Hemerik, Goeman, and Finos (2020)
-#'     with the standardization of De Santis et al. (2026), which we apply to the contributions of clusters to the
+#'     with the standardization of De Santis et al. (2025), which we apply to the contributions of clusters to the
 #'     marginal likelihood of the mixed model.}
 #'   \item{`"bootstrap"`}{Compares the likelihood ratio statistic with its values in data simulated from the fit
-#'     under the hypothesis. It assumes that the model is correct but does not rely on a large
-#'     number of groups. It requires two fits for each simulated data set.}
+#'     under the hypothesis. The bootstrap assumes a correctly specified model but does not require many
+#'     groups. Each simulated data set requires two fits.}
 #' }
 #' The choice matters most when there are few groups or when the model may be wrong. We simulated binary and Poisson responses with 8 to 40 groups of 10 observations
 #' and tested effects that were zero at the 5% level. When the model was correct, Wald, score, and likelihood ratio tests rejected in at most 8, 7, and 6% of samples. With `ddf = "asymptotic"`,
@@ -47,11 +47,11 @@
 #' @param seed Random seed for `"flip"` and `"bootstrap"`. The state of the random number generator is restored afterward.
 #' @return A data frame of class `turboglmm_test` with one row per test: the statistic, its degrees of freedom, and the
 #'   p-value. For `"wald"` tests of a single combination it also contains the estimate and its standard error.
-#' @references De Santis, R., Goeman, J. J., Hemerik, J., Davenport, S., and Finos, L. (2026). Inference in generalized linear models with robustness to
-#'   misspecified variances. *arXiv preprint* arXiv:2209.13918.
+#' @references De Santis, R., Goeman, J. J., Hemerik, J., Davenport, S., and Finos, L. (2025). Inference in generalized linear models with robustness to
+#'   misspecified variances. *Journal of the American Statistical Association*, 120(552), 2762-2771. \doi{10.1080/01621459.2025.2491775}
 #'
 #'   Hemerik, J., Goeman, J. J., and Finos, L. (2020). Robust testing in generalized linear models by sign flipping score
-#'   contributions. *Journal of the Royal Statistical Society: Series B*, 82(3), 841-864.
+#'   contributions. *Journal of the Royal Statistical Society: Series B*, 82(3), 841-864. \doi{10.1111/rssb.12369}
 #' @seealso [average_effects()] for the size of an effect on the scale of the response, [test_random()] for random effects.
 #' @examples
 #' set.seed(1)
@@ -218,20 +218,23 @@ boot_test <- function(object, h, nsim, cores) {
 #' Under the hypothesis the variance is zero, which is on the boundary of the parameter space, and the usual chi-squared distribution of the
 #' likelihood ratio statistic then yields p-values that are too large. With `method = "mixture"`, a random effect that has one
 #' coefficient and c covariances with others is compared with an equal mixture of chi-squared distributions with c and c + 1 degrees of freedom, where the
-#' distribution with 0 degrees of freedom is a point mass at zero. This is a large-sample result that assumes that
-#' the other variances are positive. For a term that removes several coefficients at once, such as the indicators of a factor, no simple mixture is available, and the
+#' distribution with 0 degrees of freedom is a point mass at zero. For example, testing a random slope that is correlated with a random intercept removes both the slope variance
+#' and one covariance, so the two degrees of freedom are 1 and 2. Baey, Cournède, and Kuhn (2019) derive the large-sample
+#' distributions for diagonal and unstructured covariance matrices. The remaining covariance matrix must be positive definite. For a term that removes several coefficients at once, such as the indicators of a factor, no simple mixture is available, and the
 #' conservative chi-squared distribution is used, which the output marks.
 #'
 #' For a reduced-rank term `rr()` of rank d, the test compares the model with one of rank d - 1, or with a model without the term if d = 1. The likelihood ratio
 #' statistic then has no simple reference distribution, so the p-value is available only with `method = "bootstrap"`.
 #'
-#' With `method = "bootstrap"`, the statistic is compared with its values in data simulated from the smaller model. It applies in
-#' each of these cases and does not require a large number of groups, but it takes longer.
+#' With `method = "bootstrap"`, the statistic is compared with its values in data simulated from the smaller model. The bootstrap applies in
+#' each of these cases and can be used with few groups, at the cost of additional computing time.
 #' @param object A model fitted by [turboglmm()].
 #' @param method The reference distribution; see Details.
 #' @param nsim,cores,seed As in [test_effects()].
 #' @return A data frame of class `turboglmm_test` with one row for each random effect that can be removed: the likelihood ratio statistic, the number of
 #'   parameters removed, the reference distribution, and the p-value.
+#' @references Baey, C., Cournède, P.-H., and Kuhn, E. (2019). Asymptotic distribution of likelihood ratio test statistics for variance components in nonlinear mixed effects models.
+#'   *Computational Statistics & Data Analysis*, 135, 107-122. \doi{10.1016/j.csda.2019.01.014}
 #' @seealso [test_effects()] for fixed effects; `confint(method = "profile", component = "varpar")` for intervals for standard deviations.
 #' @examples
 #' set.seed(1)

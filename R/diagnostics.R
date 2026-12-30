@@ -14,9 +14,9 @@
 #' them by the standard errors of the original fit. If a coefficient cannot be estimated without a group,
 #' its change and Cook's distance are missing.
 #'
-#' Without `group`, `cooks.distance()` applied to a fitted model returns a value for each observation, for which no refits are needed. It is
-#' computed from the Pearson residual \eqn{r_i} and the leverage \eqn{h_i} as \eqn{r_i^2 h_i / \{p (1 - h_i)^2\}}, as in *lme4*, and
-#' regards the variance parameters as known. `hatvalues()` returns the leverages, defined as the variance of the linear predictor,
+#' When `group` is omitted, `cooks.distance()` computes Cook's distance for each observation without refitting the model. As in *lme4*, the calculation
+#' treats the variance parameters as known. For Pearson residual \eqn{r_i} and leverage \eqn{h_i}, Cook's distance is \eqn{r_i^2 h_i / \{p (1 - h_i)^2\}}.
+#' `hatvalues()` returns the leverages, defined as the variance of the linear predictor,
 #' including the random effects, multiplied by the weight of the observation in the last iteration. Their sum is the effective number of parameters.
 #' @param model A fitted model, or for `cooks.distance()`, `dfbeta()`, and `dfbetas()` also the result of `influence()`.
 #' @param group The groups to leave out, given as a one-sided formula such as `~ school` or as a vector with one element per observation used in the fit.
@@ -24,7 +24,7 @@
 #' @param ... Passed to `influence()` if `group` is given.
 #' @return `influence()` returns an object of class `turboglmm_influence` with components `coefficients` and `varpar`
 #'   (estimates without each group, one row per group), `cooks.distance`, `nobs` (number of observations in each group), and `estimate`, `se`, and
-#'   `estimate_varpar` from the original fit. It has methods for `print()`, `plot()`, and `as.data.frame()`.
+#'   `estimate_varpar` from the original fit. The returned object has methods for `print()`, `plot()`, and `as.data.frame()`.
 #' @examples
 #' set.seed(3)
 #' d <- data.frame(school = factor(rep(1:12, each = 10)), x = rnorm(120))

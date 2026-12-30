@@ -9,7 +9,9 @@ vignette: >
 
 
 
-*turboglmm* fits cumulative models, such as the proportional odds model, to outcomes with ordered categories. They are specified with `family = cumulative()`, and the formula, the random effects, and the functions for tests and predictions are the same as for other response distributions. This article fits a cumulative logit model to repeated ratings by the same people, reports the results as the probability of each rating, and examines the proportional odds assumption.
+This vignette illustrates how to fit a cumulative logit model with `family = cumulative()`, estimate probabilities for each response category and assess the proportional odds assumption. We use repeated ratings from a tasting study.
+
+A high rating in this study means that the respondent thinks the sample differs from a reference product. Some respondents report a difference even when given the reference itself. Repeated ratings allow us to distinguish this tendency from differences in the ability to tell the two products apart.
 
 ## Ratings of soup samples
 
@@ -37,7 +39,7 @@ round(observed, 2)
 #>   Test 0.09 0.09 0.05 0.05 0.14 0.59
 ```
 
-Rating 6 was given to 59% of the test samples and to 30% of the reference samples. The ratings of one respondent are not independent, however, because some people tend to choose high ratings for any sample. People can also differ in their ability to distinguish the products.
+Respondents were sure that the sample differed from the reference (rating 6) for 59% of test samples and 30% of reference samples. The repeated observations on a person are dependent, so we allow each respondent to have a different baseline tendency to give high ratings and a different response to the test product.
 
 ## The cumulative logit model
 
@@ -115,9 +117,9 @@ probabilities <- average_predictions(fit, "PROD")
 plot(probabilities)
 ```
 
-<img src="ordinal-figs/probabilities-1.png" alt="" width="100%" />
+<img src="ordinal-figs/probabilities-1.png" alt="Rating 6 means the respondent is sure the sample differs from the reference. This rating is more probable for test samples, whereas the other five ratings are more probable for reference samples." width="100%" />
 
-The differences between the products and their standard errors are obtained from `average_effects()`.
+The largest difference is in the probability of a response of 6. We use `average_effects()` to estimate this difference and its confidence interval along with those for the other five ratings.
 
 
 ``` r
@@ -137,7 +139,7 @@ average_effects(fit, "PROD")
 
 
 
-The test product increases the probability of rating 6 by 28 percentage points (95% confidence interval 24 to 33), and each of the other ratings becomes less likely. The six differences add up to zero, because the probabilities of the ratings add up to one for each product.
+The observed difference for rating 6 was 29 percentage points. The model gives an estimated increase of 28 percentage points (95% confidence interval 24 to 33), and each of the other ratings becomes less likely. The six differences add up to zero, because the probabilities of the ratings add up to one for each product.
 
 For single rows of the data, `predict(fit)` returns one column for each rating. These predictions use the estimated random effects of the respondent, and `predict(fit, newdata, marginal = TRUE)` averages over the random effects instead.
 
@@ -161,7 +163,7 @@ proportional
 
 
 
-The test does not provide evidence against equal odds ratios (p = 0.16). The plot shows the estimates with 95% confidence intervals, and the dashed line is the common estimate of the model.
+The estimated log odds ratio for a rating above 1 is 0.93. For the other four thresholds the estimates range from 1.26 to 1.40. The dashed line marks the common estimate of 1.31.
 
 
 ``` r
@@ -170,9 +172,9 @@ plot(proportional)
 
 <img src="ordinal-figs/proportional-1.png" alt="Log odds ratio of the test product for a rating above each of the five lower categories, with 95% confidence intervals and a dashed line at the common estimate. The estimates for the thresholds above 2 to above 5 are close to the line. The estimate for a rating above 1 is smaller and has the widest interval." width="100%" />
 
-The estimates for the four upper thresholds lie between 1.26 and 1.40, close to the common estimate of 1.31. The first estimate, for a rating above 1, is smaller. It is also the least precise, because only 12% of all ratings equal 1. The cumulative model therefore seems adequate for these data.
+The first estimate is the least precise because only 12% of all ratings equal 1. The common log odds ratio lies within the confidence interval at each threshold, and the test provides little evidence of a departure from proportional odds (p = 0.16).
 
-Each estimate comes from a mixed logistic model for the binary outcome "rating above $k$", with the same covariates and random effects as the cumulative model. If the cumulative model is correct, these models have the same coefficients. The test accounts for the fact that the five outcomes are computed from the same ratings, and it treats the respondents as independent.
+As in the Brant test described by [Liu et al. (2023)](https://doi.org/10.1136/gpsych-2023-101048), we compare coefficients from separate logistic regressions at each threshold. Here the ratings are repeated within respondents, so we fit a mixed logistic model for the binary outcome "rating above $k$", with the same covariates and random effects as the cumulative model. If the cumulative model is correct, these models have the same coefficients. The test treats respondents as independent and accounts for the dependence among the five outcomes derived from the same ratings.
 
 A large p-value does not show that the odds ratios are equal, particularly with few respondents, and in large data sets a small p-value can result from differences that do not matter for the application. The size of the differences should therefore be considered as well. If they are considerable, the odds ratios for the single thresholds can be reported instead of the common one. *turboglmm* does not fit cumulative models in which the effect of a covariate depends on the threshold. In the *ordinal* package, `clm()` allows such effects for data without random effects, and `clmm2()` allows them with one random intercept.
 
@@ -192,16 +194,16 @@ c(turboglmm = fixef(laplace)[["PRODTest"]], clmm = clmm_fit$beta[["PRODTest"]])
 #>  1.298946  1.298952
 ```
 
-By default, *turboglmm* used adaptive quadrature with 4 points for these data, which approximates the likelihood more accurately. The log likelihood of the first model above is therefore -2659.79 instead of -2661.59.
+The default fit used adaptive quadrature with 4 points. Its reported log likelihood is -2659.79, compared with -2661.59 for the Laplace fit. The two numbers refer to different approximations. To compare the optimizers, use the two Laplace fits above.
 
 The names of two links require attention. In *turboglmm*, as in `MASS::polr()` and `ordinal::clm()`, `"cloglog"` refers to $P(Y \le k) = 1 - \exp\{-\exp(c_k - \eta)\}$. In version 2023.12.4.1 of *ordinal*, `clmm()` fits this model for `link = "loglog"`, and `link = "cloglog"` yields a different model. We found this by comparing `clmm()` with `clm()` for a variance close to zero, where the two functions should agree.
 
 ## Options and limitations
 
-The available links are `"logit"`, `"probit"`, `"cloglog"`, and `"cauchit"`, as in `cumulative("probit")`. The formula can include nested and crossed random effects, smooth terms, and the correlation structures that are available for other response distributions. The response is usually an ordered factor. For an unordered factor, the order of its levels is used, so it should be checked before the model is fitted.
+The available links are `"logit"`, `"probit"`, `"cloglog"`, and `"cauchit"`, as in `cumulative("probit")`. The formula can include nested and crossed random effects, smooth terms, and the correlation structures that are available for other response distributions. The response is usually an ordered factor. For an unordered factor, `turboglmm()` uses the order of the factor levels. Check the order before fitting the model.
 
 REML estimation and zero inflation are not available for ordinal responses. Models for categories without an order, such as the choice between several products, are not available either.
 
 ## Disclaimer
 
-Claude assisted with the writing of this vignette under the supervision of Jared Huling, who has reviewed all of the writing and work.
+Claude and Codex assisted with the writing of this vignette under the supervision of Jared Huling, who has reviewed all of the writing and work.

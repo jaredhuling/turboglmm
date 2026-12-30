@@ -695,6 +695,9 @@ print_notes <- function(x) {
 #' The default is `"satterthwaite"` for Gaussian models with the identity link, `"between-within"` for other models with
 #' random effects, and the number of clusters minus one after [cluster_robust()].
 #'
+#' Kuznetsova, Brockhoff, and Christensen (2017) describe the Satterthwaite approximation for tests of fixed effects in linear mixed models.
+#' Li and Redden (2015) compare the between-within approximation with other choices for binary outcomes in cluster-randomized trials.
+#'
 #' With `"between-within"`, a coefficient whose covariate is constant within the levels of a grouping factor,
 #' or that has a random slope for that factor, receives the number of levels minus the number of such
 #' coefficients. In simulations of binary and Poisson models with a treatment assigned to whole groups,
@@ -722,7 +725,11 @@ print_notes <- function(x) {
 #'   used by lme4 and glmmTMB for models that are not Gaussian.
 #' @param ... Not used.
 #' @references Kenward, M. G., and Roger, J. H. (1997). Small sample inference for fixed effects from restricted maximum likelihood.
-#'   *Biometrics*, 53(3), 983-997.
+#'   *Biometrics*, 53(3), 983-997. \doi{10.2307/2533558}
+#'
+#'   Kuznetsova, A., Brockhoff, P. B., and Christensen, R. H. B. (2017). lmerTest package: tests in linear mixed effects models. *Journal of Statistical Software*, 82(13), 1-26. \doi{10.18637/jss.v082.i13}
+#'
+#'   Li, P. and Redden, D. T. (2015). Comparing denominator degrees of freedom approximations for the generalized linear mixed model in analyzing binary outcome in small sample cluster-randomized trials. *BMC Medical Research Methodology*, 15, 38. \doi{10.1186/s12874-015-0026-x}
 #' @return A list of class `summary.turboglmm`, with coefficient tables in `coefficients` and the Pearson residuals in
 #'   `residuals`. Its `print()` method has the arguments `signif.stars`, `correlation`, and `max.coef`, the number of coefficients shown for each part of the model (60 by default); the correlation matrix of the fixed effects is
 #'   shown by default for up to 10 coefficients.

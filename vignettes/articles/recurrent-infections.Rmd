@@ -8,7 +8,9 @@ source("_article.R")
 library(turboglmm); library(survival); library(ggplot2); turboglmm_threads(1)
 ```
 
-Patients with chronic granulomatous disease, an inherited disorder of the immune system, have repeated serious infections. In a randomized trial, 128 of these patients received either gamma interferon or a placebo, and the times of their infections were recorded over about nine months. The main question is how many infections gamma interferon prevents. Some patients had several infections while most had none, so we use a Cox model with a random effect for each patient, which allows some patients to be more susceptible than others. We can then also ask how much the patients differ, and whether having had one infection makes another more likely.
+This article illustrates how to use a Cox model with random effects to estimate the number of infections a treatment prevents and the probability of remaining free of infection. We also examine whether having an infection changes the risk of a subsequent one.
+
+Patients with chronic granulomatous disease, an inherited disorder of the immune system, can have repeated serious infections. In a randomized trial, 128 patients received gamma interferon or placebo and were followed for about nine months. Most had no infections, while a few had several. A random effect for each patient allows for differences in susceptibility among patients on the same treatment.
 
 ## Infections of the patients
 
@@ -62,7 +64,7 @@ summary(fit)
 hr <- exp(c(fixef(fit)[[1]], confint(fit, 1))); s <- sqrt(fit$Sigma[[1]][1]); mhr <- exp(sqrt(2) * s * qnorm(0.75))
 ```
 
-The estimated hazard of infection with gamma interferon is `r f2(hr[1])` times the hazard with placebo (95% confidence interval `r f2(hr[2])` to `r f2(hr[3])`). The standard deviation of the random effects is `r f2(s)`. The median hazard ratio in the output expresses it as a ratio: if two patients with the same treatment are chosen at random, the hazard of the more susceptible patient divided by that of the other has a median of `r f1(mhr)`.
+The estimated hazard of infection with gamma interferon is `r f2(hr[1])` times the hazard with placebo (95% confidence interval `r f2(hr[2])` to `r f2(hr[3])`). The standard deviation of the random effects is `r f2(s)`. The [median hazard ratio](https://doi.org/10.1002/sim.7188) expresses this variation on the hazard ratio scale. For two randomly selected patients receiving the same treatment, the ratio of the higher hazard to the lower has a median of `r f1(mhr)`.
 
 Two simpler analyses are also common for such data. We could use only the first infection of each patient, or we could fit a Cox model without random effects to all infections and use standard errors that allow for the dependence within patients.
 
@@ -80,11 +82,11 @@ knitr::kable(rows, col.names = c("Analysis", "Infections", "Hazard ratio", "95% 
 stopifnot(diff(range(as.numeric(rows$hr))) < 0.02)
 ```
 
-The three estimates are nearly the same. The `r sum(cgd$status) - first$nevent` later infections add little precision here because they occurred in only `r several` patients. The reason to use all infections is that we want to know how many of them the treatment prevents, which first infections alone cannot tell us. The reason to use random effects is that they also describe how much the patients differ.
+The three estimates of the hazard ratio were similar. The `r sum(cgd$status) - first$nevent` later infections added little precision because they occurred in only `r several` patients. Counting only first infections, however, would leave us unable to estimate the total number of infections prevented. We use all infections to estimate the expected number per patient and report separately the probability of remaining free of infection.
 
 ## Number of infections prevented
 
-To see what a hazard ratio of `r f2(hr[1])` means for patients, we estimate the average number of infections per patient with `average_predictions()` and `type = "events"`. We do this for the first 270 days, about nine months. This is as far as the data support well: `r at(270)` patients were followed for at least 270 days, but only `r at(365)` for a full year.
+We chose 270 days, about nine months, because `r at(270)` patients were followed for at least that long and only `r at(365)` for a full year. With `type = "events"`, `average_predictions()` estimates the mean number of infections per patient by that time.
 
 ```{r, include = FALSE}
 n <- as.data.frame(average_predictions(fit, "treat", times = 270, type = "events")); p <- as.data.frame(average_predictions(fit, "treat", times = 270)); stopifnot(n$treat == c("placebo", "rIFN-g"), p$treat == c("placebo", "rIFN-g"))
@@ -96,9 +98,11 @@ average_predictions(fit, "treat", times = 270, type = "events")
 average_effects(fit, "treat", times = 270, type = "events")
 ```
 
-Among 100 patients like those in the trial, we would expect about `r round(100 * n$estimate[1])` infections in 270 days with placebo and `r round(100 * n$estimate[2])` with gamma interferon. The treatment thus prevents about `r round(-100 * dn$estimate)` infections (95% confidence interval `r round(-100 * dn$conf.high)` to `r round(-100 * dn$conf.low)`).
+Among 100 patients like those in the trial, we would expect about `r round(100 * n$estimate[1])` infections in 270 days with placebo and `r round(100 * n$estimate[2])` with gamma interferon. The estimated number of infections prevented per 100 patients is `r round(-100 * dn$estimate)` infections (95% confidence interval `r round(-100 * dn$conf.high)` to `r round(-100 * dn$conf.low)`).
 
-A patient may be more interested in the chance of having no infection at all, which the same functions estimate without the argument `type`.
+## Patients without an infection
+
+Preventing several infections in one patient affects the count more than it affects the proportion of patients with any infection. To estimate the probability of remaining free of infection, we use the same functions with their default settings.
 
 ```{r}
 average_predictions(fit, "treat", times = 270)
@@ -109,7 +113,7 @@ The estimated probability of no infection in 270 days is `r pct(p$estimate[1])`%
 
 ## Comparison of the model with the observed infections
 
-These results depend on the model, so we compare it with the data. The black step functions in the figure are the average numbers of infections computed with `survfit()` separately in each group, without assuming a constant hazard ratio. The colored curves are the averages from our model, with 95% confidence bands.
+We compare the predicted numbers of infections with the observed averages in each treatment group. The black step functions in the figure are the average numbers of infections computed with `survfit()` separately in each group, without assuming a constant hazard ratio. The colored curves are the averages from our model, with 95% confidence bands.
 
 ```{r means, fold = "Code for the figure", fig.height = 3.8, fig.alt = "Average number of infections per patient over 330 days. The curves of the model follow the observed step functions closely in both groups. At 330 days, the average is about one infection with placebo and about 0.35 with gamma interferon."}
 model <- average_predictions(fit, "treat", times = seq(5, 330, by = 5), type = "events")
@@ -121,7 +125,7 @@ plot(model) +
   labs(x = "Days since randomization", y = "Average number of infections")
 ```
 
-The model follows the observed averages closely in both groups. We also want to know whether it describes the differences between patients well. The table shows how many patients had 0, 1, 2, and 3 or more infections, and how many we would expect from the models with and without random effects, given how long each patient was followed.
+The model follows the observed averages closely in both groups. How well does the model describe variation among patients? The table shows how many patients had 0, 1, 2, and 3 or more infections, and how many we would expect from the models with and without random effects, given how long each patient was followed.
 
 ```{r counts, fold = "Code for the table"}
 same <- turboglmm(Surv(tstart, tstop, status) ~ treat, data = cgd, id = id)
@@ -166,7 +170,7 @@ Patient `r top$id` had `r top$infections` infections in `r top$end` days, and we
 
 ## Previous infections
 
-An infection might increase the risk of further infections, for example if it damages an organ, or reduce it if the patient subsequently receives better preventive care. A natural way to examine this is a covariate for the number of previous infections.
+Organ damage from an infection might increase the risk of further infections. Better preventive care after an infection might reduce that risk. A natural way to examine this is a covariate for the number of previous infections.
 
 ```{r}
 cgd$previous <- cgd$enum - 1
@@ -184,11 +188,11 @@ knitr::kable(data.frame(c("Without random effects", "With random effects"), f2(c
              col.names = c("Model", "Hazard ratio for each previous infection", "95% interval"), align = "lrr")
 ```
 
-Without random effects, each previous infection appears to increase the hazard by `r round(100 * (b0[1] - 1))`%. It would be easy to conclude that one infection leads to the next. However, a susceptible patient tends to have had more infections in the past and to have more in the future, so we would see such an association even if an infection had no effect on later ones.
+Without random effects, each previous infection appears to increase the hazard by `r round(100 * (b0[1] - 1))`%. This association can arise even if one infection has no effect on the next. More susceptible patients tend to have had more infections in the past and to have more in the future.
 
 To see how large this association can be, we simulated `r nrow(sim)` trials with the treatments and lengths of follow-up of these patients, a hazard ratio of 0.34 for the treatment, and random effects with a standard deviation of 0.87. Previous infections had no effect, so the correct hazard ratio was 1. The median hazard ratio from the model without random effects was `r f2(exp(median(sim$without)))`, and in `r pct(mean(exp(sim$without) >= b0[1]))`% of the trials the hazard ratio was at least as large as the estimate of `r f2(b0[1])` above. Differences between patients alone can therefore explain the estimate.
 
-With random effects, the estimate is below 1, but the confidence interval includes 1. In the simulated trials, this model could not separate the two explanations well with 128 patients: the median hazard ratio was `r f2(exp(median(sim$with)))`, slightly below the correct value, and `r pct(mean(exp(sim$with) <= b1[1]))`% of the trials gave a value of `r f2(b1[1])` or less. The data therefore do not provide evidence that an infection changes the risk of later infections. We also do not include the number of previous infections in the model for the treatment effect, because it is itself affected by the treatment.
+With random effects, the estimate is below 1, but the confidence interval includes 1. In the simulated trials, this model could not separate the two explanations well with 128 patients: the median hazard ratio was `r f2(exp(median(sim$with)))`, slightly below the correct value, and `r pct(mean(exp(sim$with) <= b1[1]))`% of the trials gave a value of `r f2(b1[1])` or less. The data therefore do not provide evidence that an infection changes the risk of later infections. We also do not include the number of previous infections in the model for the treatment effect, because treatment can affect the number of previous infections.
 
 ## Assessment of the proportional hazards assumption
 
@@ -214,4 +218,4 @@ The random effects are assumed to be normally distributed and constant during th
 
 ## Disclaimer
 
-Claude assisted with the writing of this article under the supervision of Jared Huling, who has reviewed all of the writing and work.
+Claude and Codex assisted with the writing of this article under the supervision of Jared Huling, who has reviewed all of the writing and work.

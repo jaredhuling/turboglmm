@@ -142,7 +142,7 @@ The random effects of relatives or of related species are correlated. If \code{A
 \code{cov = list(animal = A)} specifies random effects with the covariance matrix \eqn{\sigma^2 A}{sigma^2 A}, and the output contains the estimate of \eqn{\sigma^2}{sigma^2}. The row and column names of
 the matrix identify the levels.
 
-The computation with \code{cov} uses all elements of the matrix, so that its time increases with the cube of the number of levels. It takes more than a minute for 2,000 levels.
+The computation with \code{cov} uses all elements of the matrix, so that its time increases with the cube of the number of levels. With 2,000 levels the computation takes more than a minute.
 The inverse of a relationship matrix often has few nonzero elements, because it contains one only for each pair of parent and offspring and each pair of parents. The argument
 \code{cov_inverse} accepts this inverse, for example as a sparse matrix of the package Matrix, and specifies the same model as \code{cov}. Models for 10,000 related animals are
 then usually fitted in seconds. The inverse is sparse only if it includes the ancestors, or the inner nodes of a phylogenetic tree. These levels
@@ -156,7 +156,7 @@ and Cox models are not available with \code{cov_inverse}.
 \section{Rows with several levels}{
 
 A row can belong to several levels of a grouping factor, such as a student who attended two schools or a patient who was treated by several nurses.
-These models are known as multiple membership models. The term \code{(1 | mm(school1, school2))} adds the weighted sum \eqn{w_1 b_{school1} + w_2 b_{school2}}{w1 b[school1] + w2 b[school2]}
+These models are known as multiple membership models (Browne, Goldstein, and Rasbash, 2001). The term \code{(1 | mm(school1, school2))} adds the weighted sum \eqn{w_1 b_{school1} + w_2 b_{school2}}{w1 b[school1] + w2 b[school2]}
 to the linear predictor. Both variables refer to the same schools, so that each school has one random effect, and one variance is estimated. Random slopes are
 specified as in \code{(1 + x | mm(school1, school2))}.
 
@@ -176,6 +176,12 @@ matrices, \code{rr()}, processes in time and space, \code{correlation}, Cox mode
 of each level, such as districts if students change schools only within a district.
 }
 
+\section{Adaptive quadrature}{
+
+The quadrature points depend on the model parameters. For models with one grouping factor,
+Stringer (2025) describes how to account for the change in these points when computing the gradient of the approximate log likelihood.
+}
+
 \section{Standardization and convergence}{
 
 Covariates are centered, scaled, and orthogonalized before fitting, so that
@@ -184,7 +190,10 @@ reported on the original scale. Linearly dependent columns are removed, and a
 message lists them. A variance can be estimated as exactly zero, which is a
 valid maximum of the likelihood and is reported as a property of the fit.
 
-Convergence is assessed with the Hessian at the solution. A fit is accepted
+When a generalized linear model supplies the starting values, the fitting algorithm for that model uses step halving
+to prevent increases in the deviance after the first update (Marschner, 2011).
+
+Convergence of the mixed model is assessed with the Hessian at the solution. A fit is accepted
 when the predicted remaining improvement in the log likelihood is below
 \code{control$tol}. A fit that does not meet this criterion is repeated from other
 starting values, and a warning is given if none of them converges. The
@@ -279,8 +288,8 @@ by \code{\link[=test_random]{test_random()}} with \code{method = "bootstrap"}. T
 
 The likelihood can have several maxima, in particular when d is smaller than the number of latent variables that
 generated the data. The model is therefore fitted from up to three starting values that are computed from the data.
-For binary responses, the Laplace approximation can be inaccurate or have a maximum at very large loadings, so quadrature is preferable. It is selected by default where it
-is available and changes the estimates.
+For binary responses, the Laplace approximation can be inaccurate or have a maximum at very large loadings, so quadrature is preferable. By default,
+\code{turboglmm()} uses quadrature when available and when the accuracy check predicts a change in the estimates.
 }
 
 \section{Correlated residuals}{
@@ -362,12 +371,15 @@ give each stratum its own baseline hazard. A coefficient is the logarithm of a h
 effects are part of the hazard. The random effects are normally distributed and can be nested, as in \code{(1 | center / patient)}, or crossed, as in
 \code{(1 | patient) + (1 | surgeon)}. With \code{cov}, the covariance matrix between the levels is known, as for the members of a family.
 
-The baseline hazard has a jump at each event time. The jumps, the coefficients, and the variances are estimated together. For one grouping factor with at most three random
-coefficients, the integral over the random effects of each group is computed by adaptive quadrature with at least five points. Other models, and all models with \code{nAGQ = 1}, use the Laplace approximation, as
+For independent groups, this model is a special case of the models of Zeng, Lin, and Lin (2008).
+The cumulative baseline hazard is estimated as a step function with a jump at each distinct event time. The jumps, the coefficients, and the variances are estimated together. For one grouping factor with at most three random
+coefficients, the integral over the random effects of each group is computed by adaptive quadrature with at least five points.
+For these quadrature fits, the observed information is computed with the identity of Louis (1982).
+Other models, and all models with \code{nAGQ = 1}, use the Laplace approximation, as
 does the package coxme. This approximation is less accurate for groups with few events, such as litters or pairs of eyes, and the variances of such groups are then
 too small on average. In simulated data with two persons in each household and households in villages, the mean estimate of the standard deviation between households was 0.89 for a true value of 1.
-The estimates of the coefficients differ from those of coxme, because the coefficients maximize the likelihood in which the random effects have been integrated out,
-whereas coxme maximizes over the coefficients and the random effects together. Without random effects, the estimates, the
+The coefficient estimates can differ from those of coxme. For given variance components, \code{turboglmm()} integrates out the random effects before estimating the coefficients.
+The coxme package maximizes the penalized partial likelihood jointly over the coefficients and random effects and uses the integrated partial likelihood to estimate the variance components. Without random effects, the estimates, the
 standard errors, and the log likelihood are those of \code{survival::coxph()}.
 
 Maximum likelihood estimates of the variances are too small on average if there are few groups, because the coefficients and the baseline hazard are
@@ -377,7 +389,7 @@ situations: likelihood ratio tests refit the models by maximum likelihood; the c
 than 1,000 groups, where it is negligible; and with very few events, the restricted likelihood may have no maximum. In the last case, a message states this.
 
 For each random intercept, \code{summary()} prints the median hazard ratio. If two persons with the same covariates are chosen from two random groups, the hazard
-ratio between the person with the higher hazard and the other person has this median (Austin, Wagner, and Merlo 2017). It describes the variation between groups on the scale of a hazard ratio.
+ratio between the person with the higher hazard and the other person has this median (Austin, Wagner, and Merlo 2017). The median hazard ratio expresses the variation between groups on the hazard ratio scale.
 
 Several rows for one person, for example with covariates that change over time, need the argument \code{id}. Dividing the time of a person into
 rows does not change the fit. In \code{summary()}, tests of covariates that vary within groups use the normal
@@ -462,5 +474,15 @@ if (requireNamespace("survival", quietly = TRUE)) {
 }
 \references{
 Austin, P. C., Wagner, P., and Merlo, J. (2017). The median hazard ratio: a useful measure of variance and
-general contextual effects in multilevel survival analysis. \emph{Statistics in Medicine}, 36(6), 928-938.
+general contextual effects in multilevel survival analysis. \emph{Statistics in Medicine}, 36(6), 928-938. \doi{10.1002/sim.7188}
+
+Browne, W. J., Goldstein, H., and Rasbash, J. (2001). Multiple membership multiple classification (MMMC) models. \emph{Statistical Modelling}, 1(2), 103-124. \doi{10.1177/1471082X0100100202}
+
+Louis, T. A. (1982). Finding the observed information matrix when using the EM algorithm. \emph{Journal of the Royal Statistical Society: Series B}, 44(2), 226-233. \doi{10.1111/j.2517-6161.1982.tb01203.x}
+
+Marschner, I. (2011). glm2: Fitting generalized linear models with convergence problems. \emph{The R Journal}, 3(2), 12-15. \doi{10.32614/RJ-2011-012}
+
+Stringer, A. (2025). Exact gradient evaluation for adaptive quadrature approximate marginal likelihood in mixed models for grouped data. \emph{Statistics and Computing}, 35, 4. \doi{10.1007/s11222-024-10536-z}
+
+Zeng, D., Lin, D. Y., and Lin, X. (2008). \href{https://pmc.ncbi.nlm.nih.gov/articles/PMC2756664/}{Semiparametric transformation models with random effects for clustered failure time data}. \emph{Statistica Sinica}, 18(1), 355-377.
 }

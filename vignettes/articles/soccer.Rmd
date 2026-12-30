@@ -8,7 +8,9 @@ source("_article.R")
 library(turboglmm); library(ggplot2); turboglmm_threads(1)
 ```
 
-This vignette shows how to fit a mixed model in which each observation belongs to two groups, using the results of international soccer matches. The result of a match depends on the strengths of both teams, so the model needs a random effect for each of them. Because the strengths of all teams are estimated together, the model also accounts for the fact that some teams mostly play weak opponents and others mostly play strong ones, which can make the average result of a team misleading. We fit the model to the matches between the World Cups of 2022 and 2026, and then check how well it predicts the results of the 2026 World Cup.
+This article illustrates how to fit a multiple membership model in which each match contributes information about two teams. We estimate the strengths of national soccer teams and assess predictions for the 2026 World Cup and earlier tournaments.
+
+In the matches leading up to the 2026 World Cup, New Caledonia ranked ahead of Brazil by average goal difference. Brazil faced much stronger opponents. To compare the teams, we estimate their strengths in goals, allowing for the strength of the opposition and for home advantage.
 
 ## Matches
 
@@ -71,12 +73,12 @@ opponents <- with(before, tapply(strength[c(away_team, home_team)], c(home_team,
 ```{r, echo = FALSE}
 played <- table(c(before$home_team, before$away_team))[names(strength)]; average <- average[names(strength)]; opponents <- opponents[names(strength)]
 rs <- rank(-strength); ra <- rank(-average, ties.method = "min"); show <- c("Spain", "Argentina", "Japan", "Brazil", "Ecuador", "New Caledonia")
-knitr::kable(data.frame(show, as.integer(played[show]), f2(average[show]), ra[show], f2(opponents[show]), f2(strength[show]), rs[show]), row.names = FALSE, align = "lrrrrrr",
-             col.names = c("Team", "Matches", "Average goal difference", "Rank by average", "Average strength of opponents", "Estimated strength", "Rank by strength"))
+knitr::kable(data.frame(show, as.integer(played[show]), f2(average[show]), f2(opponents[show]), f2(strength[show]), ra[show], rs[show]), row.names = FALSE, align = "lrrrrrr",
+             col.names = c("Team", "Matches", "Average goal difference", "Average strength of opponents", "Estimated strength", "Rank by average", "Rank by strength"))
 stopifnot(rs["Spain"] == 1, rs["Argentina"] == 2, ra["Brazil"] > 40, rs["Brazil"] < 10, ra["New Caledonia"] < 15, rs["New Caledonia"] > 150, opponents["New Caledonia"] < -2, opponents["Brazil"] > 2)
 ```
 
-The two rankings differ considerably for some teams. New Caledonia had an average goal difference of `r f1(average["New Caledonia"])`, the `r ra["New Caledonia"]`th best of all `r length(teams)` teams, but against weak opponents, and its estimated strength is below that of an average team. Brazil has only the `r ra["Brazil"]`th best average because its opponents were strong, and is ranked `r rs["Brazil"]`th by the model.
+By average goal difference, New Caledonia ranked `r ra["New Caledonia"]` and Brazil ranked `r ra["Brazil"]` among `r length(teams)` teams. The average estimated strength of Brazil's opponents was `r f1(opponents["Brazil"])` goals, compared with `r f1(opponents["New Caledonia"])` for New Caledonia's opponents. After accounting for opponents and home advantage, Brazil ranked `r rs["Brazil"]` and New Caledonia ranked `r rs["New Caledonia"]`.
 
 The estimates are also closer to zero for teams with few matches. A team that won its only two or three matches by several goals does not appear at the top of the ranking, because such a result can easily be due to chance.
 
@@ -107,7 +109,7 @@ The intervals of neighboring teams overlap widely. The ten strongest teams diffe
 
 ## Predictions for the World Cup
 
-For the final, we can ask which results were plausible beforehand. The function `predict()` with `interval = "prediction"` returns the expected goal difference and an interval for the result of a single match.
+Even if we knew the strengths of both teams, the outcome of a single match would remain uncertain. A prediction interval for the final includes that additional variation. The function `predict()` with `interval = "prediction"` returns the expected goal difference and an interval for the result of a single match.
 
 ```{r}
 world_cup$plus <- 1
@@ -120,7 +122,7 @@ predict(fit, newdata = final, interval = "prediction")
 pf <- predict(fit, final, interval = "prediction")
 ```
 
-The model expected the final to be nearly even, with an advantage of `r f1(pf[1, "fit"])` goals for Spain, and any result between a defeat by `r round(-pf[1, "lwr"])` goals and a victory by `r round(pf[1, "upr"])` was compatible with the data.
+Before the final, the estimated goal difference favored Spain by `r f1(pf[1, "fit"])` goals. The prediction interval ranged from a defeat by `r round(-pf[1, "lwr"])` goals to a victory by `r round(pf[1, "upr"])` goals.
 
 We now look at all `r nrow(world_cup)` matches. In each of them we call the team with the higher expected result the favorite. The probability that the favorite wins is computed as the probability of a goal difference above 0.5, and the probability of a defeat as that of a difference below -0.5.
 
@@ -144,9 +146,11 @@ error <- function(p) sqrt(mean((world_cup$difference - p)^2)); simple <- error(a
 
 Each cell contains the number of matches with this result for the favorite, and in parentheses the number that the model expected. Favorites won `r sum(world_cup$result > 0)` matches, more than the expected `r round(sum(world_cup$win))`, and lost only `r sum(world_cup$result < 0)`, whereas `r round(sum(world_cup$defeat))` defeats were expected. Matches that were decided by a penalty shootout count as draws, because the data contain the score before the shootout.
 
-One tournament cannot show whether such differences are due to chance or to the model. We therefore repeated the analysis for `r nrow(others) - 1` earlier tournaments: the World Cups since 2006, and recent European, South American, and African championships, each predicted from the matches of the preceding three and a half years. In all `r nrow(others)` tournaments together, favorites won `r total[["wins"]]` of `r total[["matches"]]` matches, and `r round(total[["expected_wins"]])` wins were expected. The large number of wins in 2026 is thus not typical. However, there were `r total[["draws"]]` draws, and only `r round(total[["expected_draws"]])` were expected. The model describes the probability that the favorite wins well, but it predicts too few draws and too many defeats of the favorite.
+One tournament cannot show whether such differences are due to chance or to the model. We therefore repeated the analysis for `r nrow(others) - 1` earlier tournaments: the World Cups since 2006, and recent European, South American, and African championships, each predicted from the matches of the preceding three and a half years.
 
-The typical error of the predicted goal difference, measured by the root mean squared error, was `r f2(model)` goals. If we use the difference between the average results of the two teams instead of their estimated strengths, and the same home advantage, the error is `r f2(simple)` goals, and it is `r f2(error(0))` if each match is predicted to be a draw. The residual standard deviation of the model is `r f2(se)` goals, so an error of about this size would remain even if the strengths were known.
+Across all `r nrow(others)` tournaments, favorites won `r total[["wins"]]` of `r total[["matches"]]` matches, and `r round(total[["expected_wins"]])` wins were expected. The large number of wins in 2026 is thus not typical. However, there were `r total[["draws"]]` draws, and only `r round(total[["expected_draws"]])` were expected. The predicted total number of wins was close to the observed total. The predictions included too few draws and too many defeats of the favorite. Agreement in the total number of wins leaves open whether the probabilities were accurate for close matches and for matches with a strong favorite.
+
+The typical error of the predicted goal difference, measured by the root mean squared error, was `r f2(model)` goals. If we use the difference between the average results of the two teams instead of their estimated strengths, and the same home advantage, the error is `r f2(simple)` goals. Predicting a draw for every match gives an error of `r f2(error(0))` goals. The residual standard deviation of the model is `r f2(se)` goals, so an error of about this size would remain even if the strengths were known.
 
 ## Limitations
 
@@ -160,4 +164,4 @@ The section on observations that belong to several groups in the [introduction](
 
 ## Disclaimer
 
-Claude assisted with the writing of this article under the supervision of Jared Huling, who has reviewed all of the writing and work.
+Claude and Codex assisted with the writing of this article under the supervision of Jared Huling, who has reviewed all of the writing and work.

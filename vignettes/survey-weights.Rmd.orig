@@ -15,7 +15,9 @@ bias <- function(design, n, method, term, d = 2) { r <- one[one$design == design
 cover <- function(design, n, method, term) paste0(round(100 * mean(one$cover[one$design == design & one$n %in% n & one$method == method & one$term == term])), "%")
 ```
 
-Many surveys select groups, such as schools or counties, and then individuals within the selected groups, and some groups and individuals are selected with a higher probability than others. The function `svyglmm()` fits a mixed model to such data. It uses the sampling weights at each stage of the design, and its standard errors use the strata and the primary sampling units. This vignette describes the estimator, the assumptions under which it estimates the parameters of the population model, and the situations in which it does not.
+This vignette describes how to fit a mixed model to survey data with `svyglmm()`, specify weights at each sampling stage and estimate standard errors that account for the survey design. We examine how the estimates depend on the sampling scheme and which sampling probabilities are known.
+
+Suppose a survey samples schools with low pass rates more often than other schools and then selects 25 students at random from each sampled school. A school weight describes how many schools a sampled school represents. A student weight describes how many students a sampled student represents within that school. The distinction matters because the two weights enter different parts of the likelihood.
 
 | Setting | Recommendation |
 |:--|:--|
@@ -87,13 +89,17 @@ repeated <- replicate(200, {
 round(cbind(population = fixef(population), apply(repeated, 1:2, mean)), 2)
 ```
 
-The column `covered` contains the fraction of the surveys in which the 95% interval of `svyglmm()` includes the value for the population. In the first survey the weighted intercept is `r formatC((fixef(fit)[[1]] - fixef(population)[[1]]) / sqrt(vcov(fit)[1, 1]), digits = 1, format = "f")` standard errors above this value, and the average over the surveys agrees with it. The weights matter most for the intercept in this example. The selection of schools is related to their average result but not to the effects of income and tutoring, so the unweighted estimates of these two effects are affected little. A large difference between the two sets of estimates indicates that the selection is related to the outcome beyond the variables in the model, or that the model is not correct. In both cases the difference should be understood before either set of estimates is reported.
+Over 200 surveys the mean weighted estimate of the intercept was 0.39, the value in the population fit. Without weights the average was 0.00. Schools with low pass rates were overrepresented, so ignoring the sampling design led us to underestimate the baseline log odds of passing. The selection of schools depended little on the effects of income and tutoring, and the estimates of those effects changed little with weighting.
 
-The coefficients describe the association within schools, as in any mixed model. The function `average_effects()` averages predicted probabilities over the students and the random effects, and uses the sampling weights so that the average refers to the population of students.
+The column `covered` gives the fraction of surveys in which the 95% confidence interval included the population value. Agreement on average can coexist with a substantial difference in a particular survey. In our first survey the weighted intercept was about two standard errors above the population value.
+
+The mean tutoring coefficient of 0.50 across surveys is on the log odds scale. In the model, the association between tutoring and passing varies by school. To express the association as a difference in pass probabilities for the student population, we return to the first survey. We average the predictions over the random effects and use the survey weights to average over students.
 
 ```{r}
 average_effects(fit, "tutoring")
 ```
+
+The estimated probability of passing was 7.3 percentage points higher with tutoring (95% confidence interval 4.0 to 10.7). This comparison adjusts for family income. A causal interpretation would also require accounting for other characteristics that influence both participation in tutoring and the probability of passing.
 
 ## Weighted likelihood
 
@@ -105,15 +111,15 @@ $$
 
 where the sums are over the sample and $w^*_{i\mid j}$ is a rescaled version of $w_{i\mid j}$. This estimator was studied by Asparouhov (2006) and Rabe-Hesketh and Skrondal (2006), among others. A weight of 2 for a group has the same effect as a second group with the same data. A weight of 2 for an individual has the same effect as a second individual in the group with the same outcome and covariates.
 
-This formula explains why the two weights are kept separate in the design. The product $w_jw_{i\mid j}$ is sufficient for a model without random effects. In a mixed model the weight of an individual is inside the integral and the weight of a group is outside of it, so the two have different effects.
+This formula explains why the two weights are kept separate in the design. The product $w_jw_{i\mid j}$ is sufficient for a model without random effects. In a mixed model the individual weights enter the integrand, whereas the group weight applies to the log of the integral.
 
 The weights of the groups lead to an estimator that is justified under general conditions. Let $\ell_j$ be the log likelihood of group $j$. The expected value of $\sum_j w_j\ell_j$ over the selection of the groups is the sum of $\ell_j$ over all groups in the population, because each group is included with probability $\pi_j$ and then multiplied by $1/\pi_j$. This holds even if the selection of the groups depends on their random effects.
 
-The weights of the individuals do not have this property. The logarithm of the integral is not a linear function of $w^*_{i\mid j}$, so its expected value over the selection of the individuals differs from the log likelihood of the complete group. The difference is small if many individuals are sampled from each group. In small groups it depends on the scale of the weights and on the reason for the unequal selection. The following two sections describe these two issues.
+The weights of the individuals do not have this property. The logarithm of the integral is not a linear function of $w^*_{i\mid j}$, so its expected value over the selection of the individuals differs from the log likelihood of the complete group. The difference is small if many individuals are sampled from each group. In small groups the difference depends on the scale of the weights and on the reason for the unequal selection. The following two sections describe these two issues.
 
 ## Scale of the weights within groups
 
-In a model without random effects, multiplication of all weights by a constant does not change the estimates. In a mixed model it does, because the sum of the weights in a group determines how much information the likelihood attributes to that group.
+In a model without random effects, multiplication of all weights by a constant does not change the estimates. In a mixed model, rescaling the weights can change the estimates because the sum of the weights in a group determines how much information the likelihood attributes to that group.
 
 A normal outcome with a random intercept shows the consequence. Let $\tau^2$ be the variance of the random intercept and $\sigma^2$ that of the residuals. Suppose that $n$ individuals are drawn at random from each group and that each has the weight $k$. If the weights are not rescaled, the estimated variance of the random intercept converges to
 
@@ -129,13 +135,13 @@ $$
 w^*_{i\mid j}=w_{i\mid j}\,\frac{\sum_k w_{k\mid j}}{\sum_k w_{k\mid j}^2},\qquad \sum_i w^*_{i\mid j}=\frac{(\sum_i w_{i\mid j})^2}{\sum_i w_{i\mid j}^2}=n^{\text{eff}}_j .
 $$
 
-The reason for this choice is that a weighted mean of independent residuals has variance $\sigma^2/n^{\text{eff}}_j$, whereas the weighted likelihood assumes the variance $\sigma^2/\sum_iw^*_{i\mid j}$. The two are equal for this scale and for no other. If the outcome is normal, the only random effect is an intercept, and the selection of individuals is unrelated to the outcome given the covariates, the expected gradient of the weighted likelihood at the true parameters is then zero for groups of any size. For other outcomes the result holds approximately. The scale is that of method 1 of Pfeffermann et al. (1998). It follows from the formula that weights that are equal within each group are replaced by 1.
+The reason for this choice is that a weighted mean of independent residuals has variance $\sigma^2/n^{\text{eff}}_j$, whereas the weighted likelihood assumes the variance $\sigma^2/\sum_iw^*_{i\mid j}$. The two are equal for this scale and for no other. If the outcome is normal, the only random effect is an intercept, and the selection of individuals is unrelated to the outcome given the covariates, the expected gradient of the weighted likelihood at the true parameters is then zero for groups of any size. For other outcomes the result holds approximately. The scale is that of method 1 of Pfeffermann et al. (1998). When the weights are equal within each group, the formula gives each individual a weight of 1.
 
 The argument `scaling` provides three alternatives. With `"size"` the weights in a group sum to the number of sampled individuals, which is the other of the two scales that Carle (2009) compares. With `"by_slope"` they are scaled separately for each level of a categorical variable that has a random slope, which is described below. With `"none"` they are not rescaled, and this option is provided mainly for comparisons.
 
 ## Selection related to the outcome
 
-We assessed the estimator in a simulation study with a binary outcome. Each of 500 data sets contains about 100 schools from a population of 1,500, and schools with a high random intercept are selected more often. The figure shows three kinds of selection within schools. In the first, the probabilities are unrelated to the outcome. In the second, students who pass are selected three times as often as others. In the third, schools are selected with probability proportional to their size, larger schools have better results, and the same number of students is taken from each.
+We now vary how students are sampled within each school. In this second simulation, schools with higher pass probabilities are more likely to be selected, reversing the direction of school selection in the first example. Each of 500 data sets contains about 100 schools from a population of 1,500, and schools with a high random intercept are selected more often. The figure shows three kinds of selection within schools. In the first, the probabilities are unrelated to the outcome. In the second, students who pass are selected three times as often as others. In the third, schools are selected with probability proportional to their size, larger schools have better results, and the same number of students is taken from each.
 
 ```{r bias, echo = FALSE, fig.width = 7.4, fig.height = 4.9, out.width = "100%", fig.cap = "", fig.alt = "Average error of the intercept and of the standard deviation of the random intercept against the number of students per school, for four estimators and three kinds of selection"}
 labels <- c(effective = "svyglmm, weights at both stages", size = "svyglmm, scaling = \"size\"", "one weight" = "svyglmm, one overall weight", unweighted = "turboglmm, unweighted")
@@ -148,7 +154,7 @@ ggplot(a[order(a$method, decreasing = TRUE), ], aes(n, error, color = method, sh
   scale_color_manual(values = c("#d1491b", "#d1491b", "#3f7fc4", "gray45")) + scale_linetype_manual(values = c("solid", "22", "solid", "solid")) + scale_shape_manual(values = c(16, 1, 17, 15)) + paper + theme(panel.spacing = unit(12, "pt")) + guides(color = guide_legend(nrow = 2))
 ```
 
-If the selection within schools is unrelated to the outcome, `svyglmm()` has an average error of at most `r formatC(max(abs(tapply(one$error[one$design == "unrelated" & one$method == "effective"], one[one$design == "unrelated" & one$method == "effective", c("n", "term")], mean))), digits = 2, format = "f")` in each parameter, also with 5 students per school. The alternative `scaling = "size"` overestimates the standard deviation by `r bias("unrelated", 5, "size", "sd1")` in that case, and weights that are not rescaled overestimate it by `r bias("unrelated", 5, "none", "sd1")` (not shown).
+If the selection within schools is unrelated to the outcome, `svyglmm()` has an average error of at most `r formatC(max(abs(tapply(one$error[one$design == "unrelated" & one$method == "effective"], one[one$design == "unrelated" & one$method == "effective", c("n", "term")], mean))), digits = 2, format = "f")` in each parameter, also with 5 students per school. The alternative `scaling = "size"` overestimates the standard deviation by `r bias("unrelated", 5, "size", "sd1")` in that case, and the corresponding overestimate without rescaling is `r bias("unrelated", 5, "none", "sd1")` (not shown).
 
 If the selection within schools is related to the outcome, the weights remove most of the error of the unweighted analysis but not all of it. The intercept has an average error of `r bias("response", 5, "effective", "(Intercept)")` with 5 students per school, `r bias("response", 20, "effective", "(Intercept)")` with 20, and `r bias("response", 50, "effective", "(Intercept)")` with 50. The 95% intervals for the intercept contained the true value in `r cover("response", 5, "effective", "(Intercept)")`, `r cover("response", 20, "effective", "(Intercept)")`, and `r cover("response", 50, "effective", "(Intercept)")` of the data sets. No choice of the scale removes this error. The coefficients of the covariates are much less affected: their average error was at most `r formatC(max(abs(tapply(one$error[one$design == "response" & one$method == "effective" & one$term %in% c("x", "z") & one$n >= 10], one[one$design == "response" & one$method == "effective" & one$term %in% c("x", "z") & one$n >= 10, c("n", "term")], mean, na.rm = TRUE))), digits = 2, format = "f")` with 10 or more students.
 
@@ -182,7 +188,7 @@ oversampled <- draw_unequal(ifelse(students$tutoring == 1, 5, 1), 20)
 slopes <- svyglmm(passed ~ income + tutoring + (1 + tutoring | school), oversampled, binomial)
 ```
 
-`svyglmm()` predicts the error from the difference between the two variances and gives a warning if it is large. In this situation the weights can be scaled separately for students with and without tutoring, so that the equation holds for each of the two. The function `compare_scaling()` fits the model with each available scale. For comparison, the estimates from the whole population are shown below the table.
+`svyglmm()` predicts the error from the difference between the two variances and gives a warning if the predicted error is large. In this situation the weights can be scaled separately for students with and without tutoring, so that the equation holds for each of the two. The function `compare_scaling()` fits the model with each available scale. For comparison, the estimates from the whole population are shown below the table.
 
 ```{r}
 compare_scaling(slopes)
@@ -208,7 +214,7 @@ overall <- svydesign(ids = ~ school, strata = ~ region,
 svyglmm(passed ~ income + tutoring + (1 + tutoring | school), overall, binomial)
 ```
 
-The scaled weights within groups can still be computed, because the scale removes the factor $w_j$ that all individuals of a group share. The weight of the group is lost, and `svyglmm()` replaces it with the mean of the overall weights in the group. The sum of $w_{i\mid j}$ over the sampled individuals estimates the size $N_j$ of the group, so that
+The scaled weights within groups can still be computed, because the scale removes the factor $w_j$ that all individuals of a group share. Without a separate group weight, `svyglmm()` uses the mean of the overall weights in the group. The sum of $w_{i\mid j}$ over the sampled individuals estimates the size $N_j$ of the group, so that
 
 $$
 \frac1{n_j}\sum_i w_{ij}=w_j\,\frac{\hat N_j}{n_j} .
@@ -245,7 +251,7 @@ svyglmm(passed ~ income + (1 | district) + (1 | school), design, family = binomi
 ne <- function(rel, term, what = "error", fam = "binomial") { r <- nested[nested$family == fam & nested$related == rel & nested$method == "effective" & nested$term == term, what]; if (what == "error") formatC(mean(r), digits = 2, format = "f") else paste0(round(100 * mean(r)), "%") }
 ```
 
-The weighted likelihood has one integral for each level, and the weights of the schools within a district are inside the integral over the effects of the district. The properties described above therefore apply to the schools within a district as they do to the students within a school. In a simulation with 60 districts and about 6 schools in each, the average error of the intercept was `r ne(FALSE, "(Intercept)")` if the selection of the schools was unrelated to their random effects and `r ne(TRUE, "(Intercept)")` if it was related. The integrals are computed with the Laplace approximation in models with more than one grouping factor. If the number of observations per group is small and the outcome is binary, the variances can then be underestimated, as described in `vignette("accuracy")`.
+The weighted likelihood has one integral for each level, and the weights of the schools within a district are inside the integral over the effects of the district. The properties described above therefore apply to the schools within a district as they do to the students within a school. In a simulation with 60 districts and about 6 schools in each, the average error of the intercept was `r ne(FALSE, "(Intercept)")` if the selection of the schools was unrelated to their random effects and `r ne(TRUE, "(Intercept)")` when selection depended on the school effects. The integrals are computed with the Laplace approximation in models with more than one grouping factor. If the number of observations per group is small and the outcome is binary, the variances can then be underestimated, as described in `vignette("accuracy")`.
 
 The grouping factors must be nested, and each group of the model must belong to one primary sampling unit. Crossed random effects are not available, because the weighted likelihood does not separate into independent contributions of the sampling units.
 
@@ -257,7 +263,7 @@ $$
 \hat V=H^{-1}\Big\{\sum_h\frac{m_h}{m_h-1}\sum_{c=1}^{m_h}(s_{hc}-\bar s_h)(s_{hc}-\bar s_h)^\top\Big\}H^{-1},
 $$
 
-where $H$ is the negative Hessian of $\ell_w$, $s_{hc}$ is the contribution of primary sampling unit $c$ of stratum $h$ to the gradient, and $m_h$ is the number of these units in the stratum. This is the method that the *survey* package uses for other models. It allows for correlation of any form within primary sampling units. The primary sampling units are treated as if they had been drawn with replacement. If a large fraction of them is sampled, the standard errors are typically somewhat too large. Finite population corrections in the design are not used, because the parameters are those of the model that generated the population.
+where $H$ is the negative Hessian of $\ell_w$, $s_{hc}$ is the contribution of primary sampling unit $c$ of stratum $h$ to the gradient, and $m_h$ is the number of these units in the stratum. This variance estimator, also used by the *survey* package for other models, allows for arbitrary correlation within primary sampling units. The primary sampling units are treated as if they had been drawn with replacement. If a large fraction of them is sampled, the standard errors are typically somewhat too large. Finite population corrections in the design are not used, because the parameters are those of the model that generated the population.
 
 Tests and intervals use the $t$ distribution, and the degrees of freedom are the number of primary sampling units minus the number of strata, as in the *survey* package. In the simulations with a selection unrelated to the outcome within schools, the 95% intervals contained the true coefficients in `r paste(range(round(100 * tapply(one$cover[one$design == "unrelated" & one$method == "effective" & !is.na(one$cover)], one[one$design == "unrelated" & one$method == "effective" & !is.na(one$cover), c("n", "term")], mean, na.rm = TRUE)), na.rm = TRUE), collapse = " to ")`% of the data sets with about 100 schools. With few primary sampling units the intervals can be too short.
 
@@ -265,9 +271,9 @@ The weighted likelihood is not the likelihood of the sample. Likelihood ratio te
 
 ## Assumptions
 
-The estimates refer to the parameters of the mixed model that holds in the population. They are consistent as the number of sampled groups increases if the following conditions hold.
+The target is the mixed model for the population. The following conditions summarize the assumptions behind the analysis with a random intercept. With random slopes, the relation between selection and the covariate with a random slope also matters. The example above illustrates why rescaling within each category of that covariate can be necessary.
 
-1. The model is correct for the population, including the normal distribution of the random effects. If it is not, the estimates describe the best approximation in the sense of the weighted likelihood, and with rescaled weights this approximation depends on the scale.
+1. The model is correct for the population, including the normal distribution of the random effects. If the model is misspecified, the estimates describe the best approximation in the sense of the weighted likelihood, and with rescaled weights this approximation depends on the scale.
 2. Each group and each individual has a positive selection probability, and the weights are the inverses of these probabilities.
 3. The selection of individuals within groups is unrelated to the outcome given the covariates, or many individuals are sampled from each group. The selection of the groups themselves may depend on their random effects.
 4. The number of individuals sampled from a group is unrelated to its random effects given the covariates.
@@ -279,20 +285,20 @@ Conditions 3 and 4 are important in particular for surveys with few individuals 
 
 Replicate weights and designs calibrated with `calibrate()` or `postStratify()` are not supported. A calibrated weight is not the product of one weight per stage. Such a weight can be supplied as one overall weight, but the standard errors do not account for the calibration.
 
-An alternative method maximizes a weighted sum of the likelihoods of all pairs of individuals within groups (Yi, Rao, and Li, 2016). It does not require many individuals per group if the selection is related to the outcome. It requires the probability that both individuals of a pair are selected. This method is not available in *turboglmm* and is implemented for linear mixed models in the R package *svylme*.
+An alternative method maximizes a weighted sum of the likelihoods of all pairs of individuals within groups (Yi, Rao, and Li, 2016). Even when selection depends on the outcome, the pairwise method can be used with few individuals per group. The probability of selecting both members of each pair must be known. This method is not available in *turboglmm* and is implemented for linear mixed models in the R package *svylme*.
 
 ## References
 
-Asparouhov, T. (2006). General multi-level modeling with sampling weights. *Communications in Statistics: Theory and Methods*, 35(3), 439-460.
+Asparouhov, T. (2006). General multi-level modeling with sampling weights. *Communications in Statistics: Theory and Methods*, 35(3), 439-460. [doi:10.1080/03610920500476598](https://doi.org/10.1080/03610920500476598)
 
-Carle, A. C. (2009). Fitting multilevel models in complex survey data with design weights: Recommendations. *BMC Medical Research Methodology*, 9, 49.
+Carle, A. C. (2009). Fitting multilevel models in complex survey data with design weights: Recommendations. *BMC Medical Research Methodology*, 9, 49. [doi:10.1186/1471-2288-9-49](https://doi.org/10.1186/1471-2288-9-49)
 
-Pfeffermann, D., Skinner, C. J., Holmes, D. J., Goldstein, H., and Rasbash, J. (1998). Weighting for unequal selection probabilities in multilevel models. *Journal of the Royal Statistical Society, Series B*, 60(1), 23-40.
+Pfeffermann, D., Skinner, C. J., Holmes, D. J., Goldstein, H., and Rasbash, J. (1998). Weighting for unequal selection probabilities in multilevel models. *Journal of the Royal Statistical Society, Series B*, 60(1), 23-40. [doi:10.1111/1467-9868.00106](https://doi.org/10.1111/1467-9868.00106)
 
-Rabe-Hesketh, S., and Skrondal, A. (2006). Multilevel modelling of complex survey data. *Journal of the Royal Statistical Society, Series A*, 169(4), 805-827.
+Rabe-Hesketh, S., and Skrondal, A. (2006). Multilevel modelling of complex survey data. *Journal of the Royal Statistical Society, Series A*, 169(4), 805-827. [doi:10.1111/j.1467-985X.2006.00426.x](https://doi.org/10.1111/j.1467-985X.2006.00426.x)
 
-Yi, G. Y., Rao, J. N. K., and Li, H. (2016). A weighted composite likelihood approach for analysis of survey data under two-level models. *Statistica Sinica*, 26, 569-587.
+Yi, G. Y., Rao, J. N. K., and Li, H. (2016). A weighted composite likelihood approach for analysis of survey data under two-level models. *Statistica Sinica*, 26, 569-587. [doi:10.5705/ss.2013.383](https://doi.org/10.5705/ss.2013.383)
 
 ## Disclaimer
 
-Claude assisted with the writing of this vignette under the supervision of Jared Huling, who has reviewed all of the writing and work.
+Claude and Codex assisted with the writing of this vignette under the supervision of Jared Huling, who has reviewed all of the writing and work.

@@ -13,11 +13,11 @@ library(turboglmm); options(width = 90)
 f2 <- function(x) formatC(x, digits = 2, format = "f"); f3 <- function(x) formatC(x, digits = 3, format = "f"); pct <- function(x) paste0(round(100 * x), "%")
 ```
 
-In many studies the treatment is assigned to whole groups, such as clinics, schools, or villages. The number of groups must be decided before the study begins, and it is often limited. Members of the same group tend to have similar outcomes, so each additional member provides less information than an additional independent person would. A sample size calculation for independent observations therefore overstates the power of such a study, and the difference can be large.
+This vignette illustrates how to calculate power, choose a sample size and assess the precision of an estimate for studies with grouped data or repeated measurements. We begin with a calculation by hand and then use `plan_study()` and `power()` to compare designs by simulation.
 
-The function `plan_study()` describes the planned design and the expected outcomes, and `power()` simulates studies from this description and fits the planned mixed model to each. This article begins with a design whose power can be calculated by hand and then considers binary outcomes, the smallest effect that a study can detect, the required number of groups, and designs with repeated measurements.
+Suppose a trial assigns treatment to entire clinics. Investigators can enroll more clinics or recruit more patients in the clinics already enrolled. Recruiting more patients improves the estimate of each clinic's mean outcome. Enrolling more clinics also gives us more independent groups to compare. The distinction matters even when the outcomes of patients in the same clinic are only weakly correlated.
 
-**Basics:** [A calculation by hand](#by-hand) · [Description of a study](#description) · [Power and false positive rate](#power)
+**Basics:** [A calculation by hand](#by-hand) · [Infection prevention trial](#description) · [Power and false positive rate](#power)
 
 **Choice of a design:** [Smallest detectable effect](#effect) · [Number of clinics and patients](#size) · [Uncertain correlation](#icc) · [Precision](#precision)
 
@@ -37,7 +37,7 @@ Now suppose that the variation between clinics accounts for 5% of the variance o
 
 $$0.05 + \frac{0.95}{10} = 0.145 .$$
 
-For 10 independent patients it would be $1/10 = 0.1$. The ratio of the two, 1.45, is known as the design effect. The 200 patients thus provide as much information about the treatment as 138 independent patients would.
+For 10 independent patients the variance of the mean would be $1/10 = 0.1$. The ratio of the two, 1.45, is known as the design effect. The 200 patients thus provide as much information about the treatment as 138 independent patients would.
 
 The treatment can be tested by a t test that compares the means of the 10 treated clinics with those of the 10 other clinics. Its power is
 
@@ -56,11 +56,11 @@ score_power <- power(scores, seed = 1, cores = 4)
 score_power
 ```
 
-The planned model was fitted to 1,000 simulated studies, and the null hypothesis of no effect was rejected in `r pct(score_power$power)` of them. The interval from `r f3(score_power$conf.low)` to `r f3(score_power$conf.high)` describes the error due to the finite number of simulated studies, and it contains the value calculated by hand. For this balanced design with a normally distributed outcome, the simulation is unnecessary. It becomes useful for binary outcomes, counts, clinics of different size, and repeated measurements, where no such formula is exact.
+The planned model was fitted to 1,000 simulated studies, and the null hypothesis of no effect was rejected in `r pct(score_power$power)` of them. The interval from `r f3(score_power$conf.low)` to `r f3(score_power$conf.high)` describes the error due to the finite number of simulated studies and contains the value calculated by hand. The calculation by hand suffices for this balanced design with a normally distributed outcome. Simulation is useful for binary outcomes, counts, clinics of different size, and repeated measurements, where no such formula is exact.
 
-## Description of a study {#description}
+## A trial of an infection prevention program {#description}
 
-Consider a trial of a program that is intended to prevent infections. About 30% of the patients have an infection at present, and the program is expected to reduce this to 20%. We plan 30 clinics with 25 patients each, and half of the clinics receive the program.
+Consider a trial of a program that is intended to prevent infections. About 30% of the patients have an infection at present, and the program is expected to reduce this to 20%. We plan 30 clinics with 25 patients each, and half of the clinics receive the program. If this design has insufficient power, we will compare increasing the number of clinics with increasing the number of patients per clinic.
 
 ```{r}
 plan <- plan_study(infection ~ program + (1 | clinic), family = binomial,
@@ -71,7 +71,7 @@ plan
 
 The first argument is the model of the planned analysis. The variables do not need to exist yet, because the design is created from the other arguments.
 
-The two values of `means` are the risks in the whole population, averaged over the clinics. The coefficients of a mixed logistic model have a different interpretation. They describe a clinic whose random effect is zero, and because the logit is nonlinear, the risk in such a clinic differs from the average risk.
+The two values of `means` are the risks in the whole population, averaged over the clinics. The intercept in a mixed logistic model gives the log odds without treatment for a clinic with a random effect of zero. Because the logit is nonlinear, the risk in this clinic generally differs from the average risk.
 
 ```{r, include = FALSE}
 logit_icc <- with(plan$study$object, Sigma[[1]][1] / (Sigma[[1]][1] + pi^2 / 3))
@@ -94,13 +94,15 @@ trial <- power(plan, seed = 2, cores = 4)
 trial
 ```
 
-The power of this design is about `r f2(trial$power)`. The column `false_positive` is the proportion of significant results in 1,000 further studies with the same design and no effect of the program. This proportion should be close to 5%. Tests of mixed models can reject a true null hypothesis too often when there are few groups, and the power is then not meaningful, because a part of it comes from the inflated error rate. The value here is `r f3(trial$false.positive)`.
+The estimated power is `r f2(trial$power)`. In 1,000 additional trials with no effect of the program, the test rejected the null hypothesis in `r pct(trial$false.positive)` of the trials. This is close to the nominal 5% level. A test that rejects too often under the null can give a misleading impression of how much power a design provides.
+
+The printed label `false_positive` corresponds to `false.positive` in the data frame returned by `power()`. We select the columns of interest from this data frame in the comparisons that follow.
 
 The false positive rate depends on the degrees of freedom of the test. For models that are not Gaussian, *turboglmm* uses by default a t distribution whose degrees of freedom reflect the number of clinics. Other software often uses the normal distribution. For a trial with 8 clinics, we can compare the two with the argument `ddf`.
 
 ```{r}
 small <- power(plan, groups = 8, ddf = c("between-within", "asymptotic"), seed = 3, cores = 4)
-small
+small[, c("ddf", "power", "false.positive", "fp.low", "fp.high")]
 ```
 
 ```{r, include = FALSE}
@@ -111,16 +113,16 @@ The value `"between-within"` is the default for this model, and `"asymptotic"` r
 
 ## Smallest detectable effect {#effect}
 
-The number of clinics is often determined by practical constraints. The question is then how large an effect must be so that the study would detect it with a given probability, usually 80% or 90%.
+The number of clinics is often determined by practical constraints. Given the number of clinics, how large an effect can the study detect with 80% or 90% power?
 
 ```{r}
 effect <- power(plan, find = "effect", target = 0.8, seed = 4, cores = 4)
-effect
+effect[, c("mean.0", "mean.1", "power", "conf.low", "conf.high", "false.positive")]
 ```
 
 With 30 clinics and 25 patients in each, a reduction of the risk from 30% to `r round(100 * effect$mean.1, 1)`% would be detected with a probability of about 80%. Whether an effect of this size is plausible, and whether smaller effects would also be of interest, are substantive questions. If a smaller reduction would be important, a nonsignificant result of this trial would leave the main question open.
 
-The solution is found by simulation as well. The function first approaches the target with small numbers of simulated studies, simulates 1,000 studies at each of three values near the solution, and fits a curve to the results. The simulation interval describes the remaining uncertainty of the solution. The table contains the results of 1,000 new studies at the solution, which were not used to find it.
+The solution is found by simulation as well. The function first approaches the target with small numbers of simulated studies, simulates 1,000 studies at each of three values near the solution, and fits a curve to the results. The simulation interval describes the remaining uncertainty of the solution. We used 1,000 new simulated studies to assess power at the estimated effect size. The table gives the results of this independent check.
 
 By default the effect has the direction of the plan. With `direction = "both"`, the smallest detectable increase is also computed. For a risk of 30%, the smallest detectable decrease and increase differ, because the variance of a binary outcome depends on the risk.
 
@@ -133,18 +135,18 @@ The detectable decrease is `r f3(both$mean.0[1] - both$mean.1[1])` and the detec
 
 ## Number of clinics and patients {#size}
 
-If the effect is given instead, the function finds the number of clinics that is required.
+We now return to the planned reduction from 30% to 20% and set a higher target of 90% power. We first hold the number of patients per clinic at 25 and then consider what would be required if only 30 clinics were available.
 
 ```{r}
 clinics <- power(plan, find = "groups", target = 0.9, seed = 5, cores = 4)
-clinics
+clinics[, c("groups", "per_group", "power", "conf.low", "conf.high", "false.positive")]
 ```
 
-About `r clinics$groups` clinics with 25 patients each are required for a power of 90%. It may be easier to enroll more patients in the 30 available clinics, which the next call examines.
+About `r clinics$groups` clinics with 25 patients each are required for a power of 90%. An alternative is to enroll more patients in each of the 30 available clinics. How many patients per clinic would give the same power?
 
 ```{r}
 patients <- power(plan, find = "per_group", target = 0.9, seed = 6, cores = 4)
-patients
+patients[, c("groups", "per_group", "power", "conf.low", "conf.high", "false.positive")]
 ```
 
 ```{r, include = FALSE}
@@ -171,10 +173,14 @@ Several designs can be compared in one call. The combinations of the values of `
 
 ```{r curves, fig.alt = "Power as a function of the number of clinics for 10, 25, and 100 patients in each clinic, with the false positive rates near 0.05."}
 designs <- power(plan, groups = c(12, 20, 30, 40, 50), per_group = c(10, 25, 100), seed = 8, cores = 4)
-plot(designs, xlab = "Number of clinics")
+plot(designs, xlab = "Number of clinics", ylab = "Rejection probability") +
+  ggplot2::guides(colour = ggplot2::guide_legend(title = "Patients per clinic"),
+                  shape = ggplot2::guide_legend(title = "Patients per clinic"))
 ```
 
-The solid lines show the power, with vertical lines for the simulation error, and the dotted lines near 0.05 show the false positive rates. With 20 clinics, an increase from 25 to 100 patients raises the power from `r f2(designs$power[designs$groups == 20 & designs$per_group == 25])` to `r f2(designs$power[designs$groups == 20 & designs$per_group == 100])`. Doubling the number of clinics to 40, with 25 patients each, raises it to `r f2(designs$power[designs$groups == 40 & designs$per_group == 25])` and requires half as many patients in total.
+With 20 clinics, increasing enrollment from 25 to 100 patients per clinic raises the estimated power from `r f2(designs$power[designs$groups == 20 & designs$per_group == 25])` to `r f2(designs$power[designs$groups == 20 & designs$per_group == 100])`. With 40 clinics and 25 patients each, the estimated power is `r f2(designs$power[designs$groups == 40 & designs$per_group == 25])`. The two larger designs thus have similar power, but the design with 40 clinics requires only 1,000 patients compared with 2,000. The choice also depends on the cost of enrolling an additional clinic.
+
+The vertical lines indicate uncertainty due to simulation. The dotted lines show how often the test rejected the null hypothesis when the program had no effect.
 
 ## Uncertain correlation {#icc}
 
@@ -189,14 +195,14 @@ The power decreases from `r f2(by_icc$power[1])` to `r f2(by_icc$power[4])` over
 
 ```{r}
 largest <- power(plan, find = "icc", target = 0.7, seed = 10, cores = 4)
-largest
+largest[, c("icc", "power", "conf.low", "conf.high", "false.positive")]
 ```
 
 The trial has a power of at least 70% if the correlation does not exceed about `r f3(largest$icc)`. If earlier studies suggest larger values, a design with more clinics would be preferable.
 
 ## Precision {#precision}
 
-Power refers to a test, but the results of a study are usually reported as an estimate with a confidence interval. The column `CI_width` contains the median width of this interval. For the coefficient of the program, the width is on the logit scale and is difficult to interpret. With `test = "difference"`, the planned analysis uses the risk difference computed by `average_effects()`, and the power, the false positive rate, and the width all refer to it.
+Power refers to a test, but the results of a study are usually reported as an estimate with a confidence interval. The printed column `CI_width` (`width` in the data frame) contains the median width of this interval. For the coefficient of the program, the width is on the logit scale and is difficult to interpret. With `test = "difference"`, the planned analysis uses the risk difference computed by `average_effects()`, so the power, false positive rate and interval width all refer to the risk difference.
 
 ```{r}
 difference <- plan_study(infection ~ program + (1 | clinic), family = binomial,
@@ -204,14 +210,14 @@ difference <- plan_study(infection ~ program + (1 | clinic), family = binomial,
                          assigned = "clinic", means = c(0.30, 0.20), icc = 0.03,
                          test = "difference")
 narrow <- power(difference, find = "groups", width = 0.12, seed = 11, cores = 4)
-narrow
+narrow[, c("groups", "width", "power", "conf.low", "conf.high", "false.positive")]
 ```
 
 An interval for the risk difference that extends about 0.06 to each side of the estimate requires `r narrow$groups` clinics. The choices `"ratio"` and `"oddsratio"` are available as well.
 
 ## Treatment within clinics {#within}
 
-If patients within the same clinic are assigned to different treatments, the comparison is made within clinics, and the variation in the average risk between clinics has little effect on it. With `assigned = "observation"` the treatment is assigned in this way.
+With `assigned = "observation"`, patients in the same clinic can receive different treatments. The comparison is then within clinics, so differences in average risk between clinics have little effect on the comparison.
 
 ```{r}
 within <- plan_study(infection ~ program + (1 + program | clinic), family = binomial,
@@ -219,7 +225,7 @@ within <- plan_study(infection ~ program + (1 + program | clinic), family = bino
                      assigned = "observation", means = c(0.30, 0.20),
                      sd = list(clinic = c(0.4, 0.3)))
 within_power <- power(within, seed = 12, cores = 4)
-within_power
+within_power[, c("power", "conf.low", "conf.high", "false.positive")]
 ```
 
 ```{r, include = FALSE}
@@ -228,7 +234,7 @@ stopifnot(within_power$fp.high < 0.05)
 
 The model has a random slope, so the effect of the program differs between clinics. The two values of `sd` are the standard deviations of the intercepts and of the effects on the logit scale, which are independent here. A covariance matrix can be used in place of the two values.
 
-The false positive rate of `r f3(within_power$false.positive)` is below 5%. The planned test is thus conservative in this design, and its power is lower than that of a test with an error rate of exactly 5% would be.
+The false positive rate of `r f3(within_power$false.positive)` is below 5%. The planned test is conservative in this design, which may account for some loss of power.
 
 ## Repeated measurements {#repeated}
 
@@ -243,7 +249,7 @@ growth <- plan_study(score ~ month * treated + (1 + month | patient), data = vis
                                       "month:treated" = 1),
                      sd = list(patient = c(8, 1)), residual_sd = 5, test = "month:treated")
 growth_power <- power(growth, seed = 13, cores = 4)
-growth_power
+growth_power[, c("power", "conf.low", "conf.high", "false.positive")]
 ```
 
 The effect of interest is the difference between the two groups in the change per month, which is the coefficient `month:treated`. All coefficients are given in `coefficients`, and the argument `test` names the one that is tested. In a balanced design this result can also be verified by hand. The least squares slope of one patient has variance $1^2 + 5^2/10 = 3.5$, where 10 is the sum of the squared deviations of the months 0 to 4 from their mean. The comparison of 30 slopes in each group has the power
@@ -266,7 +272,7 @@ fit <- turboglmm(infections ~ program + (1 | clinic), data = pilot, family = poi
 next_study <- plan_study(fit, groups = 40, per_group = 20, treatment = "program",
                          assigned = "clinic", means = c(1.5, 1.1))
 next_power <- power(next_study, seed = 15, cores = 4)
-next_power
+next_power[, c("power", "conf.low", "conf.high", "false.positive")]
 ```
 
 The expected means must still be stated. If they are missing, the function returns an error and does not use the estimated effect of the earlier study. The power of a completed study for its own estimated effect is determined by its p-value and therefore provides no further information, and the estimate from a small study is too uncertain to serve as the planned effect.
@@ -289,7 +295,7 @@ The planned model can fail to converge in some of the simulated studies, for exa
 
 ## Reporting {#reporting}
 
-A sample size justification should include the model, the design, the assumed outcomes and variation with their source, and the method of calculation. For the trial of infections, it could read as follows.
+A sample size justification should include the model, the design, the assumed outcomes and variation with their source, and the method of calculation. Here is a possible justification for the infection prevention trial.
 
 > We plan to enroll `r clinics$groups` clinics with 25 patients each and to assign half of the clinics to the program. The analysis will use a logistic mixed model with a random intercept for each clinic and a t test whose degrees of freedom are the number of clinics minus 2. We assumed infection risks of 30% without and 20% with the program and an intraclass correlation of 0.03, based on [source]. In 1,000 simulated studies, the power at a two-sided significance level of 5% was `r pct(clinics$power)` (95% confidence interval `r pct(clinics$conf.low)` to `r pct(clinics$conf.high)`), and the false positive rate was `r f3(clinics$false.positive)`. Calculations were performed with the R package turboglmm.
 
@@ -297,7 +303,7 @@ The power for other plausible values of the intraclass correlation, as in the se
 
 ## Assumptions {#assumptions}
 
-The simulated studies follow the planned model exactly. The random effects are normally distributed with the same variance in both arms, the size of a clinic is unrelated to its outcomes, and no patient is lost. When patients are expected to leave a study, the planned number should be increased, or rows should be removed from the data frame of the design. The power describes the ability of the study to detect the stated effect under these assumptions, and it does not indicate whether the effect is plausible.
+The simulated studies follow the planned model exactly. The random effects are normally distributed with the same variance in both arms, the size of a clinic is unrelated to its outcomes, and no patient is lost. When patients are expected to leave a study, the planned number should be increased, or rows should be removed from the data frame of the design. Power describes the ability of the study to detect the stated effect under these assumptions. The plausibility of the effect size requires separate justification.
 
 For Gaussian outcomes with a small intraclass correlation and few groups, the simulated power can be slightly lower than the value from a formula. The estimated variance between groups cannot be negative and is zero in some samples. In these samples the mixed model is somewhat more conservative than the test on which the formula is based. In a design with 10 groups, 10 observations in each, and a correlation of 0.05, the difference was 0.002, and with a correlation of zero it was 0.018.
 
@@ -317,4 +323,4 @@ For Gaussian outcomes with a small intraclass correlation and few groups, the si
 
 ## Disclaimer
 
-Claude assisted with the writing of this vignette under the supervision of Jared Huling, who has reviewed all of the writing and work.
+Claude and Codex assisted with the writing of this vignette under the supervision of Jared Huling, who has reviewed all of the writing and work.

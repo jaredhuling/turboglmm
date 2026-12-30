@@ -4,7 +4,7 @@
 #' approximation tends to underestimate the variances of the random effects. With
 #' crossed random effects quadrature is not available, so this bias cannot be removed
 #' by increasing `nAGQ`. This function reduces the bias by maximizing the Laplace
-#' approximation of the log likelihood plus the next term of its expansion. For models
+#' approximation of the log likelihood plus the next term in the expansion of the log integral (Ogden, 2021, equation 5). For models
 #' with one grouping factor, quadrature through `nAGQ` in [turboglmm()] is more accurate
 #' and is preferable.
 #'
@@ -23,7 +23,8 @@
 #' @param draws Number of random draws for the simulated part, an even number.
 #' @param maxit Maximum number of iterations.
 #' @return A fitted model. Its component `corrected` is `TRUE`, and [logLik()] includes the correction.
-#' @seealso [check_laplace()] estimates the size of the correction without refitting the model.
+#' @references Ogden, H. (2021). On the error in Laplace approximations of high-dimensional integrals. *Stat*, 10(1), e380. \doi{10.1002/sta4.380}
+#' @seealso [check_laplace()] estimates the size of the correction at the Laplace estimates.
 #' @examples
 #' set.seed(1)
 #' d <- data.frame(a = factor(sample(30, 300, TRUE)), b = factor(sample(30, 300, TRUE)),

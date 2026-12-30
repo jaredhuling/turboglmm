@@ -6,15 +6,21 @@
 
 # turboglmm <img src="man/figures/logo.png" align="right" height="160" alt="The turboglmm logo: a snail whose shell is a turbocharger wheel around the curves of a mixed logistic model" />
 
-*turboglmm* is designed to be a performant package that fits generalized linear mixed models in R with maximum likelihood or restricted maximum likelihood (REML). Its formula syntax is that of *lme4*, and it covers most of the response distributions, and the zero-inflation and dispersion models, that are available in *glmmTMB*. It is intended for two situations in which these models can be difficult to use: data sets for which a fit takes minutes or longer, and data sets that lead to convergence warnings or implausible estimates. In [three comparisons](#computing-time) with crossed random effects and 73,421 to 100,000 binary observations, *glmmTMB* required 11 to 23 times and *lme4* 38 to 167 times the CPU time of *turboglmm*.
+*turboglmm* is an R package for fitting linear and generalized linear mixed models and Cox models with random effects. The model formulas follow the syntax of *lme4*. As in *glmmTMB*, you can specify separate formulas for zero inflation and dispersion, each with its own random effects.
+
+* **Computing time.** In our [comparisons of mixed logistic models](#computing-time) using the Laplace approximation, *turboglmm* generally takes less than a tenth of the CPU time that *lme4* and *glmmTMB* require. The savings are particularly large for models with several random slopes or crossed random effects.
+* **Accuracy and convergence.** In [simulations of models that are difficult to fit](https://jaredhuling.org/turboglmm/articles/accuracy.html#search), we compare the log likelihoods obtained with the same approximation. *turboglmm* matches the best value more often than *lme4* or *glmmTMB*. For many models with one grouping factor, *turboglmm* also automatically checks the accuracy of the approximation itself and [refits the model with adaptive quadrature](#random-effects-for-zero-inflation-and-dispersion) when needed.
+* **Inference and prediction.** With the same fitted model you can [estimate effects and make predictions](#tests-effects-and-predictions) for individual groups or average them over a population of groups. The package provides confidence intervals for these estimates, prediction intervals for new observations and tests that account for small numbers of groups.
+
+## Computing time for mixed logistic models
+
+The figure compares fitting times for *turboglmm*, *MixedModels.jl*, *glmmTMB* and *lme4*. In the first three panels, we fit increasingly complex models to the same 100,000 binary observations. We start with one random intercept, add a second crossed random intercept and then add a random slope.
+
+<img src="man/figures/README-speed-1.png" alt="CPU seconds on one thread for four mixed logistic models. In each panel turboglmm takes the least time, followed by MixedModels.jl, glmmTMB and lme4. Adding a random slope increases the time most for lme4."  />
+
+The fourth panel compares fits to 73,421 course evaluations. The times are for one thread and the Laplace approximation in all four packages. The Julia times exclude compilation. The [full comparison](#computing-time) also includes linear mixed models, for which *MixedModels.jl* is often faster on small data sets.
 
 ## Installation
-
-Once the first release is available on CRAN, install it with
-
-```r
-install.packages("turboglmm")
-```
 
 To install the development version from GitHub, including the vignettes, use
 
@@ -22,56 +28,31 @@ To install the development version from GitHub, including the vignettes, use
 remotes::install_github("jaredhuling/turboglmm", build_vignettes = TRUE)
 ```
 
-**Contents:** [Example](#example) · [Models](#models) · [Tests, effects, and predictions](#tests-effects-and-predictions) · [Vignettes](#vignettes) · [Defaults that differ from *lme4* and *glmmTMB*](#defaults-that-differ-from-lme4-and-glmmtmb) · [Computing time](#computing-time) · [Zero inflation and dispersion](#random-effects-for-zero-inflation-and-dispersion) · [Limitations](#limitations) · [References](#references)
+Once the first release is available on CRAN, use `install.packages("turboglmm")`.
 
-## Example
+**Contents:** [Fitting a model and estimating risk ratios](#fitting-a-model-and-estimating-risk-ratios) · [Models](#models) · [Tests, effects, and predictions](#tests-effects-and-predictions) · [Vignettes](#vignettes) · [Defaults that differ from *lme4* and *glmmTMB*](#defaults-that-differ-from-lme4-and-glmmtmb) · [Computing time](#computing-time) · [Zero inflation and dispersion](#random-effects-for-zero-inflation-and-dispersion) · [Limitations](#limitations) · [References](#references)
 
-The `cbpp` data from *lme4* record how many cattle in each of 15 herds contracted a contagious lung disease in four successive periods. Here we model the number of cases as binomial, with a random intercept for each herd because herds differ in their risk.
+## Fitting a model and estimating risk ratios
+
+We use the first example from the help page for `lme4::glmer()` to illustrate how to check a mixed logistic model and estimate risk ratios with confidence intervals. To fit this model, we replace `glmer()` with `turboglmm()` and keep all the arguments.
+
+The `cbpp` data give the number of new cases and the number of cattle at risk in each of 15 herds over four periods. The term `(1 | herd)` allows the baseline risk to vary among herds.
 
 
 ``` r
 library(turboglmm)
 data(cbpp, package = "lme4")
-fit <- turboglmm(cbind(incidence, size - incidence) ~ period + (1 | herd), data = cbpp, family = binomial)
-summary(fit)
-#> Generalized linear mixed model fit by maximum likelihood (Laplace Approximation)
-#>   ['turboglmm']
-#> t-tests use between-within degrees of freedom (z-tests: ddf = "asymptotic")
-#>  Family: binomial  ( logit )
-#> Formula: cbind(incidence, size - incidence) ~ period + (1 | herd)
-#>    Data: cbpp
-#> 
-#>       AIC       BIC    logLik -2*log(L)  df.resid 
-#>     194.1     204.2     -92.0     184.1        51 
-#> 
-#> Scaled residuals:
-#>     Min      1Q  Median      3Q     Max 
-#> -2.3818 -0.7888 -0.2024  0.5146  2.8796 
-#> 
-#> Random effects:
-#>  Groups Name        Variance Std.Dev.
-#>  herd   (Intercept) 0.4125   0.6423  
-#> Number of obs: 56, groups:  herd, 15
-#> 
-#> Fixed effects:
-#>             Estimate Std. Error df t value Pr(>|t|)    
-#> (Intercept)  -1.3985     0.2325 14  -6.016 3.17e-05 ***
-#> period2      -0.9923     0.3066 38  -3.236 0.002513 ** 
-#> period3      -1.1287     0.3266 38  -3.455 0.001367 ** 
-#> period4      -1.5803     0.4274 38  -3.697 0.000686 ***
-#> ---
-#> Signif. codes:  0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1
-#> 
-#> Correlation of Fixed Effects:
-#>         (Intr) perid2 perid3
-#> period2 -0.364              
-#> period3 -0.340  0.278       
-#> period4 -0.261  0.212  0.196
+fit <- turboglmm(cbind(incidence, size - incidence) ~ period + (1 | herd),
+                 data = cbpp, family = binomial)
+print(coef(summary(fit)), digits = 3)
+#>             Estimate Std. Error df t value Pr(>|t|)
+#> (Intercept)   -1.399      0.232 14   -6.02 3.17e-05
+#> period2       -0.992      0.307 38   -3.24 2.51e-03
+#> period3       -1.129      0.327 38   -3.46 1.37e-03
+#> period4       -1.580      0.427 38   -3.70 6.86e-04
 ```
 
-The layout, the estimates, and the standard errors are those of `lme4::glmer()`. The p-values are larger, because *turboglmm* uses a t distribution with between-within degrees of freedom and *lme4* uses a normal distribution. The p-values of *lme4* can be obtained with `summary(fit, ddf = "asymptotic")`.
-
-The coefficients are log odds ratios relative to the first period, and they indicate that the disease became less frequent. A joint test addresses whether incidence differed between periods at all.
+The three period coefficients estimate log odds ratios comparing each later period with the first within the same herd. All three are negative. To assess whether incidence differed among periods, we use `test_effects()` to test the three coefficients jointly.
 
 
 ``` r
@@ -85,21 +66,36 @@ test_effects(fit, "period")
 #>  period2, period3, period4 = 0
 ```
 
-The model also provides the probability that an animal contracts the disease. The function `average_predictions()` estimates this probability for each period, averaged over the differences in risk between herds, and `average_effects()` compares it with the probability in the first period.
+### Checking the fit
+
+With at most four observations per herd, how much does the approximation to the likelihood affect the estimates? The function `check_fit()` assesses the accuracy of the approximation separately from convergence and also checks for separation and overdispersion.
+
+
+``` r
+check_fit(fit)
+#> [ok] convergence
+#>   The predicted remaining improvement in the log likelihood is 2.9e-15.
+#> [ok] variance components
+#>   All covariance matrices have full rank.
+#> [ok] separation
+#>   No sign of separation.
+#> [ok] Laplace approximation
+#>   The largest predicted change is about 0.03 standard errors.
+#> [ok] overdispersion
+#>   The mean squared Pearson residual is 1.13.
+#> [ok] tests of coefficients
+#>   There is no sign that the effect of period varies between groups.
+```
+
+The fit converged. The largest predicted change in any estimate with quadrature was 0.03 standard errors, so `turboglmm()` retained the Laplace estimates.
+
+### Estimating risks and risk ratios
+
+Exponentiating a period coefficient gives an odds ratio for cattle in the same herd. To compare risks across a population of herds, `average_predictions()` estimates the probability of disease in each period, averaging over the distribution of herd effects. With `compare = "ratio"`, `average_effects()` divides each of the later risks by the risk in the first period and gives a confidence interval for each ratio.
 
 
 ``` r
 risk <- average_predictions(fit, "period")
-risk
-#> Average predicted mean, averaged over the random effects
-#> 
-#>  period estimate std.error conf.low conf.high
-#>       1   0.2160    0.0364   0.1510     0.299
-#>       2   0.0970    0.0269   0.0545     0.167
-#>       3   0.0861    0.0258   0.0463     0.155
-#>       4   0.0573    0.0232   0.0249     0.126
-#> 
-#> 95% confidence intervals
 average_effects(fit, "period", compare = "ratio")
 #> Ratio of average means, averaged over the random effects
 #> 
@@ -116,33 +112,13 @@ average_effects(fit, "period", compare = "ratio")
 plot(risk) + ggplot2::labs(x = "Period", y = "Probability of disease")
 ```
 
-<img src="man/figures/README-figure-1.png" alt="Estimated probability of disease in each of the four periods, with 95% confidence intervals. The probability is highest in the first period and decreases over time."  />
+<img src="man/figures/README-figure-1.png" alt="Estimated risk of disease in each period with 95% confidence intervals. The largest decline was between the first and second periods."  />
 
-The estimated probability of disease decreases from 22% in the first period to 6% in the fourth. The ratio of these probabilities is 0.27, with a 95% confidence interval from 0.12 to 0.58. The vertical lines in the figure are 95% confidence intervals. Plots are *ggplot2* objects, and labels, themes, and layers can be added to them.
-
-The function `check_fit()` states in words whether the search for the estimates converged. It also reports conditions that affect the interpretation, such as a variance that is estimated as zero, a category in which every animal or none has the outcome, or a p-value that may be too small.
-
-
-``` r
-check_fit(fit)
-#> [ok] convergence
-#>   The predicted remaining improvement in the log likelihood is 2.9e-15.
-#> [ok] variance components
-#>   All covariance matrices have full rank.
-#> [ok] separation
-#>   No sign of separation.
-#> [ok] Laplace approximation
-#>   The approximation changes the estimates by up to about 0.03 standard
-#>   errors.
-#> [ok] overdispersion
-#>   The mean squared Pearson residual is 1.13.
-#> [ok] tests of coefficients
-#>   There is no sign that the effect of period varies between groups.
-```
+The estimated risk averaged over herds fell from 21.6% in the first period to 5.7% in the fourth. The risk in the fourth period was 0.27 times that in the first (95% confidence interval 0.12 to 0.58).
 
 ## Models
 
-The outcome determines the `family`, and the remaining structure of the model is specified by terms of the formula or by additional arguments of `turboglmm()`.
+Choose the response distribution with `family`. Random effects enter the formula as in *lme4*. As in *glmmTMB*, separate formulas can describe the probability of an extra zero and the dispersion.
 
 ### Outcomes
 
@@ -200,7 +176,7 @@ The parameters are estimated by maximum likelihood or REML, and REML is the defa
 
 A design matrix consists mostly of zeros if a factor has many levels or if there are many indicator variables. With sparse storage only the other elements are kept, which can reduce computing time and memory considerably. The model and its estimates are the same as with an ordinary matrix.
 
-* A factor or an interaction of factors is stored as a sparse matrix automatically if it has at least 30 levels and at most 10% of the elements of the design matrix are not zero.
+* *turboglmm* automatically uses sparse storage for factors and interactions with at least 30 levels when at most 10% of the entries in the design matrix are nonzero.
 * A sparse matrix `W` from the *Matrix* package can be a term of the formula and has one coefficient for each column. An interaction with `W` has to be computed before the model is fitted.
 * The coefficients are estimated without selection or shrinkage, so the model needs more observations than columns.
 * Some models convert sparse matrices to ordinary ones, which gives the same results but requires more memory. Examples are models with smooth terms, correlated residuals, or survey weights. Cox models require `as.matrix(W)`.
@@ -232,7 +208,7 @@ Tests use small-sample degrees of freedom by default. The available methods incl
 | `vignette("treatment-effects")` | Treatment effects, with balancing weights for treatments that were not randomized |
 | `vignette("ordinal")` | Ratings and other ordered categories: cumulative models, probabilities of the categories, and assessment of proportional odds |
 | `vignette("cox-models")` | Times to an event: hazard ratios within groups, survival probabilities, proportional hazards, random effects compared with strata and clustered standard errors, recurrent events |
-| `vignette("survey-weights")` | Mixed models for survey data: the weighted likelihood, its assumptions, and when it is not accurate |
+| `vignette("survey-weights")` | Mixed models for survey data: assumptions of the weighted likelihood and sources of bias |
 | `vignette("planning-a-study")` | Power, smallest detectable effect, and sample size for studies with grouped data or repeated measurements |
 | `vignette("troubleshooting")` | Messages about a fit, their causes, and remedies |
 | `vignette("speed")` | Computing time in comparison with *glmmTMB*, *lme4*, and *MixedModels.jl*, memory use, and settings for large data |
@@ -240,61 +216,42 @@ Tests use small-sample degrees of freedom by default. The available methods incl
 
 ## Defaults that differ from *lme4* and *glmmTMB*
 
-Estimates and p-values can differ from those of *lme4* and *glmmTMB* for the same model, because some defaults are different.
+In the herd example, the estimated period coefficients and their standard errors agree with those from `lme4::glmer()` to three decimal places. The p-values differ because the default test in *turboglmm* uses a t distribution. In other models, the approximation to the likelihood can affect the estimates as well.
 
 | Default | Reason | To obtain the other behavior |
 |:--|:--|:--|
-| Models with one grouping factor use adaptive quadrature when it changes the estimates | The Laplace approximation can be inaccurate for binary data and small counts with few observations per group | `nAGQ = 1` |
+| Eligible models with one grouping factor and up to three random coefficients per level use quadrature if predicted changes reach 0.05 standard errors | The Laplace approximation can be inaccurate for binary data and small counts with few observations per group | `nAGQ = 1` |
 | Tests of fixed effects use a t distribution, with between-within degrees of freedom for models that are not Gaussian | Normal tests reject too often when a covariate varies between a small number of groups | `summary(fit, ddf = "asymptotic")` |
-| Fits by quadrature report the conditional means of the random effects, with their exact conditional variances | The modes that are usually reported can differ from the means when groups are small, and variances based on the curvature at the mode tend to be too small | `nAGQ = 1` |
+| Fits by quadrature report the conditional means of the random effects, with conditional variances computed by quadrature | The modes that are usually reported can differ from the means when groups are small, and variances based on the curvature at the mode tend to be too small | `nAGQ = 1` |
 | Gaussian models use REML, as in `lme4::lmer()` but not in *glmmTMB* | Maximum likelihood underestimates the variances when there are few groups | `REML = FALSE` |
 | Binary and binomial models with separation are refitted with the mild penalty of Sterzinger and Kosmidis (2023), and a message reports this | The maximum likelihood estimates are infinite | `control = turboglmm_control(separation = "warn")` |
 
+Automatic quadrature for generalized linear mixed models requires maximum likelihood and the Hessian. The help page `?turboglmm` describes the remaining restrictions. The [migration guide](https://jaredhuling.org/turboglmm/articles/coming-from-lme4.html) illustrates how to compare fits under the same settings.
+
 ## Computing time
 
-We measured CPU seconds with one thread on an Apple M4 Max for models that use the Laplace approximation (`nAGQ = 1`) in all four packages. For this comparison we turned off Apple's Accelerate library in *turboglmm*. The first three rows use simulated binary data with 100,000 rows, 5 covariates, and grouping factors with 2,000 and 200 levels. The last row uses the `InstEval` data from *lme4*, which contain 73,421 ratings of lecturers by students, with a dichotomized rating as the response.
+For each model we divide the CPU time of each package by the time for *turboglmm*. The table gives the range of these ratios. A value of 10 means the other package takes ten times as long. A value below 1 favors the other package.
 
-<img src="man/figures/README-speed-1.png" alt="CPU seconds by model and package on a logarithmic scale. Fitting the model with two crossed intercepts and a random slope took the longest in lme4."  />
 
-| Random effects | *turboglmm* | MixedModels.jl 5.15 | glmmTMB | lme4 2.1-0 |
-|---|---|---|---|---|
-| <code>(1 &#124; g1)</code> | 0.237 | 1.04 | 4.81 | 13.9 |
-| <code>(1 &#124; g1) + (1 &#124; g2)</code> | 0.586 | 3.29 | 13.5 | 90 |
-| <code>(1 + X1 &#124; g1) + (1 &#124; g2)</code> | 0.952 | 6.46 | 19.6 | 159 |
-| <code>(1 &#124; s) + (1 &#124; d) + (1 &#124; dept)</code> | 1.92 | 14 | 20.7 | 72.3 |
 
-The maximized log likelihoods of the four packages agree to within 0.015. The times for *turboglmm* include the standard errors of all parameters, and those for *MixedModels.jl*, a Julia package, exclude compilation. The default settings of *lme4* include checks of convergence that require many further evaluations of the likelihood. Ben Bolker [repeated the comparison](https://math.mcmaster.ca/~bolker/misc/turboglmm_notes.md) on another computer and found that *lme4* requires 1.6 to 8 times less time for these models with the optimizer `bobyqa` and without these checks, in which case it does not compute the Hessian. For models with one grouping factor, *turboglmm* also checks the accuracy of the Laplace approximation by default. The [speed vignette](https://jaredhuling.org/turboglmm/articles/speed.html) reports the time for this check.
+|Model                               |       Observations| MixedModels.jl|   glmmTMB|      lme4|
+|:-----------------------------------|------------------:|--------------:|---------:|---------:|
+|Logistic, one random intercept      | 1,000 to 1 million|     1.1 to 3.5| 7.2 to 22|  10 to 38|
+|Logistic, one to five random slopes |             20,000|      9.4 to 18|   9 to 21| 91 to 231|
+|Logistic, crossed random effects    |  73,421 to 100,000|     5.6 to 7.3|  11 to 23| 38 to 167|
+|Linear, one random intercept        | 1,000 to 1 million|   0.059 to 1.4| 20 to 581|   3 to 35|
 
-In separate runs of the same four models, we measured the effect of Accelerate, which *turboglmm* uses by default on Macs with Apple silicon and macOS 15 or later. For the course evaluations the median of three CPU times decreased from 2.15 to 1.50 seconds. For the other three models the median changed by less than 4%.
 
-Crossed designs in which both grouping factors have tens of thousands of levels, such as ratings of products by customers, are often impractical to fit, because the factorization on which most software relies requires time and memory that increase rapidly with the number of levels. When this factorization is predicted to take more than about one minute, *turboglmm* uses an iterative method that avoids it. The following times are for simulated data with two crossed random intercepts and four threads, in elapsed seconds. The numbers of levels are those from which we sampled.
 
-| Response | Rows | Levels | Seconds |
-|:--|--:|--:|--:|
-| Poisson | 200,000 | 60,000 and 50,000 | 6.1 |
-| Poisson | 1,000,000 | 100,000 and 50,000 | 17.0 |
-| Gaussian | 3,000,000 | 200,000 and 80,000 | 31.4 |
+Large ratios can correspond to small differences in seconds. With one random intercept and up to 10,000 observations, all four packages fit each model in less than 0.4 seconds.
 
-The iterative method combines the conjugate gradient method with stochastic Lanczos quadrature (Ubaru, Chen, and Saad, 2017), as studied for crossed random effects by Kündig and Sigrist (2026). It introduces a Monte Carlo error, which was at most 0.2% of the standard error of each estimate in these three fits. This error is reported with the results; the help page `?turboglmm_control` provides details.
-
-Models with smooth terms can also be fitted with *mgcv*. The following times are CPU seconds with one thread for a linear term, two smooths, and a random intercept.
-
-| Response | Rows | Groups | *turboglmm* | `gam()` | `bam(discrete = TRUE)` |
-|---|---|---|---|---|---|
-| Gaussian | 10,000 | 100 | **0.04** | 10.08 | 0.05 |
-| Gaussian | 10,000 | 1,000 | **0.04** | not run | 4.54 |
-| Gaussian | 100,000 | 100 | 0.12 | not run | **0.11** |
-| Gaussian | 100,000 | 2,000 | **0.12** | not run | 27.34 |
-| binary | 10,000 | 100 | 0.21 | 5.17 | **0.07** |
-| binary | 10,000 | 1,000 | **0.33** | not run | 7.05 |
-| binary | 100,000 | 100 | 2.37 | not run | **0.23** |
-| binary | 100,000 | 2,000 | **3.06** | not run | 44.82 |
-
-With 100 groups, `bam()` and *turboglmm* took about the same time for Gaussian responses, and `bam()` took less time for binary responses. With 1,000 or 2,000 groups, *turboglmm* took less time for both responses. The documentation of *mgcv* notes that `gam()` does not exploit the sparsity of random effects, which is a likely reason for this pattern. In addition, *mgcv* provides many types of smooths that are not available here.
+We used one thread, REML for linear models and the Laplace approximation for logistic models. The [speed vignette](https://jaredhuling.org/turboglmm/articles/speed.html) gives the individual times and the cost of the default accuracy check in *turboglmm*. [Ben Bolker](https://math.mcmaster.ca/~bolker/misc/turboglmm_notes.md) shows how much faster *lme4* can be with a different optimizer and convergence checks turned off.
 
 ## Random effects for zero inflation and dispersion
 
-A random effect in the zero-inflation model describes how the probability of an additional zero varies between groups. It is difficult to estimate, particularly when groups are small or contain mostly zeros, because each group then provides almost no information about its own probability. The same applies to random effects in the model for the dispersion. In these cases the Laplace approximation can be inaccurate, and software may report no likelihood or an estimate far from the maximum. We simulated 400 data sets of this type, of which 398 had enough nonzero responses to be used, and evaluated the exact log likelihood at the estimates of *turboglmm* and *glmmTMB*. The table shows for how many of the 398 data sets it was more than 0.1 below the highest value that was found. With a difference of 0.1, an estimate can deviate by up to about half a standard error.
+When most observations in a group are zero, we have little information about how many zeros the count distribution alone can explain. Estimates of how much the probability of an additional zero varies between groups are then particularly sensitive to the approximation used for the likelihood.
+
+We simulated 400 data sets with random effects for zero inflation or dispersion. Of these, 398 had enough nonzero responses for the comparison. We evaluated the log likelihood by numerical integration at each set of estimates. With the Laplace approximation in *turboglmm*, the result was more than 0.1 below the highest value found in 57 data sets. With the default settings this occurred once.
 
 
 
@@ -306,24 +263,24 @@ A random effect in the zero-inflation model describes how the probability of an 
 
 
 
-With the Laplace approximation the two packages are similar, and most of the improvement is due to the quadrature that *turboglmm* uses by default for these models. The settings were chosen to be difficult, and we expect smaller differences for data that are more informative. Quadrature requires more time, so that *turboglmm* can be slower than *glmmTMB*. About 95% of the fits required less than 2 seconds, and the longest one 13 seconds. The vignette on [robustness, convergence, and accuracy](https://jaredhuling.org/turboglmm/articles/accuracy.html) reports how often each package attained the maximum for other types of models, and it includes the data sets in which *turboglmm* did not attain it.
+With the Laplace approximation the two packages are similar, and most of the improvement is due to the quadrature that *turboglmm* uses by default for these models. The settings were chosen to be difficult, and we expect smaller differences for data that are more informative. Quadrature requires more time, so that *turboglmm* can be slower than *glmmTMB*. About 95% of the fits required less than 2 seconds, and the longest one 13 seconds. The vignette on [robustness, convergence, and accuracy](https://jaredhuling.org/turboglmm/articles/accuracy.html) reports how often each package attained the maximum for other types of models and describes the data sets in which *turboglmm* missed the maximum.
 
 ## Limitations
 
 * With several grouping factors, inference relies on the Laplace approximation, which can underestimate the variances for binary data with few observations per level. The function `check_laplace()` estimates the size of this effect for a given model, and `correct_laplace()` reduces the bias.
 * If a model has several grouping factors and also random effects for zero inflation, the fit can be slow or end with a warning that the search did not converge. Its estimates should then not be used. A model with a constant or a covariate in `ziformula` in place of the random effect is easier to estimate.
-* In small data sets, for example with 40 binary observations, the likelihood can have several maxima, and the highest one is not always found. It was missed in 4 of 996 simulated data sets with 40 to 500 binary or count observations, which are described in the vignette on accuracy.
+* In small data sets, for example with 40 binary observations, the likelihood can have several local maxima. *turboglmm* fell short of the highest log likelihood found in 4 of 996 simulated data sets with 40 to 500 binary or count observations, which are described in the vignette on accuracy.
 * The computing time of a process in time or space increases with the cube of the number of positions in a group. Repeated measures with many groups are fast, while a single spatial field with a few thousand locations takes minutes.
-* For very large crossed designs, estimates have a small Monte Carlo error. It is usually below 1% of the standard error of each estimate, and `summary()` reports it.
+* For very large crossed designs, *turboglmm* uses an iterative method to reduce memory use (Ubaru, Chen, and Saad, 2017, and Kündig and Sigrist, 2026). The resulting Monte Carlo error is usually below 1% of the standard error of each estimate. `summary()` reports its size.
 
 ## References
 
-Kündig, P. and Sigrist, F. (2026). Scalable Krylov subspace methods for generalized mixed-effects models with crossed random effects. *arXiv preprint* arXiv:2505.09552.
+Kündig, P. and Sigrist, F. (2026). Scalable Krylov subspace methods for generalized mixed-effects models with crossed random effects. *Journal of Computational and Graphical Statistics*. [doi:10.1080/10618600.2026.2759707](https://doi.org/10.1080/10618600.2026.2759707)
 
-Sterzinger, P. and Kosmidis, I. (2023). Maximum softly-penalized likelihood for mixed effects logistic regression. *Statistics and Computing*, 33(2), 53.
+Sterzinger, P. and Kosmidis, I. (2023). Maximum softly-penalized likelihood for mixed effects logistic regression. *Statistics and Computing*, 33(2), 53. [doi:10.1007/s11222-023-10217-3](https://doi.org/10.1007/s11222-023-10217-3)
 
-Ubaru, S., Chen, J., and Saad, Y. (2017). Fast estimation of tr(f(A)) via stochastic Lanczos quadrature. *SIAM Journal on Matrix Analysis and Applications*, 38(4), 1075-1099.
+Ubaru, S., Chen, J., and Saad, Y. (2017). Fast estimation of tr(f(A)) via stochastic Lanczos quadrature. *SIAM Journal on Matrix Analysis and Applications*, 38(4), 1075-1099. [doi:10.1137/16M1104974](https://doi.org/10.1137/16M1104974)
 
 ## Development
 
-Developed by Jared Huling. Development was assisted by Claude, primarily Opus 5.6.
+Developed by Jared Huling with assistance from Claude (primarily Opus 5.6) and Codex.

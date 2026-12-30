@@ -13,14 +13,16 @@ library(turboglmm)
 turboglmm_threads(1)
 ```
 
-A mixed model for a binary outcome yields a log odds ratio for a treatment, but most questions about a treatment concern its effect on the probability of the outcome in a population. The function `average_effects()` estimates this quantity. When the treatment was not randomized, treated and untreated patients can also differ in other characteristics, and the estimate is biased if the model does not describe the effects of these characteristics correctly. Weights that balance the characteristics between the treatment groups can reduce this bias. This vignette describes how such weights are combined with a mixed model. It also shows a situation in which weights increase the bias, namely clinics that differ in unmeasured ways, and an adjustment for it.
+This vignette illustrates how to estimate a population average treatment effect with `average_effects()`. We compare randomized and observational studies, examine when balancing weights reduce bias and distinguish treatment assigned to patients from treatment assigned to whole clinics.
+
+Suppose patients with the same recorded severity have different chances of recovery at different clinics. If clinics with better outcomes also use a treatment more often, balancing severity alone can make the treatment appear more effective. We use simulated data to examine why this happens and how much we can learn from comparisons within clinics.
 
 | Setting | Recommendation |
 |:--|:--|
 | Treatment was randomized | Use `average_effects()` without weights |
 | Patients within clusters received different treatments, not randomized | Use balancing weights; the function adds the cluster means of the treatment and the covariates to the model |
 | Whole clusters received a treatment, not randomized | Use balancing weights; the function estimates the probability of treatment from one row for each cluster |
-| Important confounders were not measured | Neither the model nor the weights can remove the resulting bias; the one exception is a characteristic of the cluster in the second setting |
+| Important confounders were not measured | If treatment varies within clinics, adjusting for clinic means may reduce bias from some unmeasured clinic characteristics. Neither adjustment nor weighting generally removes unmeasured confounding |
 
 ## Effect of a randomized treatment
 
@@ -41,7 +43,7 @@ fit <- turboglmm(recovered ~ treated + severity + (1 | clinic), trial, binomial)
 average_effects(fit, "treated")
 ```
 
-The model omits the square of severity, which affects recovery. Because the treatment was randomized, severity has the same distribution in both groups, and the omission has little effect on the estimate.
+The fitted model omits the squared severity term that we used to simulate recovery. Randomization balances severity in expectation, so the omission has little effect on the estimate in this example. The estimated increase is 14.2 percentage points, with a 95% confidence interval from 7.0 to 21.5 points.
 
 ## Effect of a treatment that was not randomized
 
@@ -54,15 +56,21 @@ fit <- turboglmm(recovered ~ treated + severity + (1 | clinic), observed, binomi
 average_effects(fit, "treated")
 ```
 
-Weights can remove this bias without a correct model for recovery. They require a model for the treatment instead. Each patient receives a weight such that, after weighting, the treated and the untreated patients have the same distribution of severity as the whole population. Inverse probability weights are the most common choice. They are requested by a formula with the covariates that affect the treatment, whose coefficients are estimated by logistic regression.
+The estimated increase in recovery is now 23.7 percentage points, more than twice the increase used to generate the data. The treatment model includes squared severity because patients at both extremes of severity are more likely to receive treatment. We use the fitted treatment probabilities to compute inverse probability weights. The aim is for the weighted distribution of severity in each group to resemble the distribution among all patients. The agreement will generally be imperfect in a finite sample.
 
 ```{r}
 average_effects(fit, "treated", balancing_weights = ~ severity + I(severity^2))
 ```
 
-The function computes the average prediction of the model for each treatment and adds the weighted mean of the residuals in that treatment group. This is the augmented inverse probability weighted (AIPW) estimator, with predictions from a mixed model that are averaged over the random effects. If the model is wrong, as it is here, the weighted residuals estimate its average error, which is thus removed. The estimate is valid in large samples if either the model or the weights are correct, a property known as double robustness. The output also states that the means of each clinic were added to the model, which is explained in the section on unmeasured differences between clusters. The column `model.only` contains the estimate without weights. A substantial difference between the two estimates, as in this example, indicates that the model or the weights are wrong and is a reason to examine both.
+The two columns in the last output refer to a model that includes the clinic averages of treatment and severity. Adding these means changes the estimate from 23.7 to 22.5 percentage points (`model.only`). Most of the change comes from correcting the predictions with the weights. The resulting estimate is 10.2 percentage points, close to the increase of about 11 points in the simulation.
 
-The mixed model itself is fitted without the weights. AIPW does not require a weighted fit, because the weights enter only through the residuals. This distinguishes it from methods that fit the outcome model with the weights and then average its predictions. Weights in the call to `turboglmm()` have a different meaning (see `?turboglmm`) and should not be used for this purpose.
+For each treatment, we average the predicted probabilities over patients and the distribution of random effects. We then add the weighted mean of the residuals among patients who received that treatment. In this example, the weighted residuals estimate the average prediction error due to omitting squared severity. The difference between the two corrected averages is an augmented inverse probability weighted (AIPW) estimate (Glynn and Quinn, 2010). Dividing each weighted sum of residuals by the sum of the weights in that treatment group gives the normalized form studied by Rostami and Saarela (2022).
+
+A causal interpretation requires that the measured characteristics suffice to adjust for confounding, that both treatments are possible at each covariate pattern in the target population and that the treatments are well defined and do not affect other patients. Under these conditions and the usual regularity conditions, the AIPW estimator is consistent if either the conditional mean outcome or the treatment probabilities are modeled correctly. This property is known as double robustness.
+
+A large discrepancy between `model.only` and the corrected estimate warrants examining covariate balance, overlap, sampling variability and the outcome model. The discrepancy alone cannot identify its cause.
+
+The mixed model itself is fitted without the weights. AIPW does not require a weighted fit, because the weights enter only through the residuals. Other methods fit a weighted outcome model and then average the predictions. Weights in the call to `turboglmm()` have a different meaning (see `?turboglmm`) and should not be used for this purpose.
 
 ### Interpretation of the additional output
 
@@ -72,13 +80,13 @@ The standard errors treat the clinic as the unit of observation, so they remain 
 
 ### Energy balancing weights
 
-Inverse probability weights depend on the model for the treatment. Energy balancing (Huling and Mak, 2024) avoids this model and chooses the weights that make the joint distributions of the covariates in the two treatment groups as similar as possible to each other and to the distribution in the population. It is requested with the argument `balancing_method`, and the squares of the covariates do not have to be specified.
+Inverse probability weights depend on the model for the treatment. Energy balancing (Huling and Mak, 2024) avoids this model and chooses the weights that make the joint distributions of the covariates in the two treatment groups as similar as possible to each other and to the distribution in the population. Select energy balancing with the argument `balancing_method`. You can omit the squared covariates.
 
 ```{r, eval = requireNamespace("osqp", quietly = TRUE)}
 average_effects(fit, "treated", balancing_weights = ~ severity, balancing_method = "energy")
 ```
 
-The website contains a [study of Catholic and public schools](https://jaredhuling.org/turboglmm/articles/schools.html) in which these weights give more reliable results than inverse probability weights.
+In the [comparison of Catholic and public schools](https://jaredhuling.org/turboglmm/articles/schools.html), one Catholic school received a large share of the total weight under a logistic treatment model. In 1,000 simulations using the schools and a specified outcome model, 95% intervals covered the target in 83.4% of samples with logistic weights, 93.4% with energy balancing and 94.7% with the outcome model alone. These percentages describe coverage for that design.
 
 ### Weights from other packages
 
@@ -89,11 +97,11 @@ w <- WeightIt::weightit(treated ~ severity + I(severity^2), observed, method = "
 average_effects(fit, "treated", balancing_weights = w)
 ```
 
-For weights from other sources, the argument `average_weights` defines the population. It must agree with the balancing weights. For the effect in the treated, for example, it is 1 for treated and 0 for untreated patients.
+For weights from other sources, `average_weights` must specify the same target population as the balancing weights. For example, to estimate the effect among treated patients, assign an averaging weight of 1 to treated patients and 0 to untreated patients.
 
 ## Unmeasured differences between clusters
 
-Clinics can differ in ways that were not recorded and that affect both treatment and outcome. A better clinic may, for example, use the treatment more often. The random intercept does not account for this, because it is assumed to be unrelated to the treatment. In the following data the unrecorded quality of the clinic affects both, and the treatment again increases the probability of recovery by about 11 percentage points. The model and the weights now contain the square of severity, so that the clinics are the only remaining source of bias. The argument `cluster_means = FALSE` turns off the adjustment that is described below.
+Clinics can differ in ways that were not recorded and that affect both treatment and outcome. A better clinic may, for example, use the treatment more often. A random intercept alone cannot account for this association because the model assumes independence between the random intercept and treatment. In the following data the unrecorded quality of the clinic affects both, and the treatment again increases the probability of recovery by about 11 percentage points. The model and the weights now contain the square of severity, so that the clinics are the only remaining source of bias. The argument `cluster_means = FALSE` turns off the adjustment that is described below.
 
 ```{r}
 set.seed(2)
@@ -103,7 +111,7 @@ average_effects(fit_related, "treated", balancing_weights = ~ severity + I(sever
                 cluster_means = FALSE)
 ```
 
-Both estimates are too large, and the weights do not help. The weighted residuals of the treated patients come mostly from the better clinics, and the correction attributes this difference to the treatment. In a simulation of 1,000 data sets with 100 clinics, the mixed model alone had a bias of 0.04, and weights increased it to 0.09.
+Both estimates are too large, and the weights do not help. The weighted residuals of the treated patients come mostly from the better clinics, and the correction attributes this difference to the treatment. In a simulation of 1,000 data sets with 100 clinics, the mixed model alone had a bias of 0.04, and weighting increased the bias to 0.09.
 
 If patients of the same clinic received different treatments, the proportion treated in a clinic contains information about the unrecorded characteristic. When weights are supplied, `average_effects()` therefore refits the model with the proportion treated and the means of the covariates in each clinic added. The model given by the user does not have to be changed.
 
@@ -111,9 +119,9 @@ If patients of the same clinic received different treatments, the proportion tre
 average_effects(fit_related, "treated", balancing_weights = ~ severity + I(severity^2))
 ```
 
-In the simulation, this adjustment reduced the bias of the weighted estimate from 0.09 to less than 0.005. When the clinics did not differ in unmeasured ways, it had no cost in precision with 5 to 25 patients per clinic, and the root mean squared error increased by 6 to 13% with 3 to 6 patients. We therefore recommend omitting it only to examine its effect. The adjustment has three limitations.
+In the simulation, this adjustment reduced the bias of the weighted estimate from 0.09 to less than 0.005. When the clinics did not differ in unmeasured ways, the adjustment had no cost in precision with 5 to 25 patients per clinic, and the root mean squared error increased by 6 to 13% with 3 to 6 patients. We recommend keeping the adjustment and using the unadjusted analysis only for comparison. The adjustment has three limitations.
 
-* It is less effective when clusters contain only a few patients, because the proportions and means are then imprecise.
+* With few patients per cluster, the proportions and means are imprecise and the adjustment is less effective.
 * If there are fewer clusters than the additional terms require, only the proportion treated is added, and the output states this.
 * The clinic means are added to the model but not to the calculation of the weights. If the model omits an important term and the weights do not include the clinic means, a small bias can remain.
 
@@ -150,16 +158,20 @@ average_effects(fit, "treated", balancing_weights = ~ severity + I(severity^2),
 
 ## Assumptions
 
-The estimate has a causal interpretation under conditions that the data cannot verify.
+Before interpreting the estimate as the effect of a well-defined treatment, consider the following assumptions in the context of the study.
 
-* All confounders were measured and are included in the model or in the weights.
+* The measured covariates suffice to control confounding. Clinic averages may help in some designs, but a reduction in bias in a simulation cannot establish this assumption in an observational study.
 * Each patient could have received either treatment. Very large weights and a small effective number of observations suggest that this is not the case for some patients.
 * The treatment of one patient does not affect the outcome of another. This may fail for vaccines, for example, or when clinicians who treat some patients differently also change how they care for others.
 
 ## References
 
+Glynn, A. N. and Quinn, K. M. (2010). An introduction to the augmented inverse propensity weighted estimator. *Political Analysis*, 18(1), 36-56. [doi:10.1093/pan/mpp036](https://doi.org/10.1093/pan/mpp036)
+
 Huling, J. D. and Mak, S. (2024). Energy balancing of covariate distributions. *Journal of Causal Inference* 12(1), 20220029. [doi:10.1515/jci-2022-0029](https://doi.org/10.1515/jci-2022-0029)
+
+Rostami, M. and Saarela, O. (2022). Normalized augmented inverse probability weighting with neural network predictions. *Entropy*, 24(2), 179. [doi:10.3390/e24020179](https://doi.org/10.3390/e24020179)
 
 ## Disclaimer
 
-Claude assisted with the writing of this vignette under the supervision of Jared Huling, who has reviewed all of the writing and work.
+Claude and Codex assisted with the writing of this vignette under the supervision of Jared Huling, who has reviewed all of the writing and work.

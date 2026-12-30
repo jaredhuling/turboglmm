@@ -54,7 +54,7 @@ equal given values.
 \details{
 The methods differ in what they assume and in the computation they require.
 \describe{
-\item{\code{"wald"}}{Compares the estimate with its standard error. It requires no further fit. With \code{ddf} other than
+\item{\code{"wald"}}{Compares the estimate with its standard error without refitting the model. With \code{ddf} other than
 \code{"asymptotic"}, the reference distribution is F or t, which accounts for a small number of groups. After
 \code{\link[=cluster_robust]{cluster_robust()}}, the robust covariance matrix is used.}
 \item{\code{"lr"}}{Compares the likelihood with that of a fit under the hypothesis. Unlike the Wald test, it does not
@@ -63,13 +63,13 @@ coefficients is compared with an F distribution whose denominator degrees of fre
 distribution for \code{ddf = "asymptotic"}.}
 \item{\code{"score"}}{Uses the derivative of the log likelihood at the fit under the hypothesis.}
 \item{\code{"flip"}}{Compares the score with the values obtained by changing the signs of the contributions of whole clusters
-at random. It does not require the variances and correlations in the model to be correct, only that the clusters are independent and that
+at random. The sign-flip test allows misspecified variances and correlations but requires that the clusters are independent and that
 the mean is correct. The method is that of Hemerik, Goeman, and Finos (2020)
-with the standardization of De Santis et al. (2026), which we apply to the contributions of clusters to the
+with the standardization of De Santis et al. (2025), which we apply to the contributions of clusters to the
 marginal likelihood of the mixed model.}
 \item{\code{"bootstrap"}}{Compares the likelihood ratio statistic with its values in data simulated from the fit
-under the hypothesis. It assumes that the model is correct but does not rely on a large
-number of groups. It requires two fits for each simulated data set.}
+under the hypothesis. The bootstrap assumes a correctly specified model but does not require many
+groups. Each simulated data set requires two fits.}
 }
 The choice matters most when there are few groups or when the model may be wrong. We simulated binary and Poisson responses with 8 to 40 groups of 10 observations
 and tested effects that were zero at the 5\% level. When the model was correct, Wald, score, and likelihood ratio tests rejected in at most 8, 7, and 6\% of samples. With \code{ddf = "asymptotic"},
@@ -92,11 +92,11 @@ test_effects(fit, contrast = c(gc = 1, gb = -1), method = "lr")
 test_effects(fit, joint = FALSE, method = "flip")
 }
 \references{
-De Santis, R., Goeman, J. J., Hemerik, J., Davenport, S., and Finos, L. (2026). Inference in generalized linear models with robustness to
-misspecified variances. \emph{arXiv preprint} arXiv:2209.13918.
+De Santis, R., Goeman, J. J., Hemerik, J., Davenport, S., and Finos, L. (2025). Inference in generalized linear models with robustness to
+misspecified variances. \emph{Journal of the American Statistical Association}, 120(552), 2762-2771. \doi{10.1080/01621459.2025.2491775}
 
 Hemerik, J., Goeman, J. J., and Finos, L. (2020). Robust testing in generalized linear models by sign flipping score
-contributions. \emph{Journal of the Royal Statistical Society: Series B}, 82(3), 841-864.
+contributions. \emph{Journal of the Royal Statistical Society: Series B}, 82(3), 841-864. \doi{10.1111/rssb.12369}
 }
 \seealso{
 \code{\link[=average_effects]{average_effects()}} for the size of an effect on the scale of the response, \code{\link[=test_random]{test_random()}} for random effects.

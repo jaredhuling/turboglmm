@@ -14,7 +14,9 @@ library(turboglmm)
 turboglmm_threads(1)
 ```
 
-Most models written for lme4 or glmmTMB can be fitted with turboglmm after the name of the function is changed. The estimates and p-values can nevertheless differ, because some defaults are different. This vignette lists the corresponding calls, explains the main sources of difference, two of them with an example, and shows the settings that reproduce the results of the other packages.
+This vignette gives corresponding calls in *lme4*, *glmmTMB* and *turboglmm* and explains why estimates and tests can differ for the same formula. We use repeated observations on children to separate the effect of changing the likelihood approximation from that of changing the reference distribution of a test.
+
+For many models the formula can be used unchanged. Before comparing two fits, check the family and link, the treatment of missing observations and the estimation method. For a model with additional predictors, such as a dispersion model, also check which parameter each predictor describes.
 
 ## Corresponding calls
 
@@ -51,7 +53,7 @@ Several tasks that require other packages with lme4 are included.
 | Type II and III tests | `car::Anova()` | the same function, with F tests by default |
 | Convergence problems | `allFit()` | several sets of starting values are tried when needed; `check_fit()` |
 
-## An example in which the results differ
+## Repeated tests for bacteria in 50 children
 
 The `bacteria` data from the MASS package record whether a bacterium was present in 50 children at up to five visits. The children received a placebo, a drug, or the drug with encouragement to take it. We fit the same model with both packages.
 
@@ -60,34 +62,45 @@ data(bacteria, package = "MASS")
 model <- y ~ trt + I(week > 2) + (1 | ID)
 old <- lme4::glmer(model, bacteria, binomial)
 new <- turboglmm(model, bacteria, binomial)
-coef(summary(old))
-coef(summary(new))
+laplace <- turboglmm(model, bacteria, binomial, nAGQ = 1)
 ```
 
-The estimates differ slightly, and the p-value for the drug is `r if (have) sprintf("%.3f", coef(summary(old))["trtdrug", 4])` in one analysis and `r if (have) sprintf("%.3f", coef(summary(new))["trtdrug", 5])` in the other. Two defaults account for these differences.
+We compare the drug alone with placebo. To see why the default p-values differ, we first match the settings of `glmer()`. We then change the approximation to the likelihood and finally the reference distribution of the test.
+
+```{r, echo = FALSE}
+drug <- function(fit, ...) {
+    x <- coef(summary(fit, ...))["trtdrug", ]
+    unname(x[c(1, 2, length(x))])
+}
+z <- rbind(drug(old), drug(laplace, ddf = "asymptotic"),
+           drug(new, ddf = "asymptotic"), drug(new))
+knitr::kable(data.frame(Package = c("lme4", rep("turboglmm", 3)),
+                        Approximation = rep(c("Laplace", paste(new$nAGQ, "points")), each = 2),
+                        Reference = c(rep("Normal", 3), paste("t,", coef(summary(new))["trtdrug", "df"], "df")),
+                        z), digits = c(0, 0, 0, 3, 3, 4), row.names = FALSE,
+             col.names = c("Package", "Approximation", "Reference", "Log odds ratio", "SE", "p-value"))
+```
 
 ### Approximation of the likelihood
 
-The likelihood of this model has no closed form. lme4 and glmmTMB use the Laplace approximation, which can be inaccurate for binary data with few observations in each group. Here each child has at most five. turboglmm compares the Laplace approximation with adaptive quadrature and uses quadrature when the estimates would change. The number of quadrature points is part of the output of `summary()`, and `nAGQ = 1` requests the Laplace approximation.
+With the Laplace approximation and a normal test, the two packages give nearly identical results. Each child had at most five visits. With so few observations per child the Laplace approximation can underestimate variation between children. The automatic fit used four quadrature points. The estimated log odds ratio changed little, but its standard error increased from 0.677 to 0.699.
 
 ```{r}
-laplace <- turboglmm(model, bacteria, binomial, nAGQ = 1)
 lme4::VarCorr(old)
 VarCorr(laplace)
 VarCorr(new)
 ```
 
-The estimated standard deviation of the children with `nAGQ = 1` is that of lme4, and quadrature yields a larger value. The Laplace approximation tends to underestimate this standard deviation for binary data.
-
 ### Reference distribution of the tests
 
-lme4 and glmmTMB compare the ratio of an estimate to its standard error with a normal distribution. The treatment, however, varies only between children, so the information about its effect depends on the 50 children and not on the 220 observations. turboglmm uses a t distribution with degrees of freedom that reflect this. The normal distribution is available with `ddf = "asymptotic"`.
+The last two rows of the table use the same fitted model. Treatment was assigned to the 50 children, so the default t test in *turboglmm* uses 47 degrees of freedom for the comparison across three treatment groups. The 220 visits provide repeated measurements of each child's outcome. They do not provide 220 independent assignments of treatment.
 
 ```{r}
-coef(summary(new, ddf = "asymptotic"))
+coef(summary(new, ddf = "asymptotic"))["trtdrug", ]
+coef(summary(new))["trtdrug", ]
 ```
 
-A p-value near 0.05 can thus be on either side of this threshold, and neither value should be regarded as decisive. With several hundred groups the two distributions are nearly identical.
+The p-value changes from 0.0496 to 0.0555. The two tests give much the same evidence about the association, even though their p-values fall on opposite sides of 0.05.
 
 ## Other sources of difference
 
@@ -95,11 +108,11 @@ A p-value near 0.05 can thus be on either side of this threshold, and neither va
 * *Predicted random effects.* When quadrature is used, `ranef()` returns the conditional means of the random effects. lme4 and glmmTMB return the modes. The two differ when groups are small.
 * *Infinite estimates.* When a covariate predicts a binary outcome perfectly, lme4 and glmmTMB return a large estimate with a large standard error. turboglmm refits the model with a mild penalty and prints a message. The argument `control = turboglmm_control(separation = "warn")` turns this off.
 * *Dispersion.* With `dispformula`, the parameters for Gaussian responses refer to the logarithm of the variance here and to the logarithm of the standard deviation in glmmTMB, so that ours are twice as large. For Gamma responses the signs are opposite. `sigma()` is the same in both packages.
-* *Incomplete convergence.* A search can stop before it reaches the maximum of the likelihood, and the estimates of two packages then differ although both use the same approximation. The log likelihoods show whether this occurred. If both packages use the Laplace approximation (`nAGQ = 1`), the fit with the higher log likelihood is preferable. A warning of lme4 that the model failed to converge does not by itself show that the search stopped early, as the [vignette on accuracy](accuracy.html#forum-warnings) describes.
+* *Incomplete convergence.* Compare estimates and standard errors as well as warnings. A higher reported log likelihood indicates a better solution to the optimization problem only if both packages evaluate the same objective on the same scale. Even with `nAGQ = 1`, implementations of the Laplace approximation can differ. In the [Gamma and negative binomial examples](speed.html#likelihoods), the ordering reversed when we evaluated each set of estimates by the same numerical integral. The [accuracy vignette](accuracy.html#forum) discusses convergence warnings in published examples.
 
-## Settings that reproduce the other packages
+## Matching the estimation and test settings
 
-The following settings yield the results of `glmer()` and `glmmTMB()` up to the accuracy of their optimizers.
+For the bacteria model, the following settings reproduce the estimates and tests of `glmer()` up to numerical error. The separation option also turns off the automatic penalty if a predictor separates the outcomes.
 
 ```{r}
 same <- turboglmm(model, bacteria, binomial, nAGQ = 1, control = turboglmm_control(separation = "warn"))
@@ -112,7 +125,7 @@ For linear models, the defaults correspond to `lmerTest::lmer()`, and `ddf = "ke
 ## Differences in the syntax
 
 * The family is a function of this package for distributions that base R does not include, such as `nbinom2()` or `beta_family()`. The corresponding functions of glmmTMB are also accepted.
-* `glmerControl()` and `lmerControl()` have no counterpart. It is rarely necessary to select an optimizer, and `turboglmm_control()` contains the remaining settings.
+* `glmerControl()` and `lmerControl()` have no counterpart. You rarely need to select an optimizer. Use `turboglmm_control()` for the remaining settings.
 * Covariates need not be centered or scaled to achieve convergence, since this is done internally.
 * A term such as `(1 + f || id)` with a factor `f` yields independent coefficients. In version 1.1 of lme4 the coefficients of a factor remain correlated.
 
@@ -122,8 +135,8 @@ For linear models, the defaults correspond to `lmerTest::lmer()`, and `ddf = "ke
 
 ## Features that are not available
 
-The following features of other packages have no counterpart at present: nonlinear mixed models (`nlmer()`) and, from glmmTMB, the generalized Poisson, Conway-Maxwell-Poisson, and skew-normal distributions. The smoothness of the Matérn correlation is a fixed value here, 1.5 or 2.5, whereas glmmTMB estimates it.
+The following features of other packages have no counterpart at present: nonlinear mixed models (`nlmer()`) and, from glmmTMB, the generalized Poisson, Conway-Maxwell-Poisson, and skew-normal distributions. The smoothness of the Matérn correlation is a fixed value here, 1.5 or 2.5, whereas *glmmTMB* estimates the smoothness parameter.
 
 ## Disclaimer
 
-Claude assisted with the writing of this vignette under the supervision of Jared Huling, who has reviewed all of the writing and work.
+Claude and Codex assisted with the writing of this vignette under the supervision of Jared Huling, who has reviewed all of the writing and work.

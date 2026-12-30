@@ -16,11 +16,13 @@
 #'
 #' @section Balancing weights:
 #' If a treatment was not randomized, the estimate from the model alone is correct only if the model contains all confounders in the correct form.
-#' With `balancing_weights`, the weighted mean residual of each treatment group is added to its average prediction. This is the augmented inverse probability weighted (AIPW)
-#' estimator, with weights that are normalized within each treatment group and with predictions that are averaged over the random effects. The estimate is then correct in large samples
-#' if either the model or the weights are correct (it is doubly robust). The model itself is fitted without the weights, because AIPW uses the weights only for the residuals. It differs in this respect from
-#' methods that compute average predictions from a model fitted with the weights. The table also contains the
-#' estimate from the model alone (see `cluster_means` for the terms it includes), and a large difference between the two indicates that the model or the weights are wrong.
+#' With `balancing_weights`, the weighted mean residual of each treatment group is added to its average prediction. Predictions are averaged over the random effects.
+#' With inverse probability weights, this gives an augmented inverse probability weighted (AIPW) estimator (Glynn and Quinn, 2010).
+#' The weights are normalized within each treatment group as in Rostami and Saarela (2022).
+#' Under the causal assumptions below and the usual regularity conditions, the AIPW estimator is consistent if either the conditional mean outcome or the treatment probabilities are modeled correctly.
+#' AIPW uses the weights only for the residuals. The outcome model is fitted without the weights. Other methods
+#' average predictions from a model fitted with the weights. The table also contains the
+#' estimate from the model alone (see `cluster_means` for the terms included in the model), and a large difference warrants examining overlap, covariate balance, sampling variability and the outcome model.
 #'
 #' * *Treatment that varies within clusters.* An unmeasured characteristic of the cluster can affect both treatment and outcome, and the random effects do not
 #'   account for this. The function therefore refits the model with the cluster means of the treatment and of the other columns of the fixed-effects design matrix added, and the output states this.
@@ -74,7 +76,7 @@
 #'   See the section on balancing weights.
 #' @param balancing_method The method for the weights if `balancing_weights` is a formula. `"logistic"` gives inverse probability weights from a logistic regression of the
 #'   treatment. `"energy"` gives energy balancing weights (Huling and Mak, 2024), which make the joint distributions of the covariates in the treatment groups as similar as possible to that of the
-#'   population and do not need a model for the treatment. It requires the osqp package.
+#'   population and do not need a model for the treatment. Energy balancing requires the osqp package.
 #' @param average_weights Optional weights that define the population over which to average, one for each row. For a model from [svyglmm()], the default is the
 #'   sampling weights.
 #' @param average_over `"observations"` counts each observation equally. `"clusters"` counts each cluster equally, whatever its
@@ -93,7 +95,11 @@
 #' @return A data frame of class `turboglmm_average` with the estimates, standard errors, and confidence limits, and for `average_effects()` also p-values
 #'   for the hypothesis of no effect. The standard errors of ratios are those of their logarithms. The `plot()` method returns a ggplot2 object.
 #'   `weights()` returns the balancing weights, with one value for each row used in the fit, so that the balance of the covariates can be examined.
-#' @references Huling, J. D. and Mak, S. (2024). Energy balancing of covariate distributions. *Journal of Causal Inference* 12(1), 20220029. \doi{10.1515/jci-2022-0029}
+#' @references Glynn, A. N. and Quinn, K. M. (2010). An introduction to the augmented inverse propensity weighted estimator. *Political Analysis*, 18(1), 36-56. \doi{10.1093/pan/mpp036}
+#'
+#'   Huling, J. D. and Mak, S. (2024). Energy balancing of covariate distributions. *Journal of Causal Inference* 12(1), 20220029. \doi{10.1515/jci-2022-0029}
+#'
+#'   Rostami, M. and Saarela, O. (2022). Normalized augmented inverse probability weighting with neural network predictions. *Entropy*, 24(2), 179. \doi{10.3390/e24020179}
 #' @seealso [test_effects()] for tests of terms and contrasts, [predict.turboglmm()] for predictions for single observations.
 #' @examples
 #' set.seed(1)

@@ -64,7 +64,7 @@ Multiplying the weights of a cluster by a constant changes the estimated varianc
 \item{\code{"effective"}}{The weights in each cluster add up to the effective sample size, \eqn{(\sum_i b_{ij})^2 / \sum_i b_{ij}^2}{(sum b)^2 / sum b^2}. For a Gaussian model with a random
 intercept and selection within clusters that is unrelated to the response, the estimating equations of the variances are then unbiased for clusters of any size.}
 \item{\code{"size"}}{The weights add up to the number of sampled units. The variance of the random effects is overestimated when clusters are small.}
-\item{\code{"by_slope"}}{The scale \code{"effective"}, applied separately to the units with the same values of the random-slope variables, which must be categorical. It is appropriate
+\item{\code{"by_slope"}}{The scale \code{"effective"}, applied separately to the units with the same values of the random-slope variables, which must be categorical. Use this scale
 when the sampling probabilities depend on such a variable, for example when a minority group was oversampled and its
 effect varies between clusters. When selection is related to the response, the variance of the slope can be overestimated.}
 \item{\code{"none"}}{The weights are used as they are. The variance of the random effects can be strongly overestimated.}
@@ -79,7 +79,7 @@ show such a relationship and the clusters are small. The summary contains the es
 
 If the number of units sampled from a cluster is related to its random slope, no scale of the weights removes the resulting error.
 
-With several grouping factors, which must be nested, the Laplace approximation is used. It can be inaccurate for binary responses with few observations in each group.
+With several grouping factors, which must be nested, \code{svyglmm()} uses the Laplace approximation. The approximation can be inaccurate for binary responses with few observations per group.
 
 The weighted likelihood is not the likelihood of the sample. Likelihood ratio tests, AIC, and the parametric bootstrap are therefore not available.
 The vignette \code{vignette("survey-weights")} explains the method and its assumptions.
@@ -103,9 +103,9 @@ if (requireNamespace("survey", quietly = TRUE)) {
 }
 \references{
 Pfeffermann, D., Skinner, C. J., Holmes, D. J., Goldstein, H., and Rasbash, J. (1998). Weighting for unequal selection probabilities in multilevel models.
-\emph{Journal of the Royal Statistical Society: Series B}, 60(1), 23-40.
+\emph{Journal of the Royal Statistical Society: Series B}, 60(1), 23-40. \doi{10.1111/1467-9868.00106}
 
-Asparouhov, T. (2006). General multi-level modeling with sampling weights. \emph{Communications in Statistics - Theory and Methods}, 35(3), 439-460.
+Asparouhov, T. (2006). General multi-level modeling with sampling weights. \emph{Communications in Statistics - Theory and Methods}, 35(3), 439-460. \doi{10.1080/03610920500476598}
 
-Rabe-Hesketh, S., and Skrondal, A. (2006). Multilevel modelling of complex survey data. \emph{Journal of the Royal Statistical Society: Series A}, 169(4), 805-827.
+Rabe-Hesketh, S., and Skrondal, A. (2006). Multilevel modelling of complex survey data. \emph{Journal of the Royal Statistical Society: Series A}, 169(4), 805-827. \doi{10.1111/j.1467-985X.2006.00426.x}
 }

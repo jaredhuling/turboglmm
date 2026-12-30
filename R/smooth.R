@@ -199,7 +199,7 @@ smooth_variance <- function(object, i) {
 #' with variance \eqn{\sigma^2}, one minus the ratio of the conditional variance to \eqn{\sigma^2}.
 #' @section One curve for each group:
 #' In a hierarchical model, the relationship between the response and `x` differs between groups. The model
-#' `y ~ s(x) + s(x, id, bs = "fs")` has a common curve and, for each level of the factor `id`, a random curve that describes the deviation of the group from the common one. The
+#' `y ~ s(x) + s(x, id, bs = "fs")` has a common curve and, for each level of the factor `id`, a random curve that describes the deviation of the group from the common one (Pedersen et al., 2019). The
 #' curves of the groups have the same smoothness, and each is shrunk toward zero to an extent that depends on the information in the group. Their
 #' level and slope are included, so the term `(1 | id)` is not needed in addition. The option `m = 1` penalizes the slope as well, which can
 #' separate the common curve and the deviations more clearly. With `by = treatment`, the variances of the deviations differ between the treatments.
@@ -213,6 +213,7 @@ smooth_variance <- function(object, i) {
 #' @param object A fitted model.
 #' @param n Number of points for each curve.
 #' @param level Level of the pointwise intervals.
+#' @references Pedersen, E. J., Miller, D. L., Simpson, G. L., and Ross, N. (2019). Hierarchical generalized additive models in ecology: an introduction with mgcv. *PeerJ*, 7, e6876. \doi{10.7717/peerj.6876}
 #' @return `smooth_terms()` returns a data frame with one row per smooth, containing the number of coefficients,
 #'   the effective degrees of freedom, and the standard deviation of the random coefficients. For `s(x, id, bs = "fs")` these are the numbers for all groups together, and
 #'   the first standard deviation belongs to the penalized functions. `smooth_estimates()`

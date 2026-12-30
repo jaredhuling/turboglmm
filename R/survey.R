@@ -28,7 +28,7 @@
 #'   \item{`"effective"`}{The weights in each cluster add up to the effective sample size, \eqn{(\sum_i b_{ij})^2 / \sum_i b_{ij}^2}{(sum b)^2 / sum b^2}. For a Gaussian model with a random
 #'     intercept and selection within clusters that is unrelated to the response, the estimating equations of the variances are then unbiased for clusters of any size.}
 #'   \item{`"size"`}{The weights add up to the number of sampled units. The variance of the random effects is overestimated when clusters are small.}
-#'   \item{`"by_slope"`}{The scale `"effective"`, applied separately to the units with the same values of the random-slope variables, which must be categorical. It is appropriate
+#'   \item{`"by_slope"`}{The scale `"effective"`, applied separately to the units with the same values of the random-slope variables, which must be categorical. Use this scale
 #'     when the sampling probabilities depend on such a variable, for example when a minority group was oversampled and its
 #'     effect varies between clusters. When selection is related to the response, the variance of the slope can be overestimated.}
 #'   \item{`"none"`}{The weights are used as they are. The variance of the random effects can be strongly overestimated.}
@@ -41,7 +41,7 @@
 #'
 #' If the number of units sampled from a cluster is related to its random slope, no scale of the weights removes the resulting error.
 #'
-#' With several grouping factors, which must be nested, the Laplace approximation is used. It can be inaccurate for binary responses with few observations in each group.
+#' With several grouping factors, which must be nested, `svyglmm()` uses the Laplace approximation. The approximation can be inaccurate for binary responses with few observations per group.
 #'
 #' The weighted likelihood is not the likelihood of the sample. Likelihood ratio tests, AIC, and the parametric bootstrap are therefore not available.
 #' The vignette `vignette("survey-weights")` explains the method and its assumptions.
@@ -54,11 +54,11 @@
 #'   `survey::degf(design)` degrees of freedom. In [average_effects()], the averages are taken over the population that the sampling weights represent.
 #' @references
 #' Pfeffermann, D., Skinner, C. J., Holmes, D. J., Goldstein, H., and Rasbash, J. (1998). Weighting for unequal selection probabilities in multilevel models.
-#'   *Journal of the Royal Statistical Society: Series B*, 60(1), 23-40.
+#'   *Journal of the Royal Statistical Society: Series B*, 60(1), 23-40. \doi{10.1111/1467-9868.00106}
 #'
-#' Asparouhov, T. (2006). General multi-level modeling with sampling weights. *Communications in Statistics - Theory and Methods*, 35(3), 439-460.
+#' Asparouhov, T. (2006). General multi-level modeling with sampling weights. *Communications in Statistics - Theory and Methods*, 35(3), 439-460. \doi{10.1080/03610920500476598}
 #'
-#' Rabe-Hesketh, S., and Skrondal, A. (2006). Multilevel modelling of complex survey data. *Journal of the Royal Statistical Society: Series A*, 169(4), 805-827.
+#' Rabe-Hesketh, S., and Skrondal, A. (2006). Multilevel modelling of complex survey data. *Journal of the Royal Statistical Society: Series A*, 169(4), 805-827. \doi{10.1111/j.1467-985X.2006.00426.x}
 #' @examples
 #' if (requireNamespace("survey", quietly = TRUE)) {
 #'     # 60 schools in 6 strata; w1 and w2 are the weights of schools and of students
@@ -198,7 +198,7 @@ fit_survey <- function(M, spec, plain, call, formula, nAGQ, control) {
     prev <- if (is.null(control$threads)) NULL else set_threads_cpp(cap_threads(control$threads)); if (!is.null(prev)) on.exit(set_threads_cpp(prev), add = TRUE)
     M <- sort_model(M); M$data$solver <- 1L; ptr <- engine_new_cpp(M$data); it <- plain$internal
     p <- length(it$beta); nt <- length(it$theta); one <- length(M$factors) == 1L; K <- M$factors[[1L]]$K; exact <- exact_gaussian(plain)
-    auto <- identical(nAGQ, "auto"); if (!auto && (!is.numeric(nAGQ) || length(nAGQ) != 1L || is.na(nAGQ) || nAGQ < 1)) stop("'nAGQ' must be a positive whole number or \"auto\"", call. = FALSE)
+    auto <- identical(nAGQ, "auto"); if (!auto && !valid_points(nAGQ)) stop("'nAGQ' must be a positive whole number or \"auto\"", call. = FALSE)
     if (!auto && nAGQ > 1 && (!one || K > 3L)) stop("nAGQ > 1 needs one grouping factor with at most 3 random coefficients per level", call. = FALSE)
     points <- if (!one || K > 3L || exact) 1L else if (auto) 4L else as.integer(nAGQ)
     H0 <- it$hessian; ok <- length(H0) && all(is.finite(H0)) && all(diag(H0) > 0)

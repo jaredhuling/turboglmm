@@ -107,7 +107,7 @@ deviations, for independent coefficients, or a covariance matrix.
 
 \section{Fitted models}{
 
-A model fitted by \code{\link[=turboglmm]{turboglmm()}} to data from an earlier study can take the place of \code{formula}. It supplies the variances of the random effects, the dispersion, and the
+A model fitted by \code{\link[=turboglmm]{turboglmm()}} to data from an earlier study can take the place of \code{formula}. The fitted model supplies the variances of the random effects, the dispersion, and the
 coefficients. The effect of interest must still be given in \code{means} or \code{coefficients}, because the power for the estimated effect
 only restates the p-value of the earlier study.
 }

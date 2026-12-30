@@ -17,10 +17,11 @@
 #' @param cores Number of processes (forking; not on Windows). Each process uses one thread.
 #' @return A list of class `turboglmm_many` with three data frames. `coefficients` has one row per
 #'   response and coefficient, with p-values adjusted over the responses for each coefficient by the
-#'   method of Benjamini and Hochberg. `varpar` contains the standard deviations and correlations of the
+#'   method of Benjamini and Hochberg (1995), using [stats::p.adjust()] with `method = "BH"`. `varpar` contains the standard deviations and correlations of the
 #'   random effects, and `fits` contains the log likelihood, AIC, dispersion, convergence, and any warning or
 #'   error. A response with missing values is fitted to its observed rows, and a response that cannot be
 #'   fitted has missing results.
+#' @references Benjamini, Y. and Hochberg, Y. (1995). Controlling the false discovery rate: a practical and powerful approach to multiple testing. *Journal of the Royal Statistical Society: Series B*, 57(1), 289-300. \doi{10.1111/j.2517-6161.1995.tb02031.x}
 #' @examples
 #' set.seed(1)
 #' d <- data.frame(id = factor(rep(1:20, each = 5)), x = rnorm(100))

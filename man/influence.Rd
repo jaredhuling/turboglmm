@@ -40,7 +40,7 @@
 \value{
 \code{influence()} returns an object of class \code{turboglmm_influence} with components \code{coefficients} and \code{varpar}
 (estimates without each group, one row per group), \code{cooks.distance}, \code{nobs} (number of observations in each group), and \code{estimate}, \code{se}, and
-\code{estimate_varpar} from the original fit. It has methods for \code{print()}, \code{plot()}, and \code{as.data.frame()}.
+\code{estimate_varpar} from the original fit. The returned object has methods for \code{print()}, \code{plot()}, and \code{as.data.frame()}.
 }
 \description{
 \code{influence()} refits the model without each group and reports how much the estimates change. A single hospital,
@@ -58,9 +58,9 @@ covariance matrix of the original fit. The function of the same name for groups 
 them by the standard errors of the original fit. If a coefficient cannot be estimated without a group,
 its change and Cook's distance are missing.
 
-Without \code{group}, \code{cooks.distance()} applied to a fitted model returns a value for each observation, for which no refits are needed. It is
-computed from the Pearson residual \eqn{r_i} and the leverage \eqn{h_i} as \eqn{r_i^2 h_i / \{p (1 - h_i)^2\}}, as in \emph{lme4}, and
-regards the variance parameters as known. \code{hatvalues()} returns the leverages, defined as the variance of the linear predictor,
+When \code{group} is omitted, \code{cooks.distance()} computes Cook's distance for each observation without refitting the model. As in \emph{lme4}, the calculation
+treats the variance parameters as known. For Pearson residual \eqn{r_i} and leverage \eqn{h_i}, Cook's distance is \eqn{r_i^2 h_i / \{p (1 - h_i)^2\}}.
+\code{hatvalues()} returns the leverages, defined as the variance of the linear predictor,
 including the random effects, multiplied by the weight of the observation in the last iteration. Their sum is the effective number of parameters.
 }
 \examples{

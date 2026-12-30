@@ -22,8 +22,8 @@ compete for the same cores and because starting threads in such a process is not
 }
 \details{
 On Macs with Apple silicon and macOS 15 or later, products of large matrices are computed by the Accelerate library of the operating system, which is
-faster for models with many covariates or with crossed random effects. The estimates with and without this library agree up to rounding error. It is not used if the environment variable \code{TURBOGLMM_ACCELERATE} is
-\code{0} when the first model of a session is fitted, for example for a comparison of computing times with other systems.
+faster for models with many covariates or with crossed random effects. The estimates with and without this library agree up to rounding error. To disable Accelerate, set the environment variable \code{TURBOGLMM_ACCELERATE} to
+\code{0} before fitting the first model of the session, for example when comparing computing times across systems.
 }
 \examples{
 turboglmm_threads()

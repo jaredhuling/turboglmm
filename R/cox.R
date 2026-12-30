@@ -118,7 +118,7 @@ fit_cox <- function(spec, frame, cl, formula, nAGQ, control, REML = NULL) {
     strata <- cox_strata(spec$strata, frame, environment(formula)); J <- cox_jumps(r, strata, control$ties, w); if (!J$times) stop("all events have a weight of zero", call. = FALSE)
     M <- cox_build(spec, frame); n <- nrow(frame)
     for (t in M$terms) if (is_position(t) || !t$known && !t$type %in% c("us", "diag")) stop(sprintf("the random-effects term for '%s' has a structure that is not available for Cox models; use (1 | %s), (1 + x | %s), or diag(1 + x | %s)", t$name, t$name, t$name, t$name), call. = FALSE)
-    auto <- identical(nAGQ, "auto"); if (!auto && (!is.numeric(nAGQ) || length(nAGQ) != 1L || is.na(nAGQ) || nAGQ < 1 || nAGQ != round(nAGQ) || nAGQ %in% 2:4)) stop("for a Cox model, 'nAGQ' must be \"auto\", 1 for the Laplace approximation, or a whole number of at least 5 for adaptive quadrature", call. = FALSE)
+    auto <- identical(nAGQ, "auto"); if (!auto && (!valid_points(nAGQ) || nAGQ %in% 2:4)) stop("for a Cox model, 'nAGQ' must be \"auto\", 1 for the Laplace approximation, or a whole number of at least 5 for adaptive quadrature", call. = FALSE)
     several <- length(M$factors) > 1L; many <- length(M$factors) == 1L && M$factors[[1L]]$K > 3L
     if (!auto && nAGQ > 1 && (several || many)) stop("quadrature is available for one grouping factor with at most 3 random coefficients; use the Laplace approximation (nAGQ = 1)", call. = FALSE)
     laplace <- length(M$factors) > 0L && (several || many || !auto && nAGQ == 1)

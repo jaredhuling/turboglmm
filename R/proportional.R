@@ -14,6 +14,7 @@
 #' The assumption refers to hazard ratios between persons of the same group. If the hazards are proportional within the groups, the hazard ratio averaged over the groups moves toward 1 over time, because persons in groups with a high hazard have their events earlier.
 #' A test that ignores the random effects therefore rejects a true assumption too often. In simulations with 10 to 150 groups and 200 to 650 events, `test_proportional()` rejected a true assumption in 4 to 6% of samples at the 5% level, and the test without random effects in 7 to 36%.
 #' @section Ordinal models:
+#' As in the Brant test described by Liu et al. (2023), the test compares coefficients from separate logistic regressions.
 #' For each threshold, a binary model with the same covariates and random effects is fitted to the outcome "above this category". If the cumulative model is correct,
 #' the coefficients of all of these models are equal. Their joint covariance matrix is estimated from the contributions of the clusters to the score functions,
 #' as in [cluster_robust()], because the binary outcomes of one observation are dependent. The test is Hotelling's test for the differences between the
@@ -33,7 +34,8 @@
 #' @param ... Not used.
 #' @return A data frame of class `turboglmm_proportional` with one row for each term and one for all terms together. The attribute `"estimates"` contains
 #'   the coefficients at each event time (at most 200) or threshold, with standard errors and confidence limits, and the attribute `"common"` contains the estimates under the assumption.
-#' @seealso [turboglmm()] for Cox models, [turboglmm_families] for cumulative models, `vignette("ordinal")`, and `vignette("cox-models")`.
+#' @references Liu, A., He, H., Tu, X. M., and Tang, W. (2023). On testing proportional odds assumptions for proportional odds models. *General Psychiatry*, 36, e101048. \doi{10.1136/gpsych-2023-101048}
+#' @seealso [survival::cox.zph()] for Cox models without random effects, [turboglmm()] for Cox models, [turboglmm_families] for cumulative models, `vignette("ordinal")`, and `vignette("cox-models")`.
 #' @examplesIf requireNamespace("survival", quietly = TRUE)
 #' library(survival)
 #' fit <- turboglmm(Surv(tstart, tstop, status) ~ treat + age + (1 | id), cgd, id = id)

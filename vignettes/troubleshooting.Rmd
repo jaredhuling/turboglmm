@@ -13,20 +13,22 @@ library(turboglmm)
 turboglmm_threads(1)
 ```
 
-After a mixed model has been fitted, two questions arise if there is a message or an unusual estimate: whether the results can be used, and what should be changed. The function `check_fit()` examines a fitted model for common conditions, such as a variance that is estimated as zero or a category in which every subject has the outcome, and describes each in words. This vignette explains the conditions with small examples and shows a remedy for each.
+This vignette explains the messages from `check_fit()`, illustrates their causes with small examples and describes how to investigate an unusual estimate or p-value.
 
-| Message or finding | Can the results be used? | Section |
+The implications of a warning depend on which quantity is of interest. For example, when the estimated variance between groups is zero, a confidence interval may still include substantial variation. When a covariate perfectly predicts the outcome, even a finite estimate of its coefficient can depend heavily on the penalty used in fitting.
+
+| Message or finding | Implication for the analysis | Section |
 |:----------------------------------|:------------------------------------------|:------------------------|
-| A variance is estimated as zero | Yes | [Variances of zero](#variances-of-zero) |
-| Separation; estimates are infinite | Yes, except for the Wald test of the affected coefficient | [Separation](#separation) |
-| Overdispersion | The coefficients can be used, but the standard errors are too small | [Overdispersion](#overdispersion) |
-| A p-value may be too small | The coefficient can be used, but this p-value should not be reported | [Doubtful p-values](#doubtful-p-values) |
-| A grouping factor has only a few levels | Yes, but the variance between groups is imprecise | [Few groups](#few-groups) |
-| The fit did not meet the convergence criterion | No | [Convergence](#convergence) |
-| One group determines an estimate | Only if it is reported that the estimate changes substantially without this group | [Dependence on a single group](#dependence-on-a-single-group) |
-| A standard deviation is at its upper limit | Not the estimates of this standard deviation and of the zero-inflation probability | [Zero inflation](#zero-inflation-that-the-data-do-not-determine) |
-| Covariates were removed | Yes | [Redundant covariates](#redundant-covariates) |
-| The fit takes a long time | Not applicable | [Long computing times](#long-computing-times) |
+| A variance is estimated as zero | Report an interval for the between-group variation | [Variances of zero](#variances-of-zero) |
+| Separation; estimates are infinite | Examine the affected observations and avoid the Wald test for this coefficient | [Separation](#separation) |
+| Overdispersion | Check the variance model before using model-based standard errors | [Overdispersion](#overdispersion) |
+| A p-value may be too small | Check whether effects vary between groups and assess the test | [Doubtful p-values](#doubtful-p-values) |
+| A grouping factor has only a few levels | Expect substantial uncertainty about the between-group variance | [Few groups](#few-groups) |
+| The fit did not meet the convergence criterion | Investigate the fit before interpreting the estimates | [Convergence](#convergence) |
+| One group determines an estimate | Examine how the conclusion changes when that group is omitted | [Dependence on a single group](#dependence-on-a-single-group) |
+| A standard deviation is at its upper limit | Examine whether the data identify the zero-inflation probability and its variation | [Zero inflation](#zero-inflation-that-the-data-do-not-determine) |
+| Covariates were removed | Identify which effects can be estimated separately | [Redundant covariates](#redundant-covariates) |
+| The fit takes a long time | Check the model size and solver settings | [Long computing times](#long-computing-times) |
 
 ## Variances of zero
 
@@ -41,17 +43,17 @@ VarCorr(none)
 check_fit(none)
 ```
 
-A variance of zero is a legitimate estimate. It indicates that the groups differ no more than would be expected by chance. It does not imply that the true variance is zero, and a confidence interval describes which values are compatible with the data.
+An estimated variance of zero indicates that the groups differ no more than would be expected by chance. The true variance may still be positive. A confidence interval shows which values are compatible with the data.
 
 ```{r}
 confint(none, method = "profile", component = "varpar")
 ```
 
-The remaining results are valid. The random effect can be removed without changing the fit, but we recommend retaining it if it is part of the design, for example if treatments were assigned to groups. For a random slope, the same condition appears as a covariance matrix that has less than full rank, or as a correlation of 1 or -1. A simpler structure, such as `(1 + x || id)`, is then often sufficient.
+A zero variance alone gives little reason to discard the estimates of the fixed effects. For this random intercept model, dropping the term gives the same fitted means. We recommend retaining the term if it is part of the design, for example if treatments were assigned to groups. For a random slope, the same condition appears as a covariance matrix that has less than full rank, or as a correlation of 1 or -1. A simpler structure, such as `(1 + x || id)`, is then often sufficient.
 
 ## Separation
 
-A covariate can predict a binary outcome perfectly in part of the data. In the following example each of the patients with a rare condition had the outcome.
+We construct an example of separation by assigning the indicator `rare` to five patients with the outcome. This construction illustrates the behavior of the fit. Because we chose the patients using their outcomes, a test of the association would have no inferential interpretation.
 
 ```{r}
 d <- data.frame(id = factor(rep(1:30, each = 8)), x = rnorm(240), rare = 0)
@@ -61,13 +63,9 @@ separated <- turboglmm(y ~ x + rare + (1 | id), d, binomial)
 coef(summary(separated))
 ```
 
-The likelihood increases without limit as the coefficient of `rare` increases, so that a maximum likelihood estimate does not exist. The penalty that turboglmm applies in this case keeps the estimate finite and has little influence on the other coefficients. The Wald test for `rare` is not reliable, because the standard error is large for the same reason that the estimate is. A likelihood ratio test remains valid.
+Increasing the coefficient of `rare` raises the fitted probabilities for these five patients toward one and leaves all other probabilities unchanged. The likelihood approaches a finite upper limit without attaining it at any finite coefficient. The penalty gives a finite estimate, but the data provide little information about how large the coefficient is.
 
-```{r}
-test_effects(separated, "rare", method = "lr")
-```
-
-Separation is a property of the data and not an error. It should be reported, together with the number of patients on which the estimate is based.
+For a prespecified predictor with separation, report the numbers of observations and events in each category and describe the penalty. The Wald test can be unreliable. The command `test_effects(fit, "rare", method = "lr")` refits the model without the automatic separation penalty for the likelihood ratio test. With few events, the reference distribution of this test can also be inaccurate.
 
 ## Overdispersion
 
@@ -93,9 +91,9 @@ The standard error from the negative binomial model is `r sprintf("%.1f", summar
 
 ## Doubtful p-values
 
-The p-value of a coefficient depends on assumptions about the variation in the data, and one of them concerns the effects of covariates. A model with the term `(1 | clinic)` allows the average outcome to differ between clinics, and it assumes that the effect of each covariate is the same in all of them. If the effect of a covariate differs between clinics, the observations of a clinic provide less information about the average effect than the model assumes. The standard error is then too small, and so is the p-value.
+The p-value of a coefficient depends on assumptions about the variation in the data, and one of them concerns the effects of covariates. A model with the term `(1 | clinic)` allows the average outcome to differ between clinics but assumes the same effect of each covariate in all clinics. If the effect of a covariate differs between clinics, the observations of a clinic provide less information about the average effect than the model assumes. The standard error is then too small, and so is the p-value.
 
-In the following data, a reminder letter was sent to half of the patients of each of 20 clinics. The response is the number of kept appointments. The letter has no effect on average, but it increases the number in some clinics and decreases it in others.
+In the following data, a reminder letter was sent to half of the patients of each of 20 clinics. The response is the number of kept appointments. The reminder increases attendance in some clinics and decreases attendance in others. The average effect is zero.
 
 ```{r}
 set.seed(24)
@@ -107,18 +105,18 @@ round(coef(summary(same_effect)), 4)
 check_fit(same_effect)
 ```
 
-The last row reports the problem, and `summary()` prints a note with the same content below its table. To find it, `check_fit()` fits the model again with a random slope for the covariate and compares the likelihoods. The remedy is to include the random slope.
+The last row reports the problem, and `summary()` prints a note with the same content below its table. To check whether the effect varies across clinics, `check_fit()` refits the model with a random slope for the covariate and compares the two likelihoods. The remedy is to include the random slope.
 
 ```{r}
 own_effect <- turboglmm(kept ~ letter + (letter | clinic), d, poisson)
 round(coef(summary(own_effect)), 4)
 ```
 
-The standard error is now larger, and it describes how precisely the average effect over clinics is known. If the random slope cannot be estimated, `test_effects(same_effect, "letter", method = "flip")` provides a test that does not need the assumption of a constant effect, although it cannot yield a p-value below 0.05 with fewer than 6 groups.
+The larger standard error reflects the uncertainty in the estimated average effect across clinics. If the random slope cannot be estimated, `test_effects(same_effect, "letter", method = "flip")` provides a test that does not need the assumption of a constant effect. With fewer than 6 groups the sign-flip test cannot yield a p-value below 0.05.
 
 Two further conditions are reported in the same row. Overdispersion also makes the p-values of covariates within groups too small, and the [previous section](#overdispersion) describes its treatment. With 12 or fewer groups, a note lists the effects that the model assumes to be constant. The note appears for each such model, even if the p-values are correct. With so few groups, the data rarely show whether an effect varies, and the decision about a random slope has to be based on knowledge about the subject.
 
-A message usually indicates a real problem, but its absence is no proof that a p-value is accurate. In [simulations](accuracy.html#messages) in which the omitted variation led to error rates above 10%, the message appeared in 98% of data sets with counts or Gamma responses and more than 12 groups. With binary responses and more than 12 groups it appeared in only 64%, because binary data contain less information about the variation of an effect. It appeared in 1% of data sets if the model was correct. If an effect may plausibly differ between groups, the random slope should be part of the model from the beginning.
+A message usually indicates a real problem, but its absence is no proof that a p-value is accurate. In [simulations](accuracy.html#messages) in which the omitted variation led to error rates above 10%, the message appeared in 98% of data sets with counts or Gamma responses and more than 12 groups. With binary responses and more than 12 groups, the message appeared in only 64%, because binary data contain less information about the variation of an effect. When the model was correct, only 1% of data sets triggered the message. If an effect may plausibly differ between groups, the random slope should be part of the model from the beginning.
 
 A different reason for an inaccurate p-value is a small number of groups or events, even if the model is correct. The function `check_tests()` simulates data from the fitted model with a coefficient of zero and reports how often the test in `summary()` rejects this true hypothesis.
 
@@ -130,11 +128,11 @@ rare <- turboglmm(infection ~ treated + (1 | clinic), d, binomial)
 check_tests(rare, nsim = 300)
 ```
 
-A rate near 5% supports the p-value in `summary()`. If the rate is higher, the p-value tends to be too small. If it is lower, the test has less power than it could have, which is common for rare events. The simulations follow the fitted model, so they do not reveal the omission of a random slope.
+A rate near 5% supports the p-value in `summary()`. If the rate is higher, the p-value tends to be too small. A lower rate indicates a conservative test with reduced power, a common problem with rare events. The simulations follow the fitted model, so they do not reveal the omission of a random slope.
 
 ## Few groups
 
-With a small number of groups, say fewer than 10, the variance between groups is imprecise, and tests of covariates that vary only between groups depend on it. The default tests account for the number of groups through their degrees of freedom. The bootstrap is an alternative that does not rely on approximations for large samples, provided that the model is correct.
+Tests of covariates that vary only between groups depend on the estimated variance between groups. With few groups, say fewer than 10, the variance estimate is imprecise. The default tests account for the number of groups through their degrees of freedom. The bootstrap is an alternative that does not rely on approximations for large samples, provided that the model is correct.
 
 ```{r}
 d <- data.frame(school = factor(rep(1:8, each = 15)), program = rep(0:1, each = 60))
@@ -148,22 +146,22 @@ A grouping factor with fewer than 5 levels is often better represented by fixed 
 
 ## Ranges that the data do not determine
 
-In a term such as `exp(time | id)`, the range describes how quickly the correlation decreases with the distance. Two situations leave it undetermined. If the range is much shorter than the distances in the data, the random effects are nearly independent, and any smaller value describes the data equally well. If it is much longer than the distances within a group, the random effects of a group are nearly constant, which is the model with the random intercept `(1 | id)`. In both cases `check_fit()` returns a note, and the range has a large or missing standard error. The estimates and standard errors of the fixed effects remain valid, and the simpler model usually suffices.
+In a term such as `exp(time | id)`, the range describes how quickly the correlation decreases with the distance. Two situations make the range difficult to estimate. If the range is much shorter than the distances in the data, the random effects are nearly independent, and any smaller value describes the data equally well. If the range is much longer than the distances within a group, the random effects of a group are nearly constant, which is the model with the random intercept `(1 | id)`. In both cases `check_fit()` returns a note, and the range has a large or missing standard error. Compare the fixed effects and their standard errors with those from the simpler model to see whether the uncertainty about the range affects the conclusions.
 
 For Gaussian responses with one observation at each position, a process with a very short range cannot be distinguished from the residuals, so its variance is not determined either. In this case the term can be removed.
 
 ## Convergence
 
-turboglmm accepts a fit when the predicted remaining improvement in the log likelihood is negligible, and it tries other starting values before it issues a warning. A warning therefore usually indicates that the model contains variances or correlations about which the data provide almost no information, for example a random slope when most groups have only two observations. The estimates should not be used in this case.
+*turboglmm* accepts a fit when the predicted remaining improvement in the log likelihood is negligible. Otherwise the optimizer tries other starting values before issuing a warning. A warning therefore usually indicates that the model contains variances or correlations about which the data provide almost no information, for example a random slope when most groups have only two observations. The estimates should not be used in this case.
 
 The following steps simplify the model in the order in which we recommend trying them.
 
 1. Examine the design. Each group needs several observations for a random slope, and a covariate that hardly varies within groups cannot have a random slope.
-2. Simplify the random effects. Remove correlations first, as in `(1 + x || id)`, then random slopes, beginning with the one that has the smallest variance.
+2. Simplify the covariance structure. Consider removing correlations first, as in `(1 + x || id)`. When comparing random slopes, assess how much each contributes over a meaningful change in its covariate. Raw slope variances depend on units. Retain variation required by the design.
 3. Remove random effects from `ziformula` and `dispformula`, which require much more information than those in the main formula.
 4. Use a mild penalty that keeps covariance matrices away from the boundary: `prior = turboglmm_prior(avoid_singular = 1)`.
 
-It is not necessary to rescale covariates or to change the optimizer.
+You do not need to rescale the covariates or change the optimizer.
 
 ## Zero inflation that the data do not determine
 
@@ -173,20 +171,20 @@ An estimated probability of zero has the opposite meaning: the counts contain no
 
 ## Redundant covariates
 
-A covariate that is a linear combination of others has no separate effect. It is removed, and a message names it. Common reasons are a total that is included along with its parts, a cluster mean that is constant, and an interaction for which some combinations do not occur in the data. The fitted values do not depend on which of the redundant covariates is removed, but the interpretation of the remaining coefficients does.
+A covariate that is a linear combination of others has no separate effect. *turboglmm* removes the redundant covariate and reports the name in a message. Common reasons are a total that is included along with its parts, a cluster mean that is constant, and an interaction for which some combinations do not occur in the data. The fitted values do not depend on which of the redundant covariates is removed, but the interpretation of the remaining coefficients does.
 
 ## Long computing times
 
 A message with the expected time appears if a fit may take more than two minutes, which occurs mainly when two crossed grouping factors have many levels. The following settings shorten the computation.
 
-* For models with one grouping factor, `turboglmm()` compares the usual (Laplace) approximation of the likelihood with a more accurate one, adaptive quadrature. The argument `nAGQ = 1` omits this comparison, which is reasonable during model building. The final model can be fitted with the default.
+* For eligible models with one grouping factor and up to three random coefficients per level, `turboglmm()` compares the usual (Laplace) approximation of the likelihood with a more accurate one, adaptive quadrature. The argument `nAGQ = 1` omits this comparison, which is reasonable during model building. The final model can be fitted with the default.
 * `turboglmm_threads(4)` uses more processor cores, and this is worthwhile with more than about 100,000 rows.
-* `control = turboglmm_control(solver = "iterative")` requests a faster computation for crossed factors with thousands of levels. Its results have a small random error, which `summary()` reports. It is selected automatically for very large designs, and the vignette on computing time describes it.
-* `control = turboglmm_control(hessian = FALSE)` omits the standard errors of the variance parameters and the check of convergence. It is intended for simulations.
+* `control = turboglmm_control(solver = "iterative")` requests a faster computation for crossed factors with thousands of levels. For very large designs, *turboglmm* automatically selects the [iterative method](speed.html#crossed). The function `summary()` reports the resulting Monte Carlo error.
+* `control = turboglmm_control(hessian = FALSE)` omits the standard errors of the variance parameters and the check of convergence. This option is intended for simulations.
 
 ## Dependence on a single group
 
-With few groups, one of them can determine an estimate. The standard error does not show this, because it is computed under the assumption that the model is correct for all groups. In the following data the outcome is unrelated to `x` in eleven of twelve schools and increases with `x` in the remaining one.
+With few groups, one of them can determine an estimate. The usual standard error assumes that the model is correct for all groups and may give little indication of how strongly one group influences the estimate. In the following data the outcome is unrelated to `x` in eleven of twelve schools and increases with `x` in the remaining one.
 
 ```{r}
 set.seed(4)
@@ -197,7 +195,7 @@ round(coef(summary(fit)), 3)
 influence(fit)
 ```
 
-The function `influence()` fits the model again without each school. The column `x` contains the change of the estimated effect in standard errors, and it shows that the effect decreases by a large amount without school 7. A plot of the result with `plot()` displays Cook's distance, which summarizes the change of all fixed effects. Influence alone does not justify the removal of a group, but it can indicate that the model is incomplete. In this example the model lacks a random slope, `(x | school)`, which allows the effect to differ between schools and increases the standard error of the average effect accordingly.
+The function `influence()` fits the model again without each school. The column `x` gives the change in the estimated effect in standard errors. Omitting school 7 substantially reduces the estimated effect. A plot of the result with `plot()` displays Cook's distance, which summarizes the change of all fixed effects. An influential group may point to an incomplete model. Influence alone does not justify removing the group. In this example the model lacks a random slope, `(x | school)`, which allows the effect to differ between schools and increases the standard error of the average effect accordingly.
 
 ```{r}
 round(coef(summary(update(fit, . ~ x + (x | school)))), 3)
@@ -210,8 +208,8 @@ If a result is surprising although `check_fit()` reports no problem, the followi
 * `residuals(fit, type = "quantile")` should resemble a standard normal sample for each family. The function `plot(fit)` shows these residuals against the fitted values and their distribution. A plot against a covariate can reveal a missing nonlinear effect.
 * `simulate(fit, 5)` produces data from the model, which can be compared with the observed data.
 * `check_laplace(fit)` estimates the error of the Laplace approximation for models with crossed random effects.
-* `update(fit, nAGQ = 1)` permits a direct comparison with other packages, as the vignette "From lme4 or glmmTMB to turboglmm" describes.
+* `update(fit, nAGQ = 1)` requests the Laplace approximation. Before comparing reported log likelihoods, verify that the packages evaluate the same objective. The [migration guide](coming-from-lme4.html) gives an example.
 
 ## Disclaimer
 
-Claude assisted with the writing of this vignette under the supervision of Jared Huling, who has reviewed all of the writing and work.
+Claude and Codex assisted with the writing of this vignette under the supervision of Jared Huling, who has reviewed all of the writing and work.

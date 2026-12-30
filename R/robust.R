@@ -6,7 +6,7 @@
 #' independent. The function replaces the covariance matrix of the estimates with the
 #' sandwich estimator \eqn{V (\sum_j s_j s_j') V}{V (sum_j s_j s_j') V}, where V is the
 #' model-based covariance matrix and \eqn{s_j} is the derivative of the log likelihood of
-#' cluster j.
+#' cluster j. See Zeileis, Köll, and Graham (2020, Section 3.2) for the construction of this estimator.
 #'
 #' Robust standard errors do not change the estimates. For nonlinear links, the coefficients
 #' are defined conditionally on the random effects, so an incorrect distribution of the
@@ -24,6 +24,7 @@
 #' @param cluster The clusters, given as a one-sided formula such as `~ school` or as a vector with one
 #'   element per observation used in the fit. All observations from a level of a grouping factor
 #'   must belong to the same cluster. The default is the grouping factor with the fewest levels.
+#' @references Zeileis, A., Köll, S., and Graham, N. (2020). Various versatile variances: an object-oriented implementation of clustered covariances in R. *Journal of Statistical Software*, 95(1), 1-36. \doi{10.18637/jss.v095.i01}
 #' @return The fitted model with the new covariance matrix, which is used by [summary()], [confint()], [vcov()],
 #'   [anova()] with one model, and methods from other packages.
 #' @examples

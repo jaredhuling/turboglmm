@@ -61,7 +61,8 @@ inline int effective_threads() {
 template <class F>
 void parallel_tasks(Index ntask, int nthread, F f) {
     const int nt = static_cast<int>(std::min<Index>(nthread, ntask));
-    if (nt <= 1) {
+    // A model inherited from the parent process can still request multiple threads.
+    if (nt <= 1 || thread_setting_process() != current_process()) {
         for (Index t = 0; t < ntask; ++t) f(t, 0);
         return;
     }

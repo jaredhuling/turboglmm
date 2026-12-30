@@ -24,7 +24,7 @@ large samples when these assumptions are incorrect, provided that the clusters a
 independent. The function replaces the covariance matrix of the estimates with the
 sandwich estimator \eqn{V (\sum_j s_j s_j') V}{V (sum_j s_j s_j') V}, where V is the
 model-based covariance matrix and \eqn{s_j} is the derivative of the log likelihood of
-cluster j.
+cluster j. See Zeileis, Köll, and Graham (2020, Section 3.2) for the construction of this estimator.
 }
 \details{
 Robust standard errors do not change the estimates. For nonlinear links, the coefficients
@@ -46,4 +46,7 @@ d <- data.frame(id = factor(rep(1:80, each = 5)), x = rnorm(400))
 d$y <- rpois(400, exp(0.3 * d$x + rnorm(80)[d$id] * 0.5))
 fit <- turboglmm(y ~ x + (1 | id), d, poisson)
 summary(cluster_robust(fit))
+}
+\references{
+Zeileis, A., Köll, S., and Graham, N. (2020). Various versatile variances: an object-oriented implementation of clustered covariances in R. \emph{Journal of Statistical Software}, 95(1), 1-36. \doi{10.18637/jss.v095.i01}
 }

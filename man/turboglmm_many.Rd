@@ -34,7 +34,7 @@ rejected 0.30\% of the null hypotheses at the 0.1\% level, compared with 0.08\% 
 \value{
 A list of class \code{turboglmm_many} with three data frames. \code{coefficients} has one row per
 response and coefficient, with p-values adjusted over the responses for each coefficient by the
-method of Benjamini and Hochberg. \code{varpar} contains the standard deviations and correlations of the
+method of Benjamini and Hochberg (1995), using \code{\link[stats:p.adjust]{stats::p.adjust()}} with \code{method = "BH"}. \code{varpar} contains the standard deviations and correlations of the
 random effects, and \code{fits} contains the log likelihood, AIC, dispersion, convergence, and any warning or
 error. A response with missing values is fitted to its observed rows, and a response that cannot be
 fitted has missing results.
@@ -52,4 +52,7 @@ d <- data.frame(id = factor(rep(1:20, each = 5)), x = rnorm(100))
 Y <- sapply(1:10, function(j) rpois(100, exp(1 + 0.2 * (j > 5) * d$x + 0.4 * rnorm(20)[d$id])))
 colnames(Y) <- paste0("gene", 1:10)
 turboglmm_many(~ x + (1 | id), d, Y, poisson)
+}
+\references{
+Benjamini, Y. and Hochberg, Y. (1995). Controlling the false discovery rate: a practical and powerful approach to multiple testing. \emph{Journal of the Royal Statistical Society: Series B}, 57(1), 289-300. \doi{10.1111/j.2517-6161.1995.tb02031.x}
 }

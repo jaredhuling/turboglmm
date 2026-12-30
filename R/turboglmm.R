@@ -35,7 +35,7 @@
 #' `cov = list(animal = A)` specifies random effects with the covariance matrix \eqn{\sigma^2 A}{sigma^2 A}, and the output contains the estimate of \eqn{\sigma^2}{sigma^2}. The row and column names of
 #' the matrix identify the levels.
 #'
-#' The computation with `cov` uses all elements of the matrix, so that its time increases with the cube of the number of levels. It takes more than a minute for 2,000 levels.
+#' The computation with `cov` uses all elements of the matrix, so that its time increases with the cube of the number of levels. With 2,000 levels the computation takes more than a minute.
 #' The inverse of a relationship matrix often has few nonzero elements, because it contains one only for each pair of parent and offspring and each pair of parents. The argument
 #' `cov_inverse` accepts this inverse, for example as a sparse matrix of the package Matrix, and specifies the same model as `cov`. Models for 10,000 related animals are
 #' then usually fitted in seconds. The inverse is sparse only if it includes the ancestors, or the inner nodes of a phylogenetic tree. These levels
@@ -47,7 +47,7 @@
 #'
 #' @section Rows with several levels:
 #' A row can belong to several levels of a grouping factor, such as a student who attended two schools or a patient who was treated by several nurses.
-#' These models are known as multiple membership models. The term `(1 | mm(school1, school2))` adds the weighted sum \eqn{w_1 b_{school1} + w_2 b_{school2}}{w1 b[school1] + w2 b[school2]}
+#' These models are known as multiple membership models (Browne, Goldstein, and Rasbash, 2001). The term `(1 | mm(school1, school2))` adds the weighted sum \eqn{w_1 b_{school1} + w_2 b_{school2}}{w1 b[school1] + w2 b[school2]}
 #' to the linear predictor. Both variables refer to the same schools, so that each school has one random effect, and one variance is estimated. Random slopes are
 #' specified as in `(1 + x | mm(school1, school2))`.
 #'
@@ -66,6 +66,9 @@
 #' matrices, `rr()`, processes in time and space, `correlation`, Cox models, and [svyglmm()] are not available with `mm()`. The function [cluster_robust()] needs clusters that contain all rows
 #' of each level, such as districts if students change schools only within a district.
 #'
+#' @section Adaptive quadrature:
+#' The quadrature points depend on the model parameters. For models with one grouping factor,
+#' Stringer (2025) describes how to account for the change in these points when computing the gradient of the approximate log likelihood.
 #' @section Standardization and convergence:
 #' Covariates are centered, scaled, and orthogonalized before fitting, so that
 #' the units of the covariates do not affect the computation. All results are
@@ -73,7 +76,10 @@
 #' message lists them. A variance can be estimated as exactly zero, which is a
 #' valid maximum of the likelihood and is reported as a property of the fit.
 #'
-#' Convergence is assessed with the Hessian at the solution. A fit is accepted
+#' When a generalized linear model supplies the starting values, the fitting algorithm for that model uses step halving
+#' to prevent increases in the deviance after the first update (Marschner, 2011).
+#'
+#' Convergence of the mixed model is assessed with the Hessian at the solution. A fit is accepted
 #' when the predicted remaining improvement in the log likelihood is below
 #' `control$tol`. A fit that does not meet this criterion is repeated from other
 #' starting values, and a warning is given if none of them converges. The
@@ -159,8 +165,8 @@
 #'
 #' The likelihood can have several maxima, in particular when d is smaller than the number of latent variables that
 #' generated the data. The model is therefore fitted from up to three starting values that are computed from the data.
-#' For binary responses, the Laplace approximation can be inaccurate or have a maximum at very large loadings, so quadrature is preferable. It is selected by default where it
-#' is available and changes the estimates.
+#' For binary responses, the Laplace approximation can be inaccurate or have a maximum at very large loadings, so quadrature is preferable. By default,
+#' `turboglmm()` uses quadrature when available and when the accuracy check predicts a change in the estimates.
 #' @section Correlated residuals:
 #' For Gaussian models with the identity link, the argument `correlation` specifies the correlation of the residuals
 #' within groups of rows. Rows in different groups have independent residuals. The formula has the form
@@ -227,12 +233,15 @@
 #' effects are part of the hazard. The random effects are normally distributed and can be nested, as in `(1 | center / patient)`, or crossed, as in
 #' `(1 | patient) + (1 | surgeon)`. With `cov`, the covariance matrix between the levels is known, as for the members of a family.
 #'
-#' The baseline hazard has a jump at each event time. The jumps, the coefficients, and the variances are estimated together. For one grouping factor with at most three random
-#' coefficients, the integral over the random effects of each group is computed by adaptive quadrature with at least five points. Other models, and all models with `nAGQ = 1`, use the Laplace approximation, as
+#' For independent groups, this model is a special case of the models of Zeng, Lin, and Lin (2008).
+#' The cumulative baseline hazard is estimated as a step function with a jump at each distinct event time. The jumps, the coefficients, and the variances are estimated together. For one grouping factor with at most three random
+#' coefficients, the integral over the random effects of each group is computed by adaptive quadrature with at least five points.
+#' For these quadrature fits, the observed information is computed with the identity of Louis (1982).
+#' Other models, and all models with `nAGQ = 1`, use the Laplace approximation, as
 #' does the package coxme. This approximation is less accurate for groups with few events, such as litters or pairs of eyes, and the variances of such groups are then
 #' too small on average. In simulated data with two persons in each household and households in villages, the mean estimate of the standard deviation between households was 0.89 for a true value of 1.
-#' The estimates of the coefficients differ from those of coxme, because the coefficients maximize the likelihood in which the random effects have been integrated out,
-#' whereas coxme maximizes over the coefficients and the random effects together. Without random effects, the estimates, the
+#' The coefficient estimates can differ from those of coxme. For given variance components, `turboglmm()` integrates out the random effects before estimating the coefficients.
+#' The coxme package maximizes the penalized partial likelihood jointly over the coefficients and random effects and uses the integrated partial likelihood to estimate the variance components. Without random effects, the estimates, the
 #' standard errors, and the log likelihood are those of `survival::coxph()`.
 #'
 #' Maximum likelihood estimates of the variances are too small on average if there are few groups, because the coefficients and the baseline hazard are
@@ -242,7 +251,7 @@
 #' than 1,000 groups, where it is negligible; and with very few events, the restricted likelihood may have no maximum. In the last case, a message states this.
 #'
 #' For each random intercept, `summary()` prints the median hazard ratio. If two persons with the same covariates are chosen from two random groups, the hazard
-#' ratio between the person with the higher hazard and the other person has this median (Austin, Wagner, and Merlo 2017). It describes the variation between groups on the scale of a hazard ratio.
+#' ratio between the person with the higher hazard and the other person has this median (Austin, Wagner, and Merlo 2017). The median hazard ratio expresses the variation between groups on the hazard ratio scale.
 #'
 #' Several rows for one person, for example with covariates that change over time, need the argument `id`. Dividing the time of a person into
 #' rows does not change the fit. In `summary()`, tests of covariates that vary within groups use the normal
@@ -326,7 +335,17 @@
 #'   that persons had to be free of the event until entry. See the section on Cox models.
 #' @param control Settings from [turboglmm_control()].
 #' @references Austin, P. C., Wagner, P., and Merlo, J. (2017). The median hazard ratio: a useful measure of variance and
-#'   general contextual effects in multilevel survival analysis. *Statistics in Medicine*, 36(6), 928-938.
+#'   general contextual effects in multilevel survival analysis. *Statistics in Medicine*, 36(6), 928-938. \doi{10.1002/sim.7188}
+#'
+#'   Browne, W. J., Goldstein, H., and Rasbash, J. (2001). Multiple membership multiple classification (MMMC) models. *Statistical Modelling*, 1(2), 103-124. \doi{10.1177/1471082X0100100202}
+#'
+#'   Louis, T. A. (1982). Finding the observed information matrix when using the EM algorithm. *Journal of the Royal Statistical Society: Series B*, 44(2), 226-233. \doi{10.1111/j.2517-6161.1982.tb01203.x}
+#'
+#'   Marschner, I. (2011). glm2: Fitting generalized linear models with convergence problems. *The R Journal*, 3(2), 12-15. \doi{10.32614/RJ-2011-012}
+#'
+#'   Stringer, A. (2025). Exact gradient evaluation for adaptive quadrature approximate marginal likelihood in mixed models for grouped data. *Statistics and Computing*, 35, 4. \doi{10.1007/s11222-024-10536-z}
+#'
+#'   Zeng, D., Lin, D. Y., and Lin, X. (2008). \href{https://pmc.ncbi.nlm.nih.gov/articles/PMC2756664/}{Semiparametric transformation models with random effects for clustered failure time data}. *Statistica Sinica*, 18(1), 355-377.
 #' @return An object of class `turboglmm`.
 #' @examples
 #' set.seed(1)
@@ -517,13 +536,17 @@ build_model <- function(spec, frame) {
 
 check_cov <- function(cov, bars, arg = "cov") { if (!is.null(cov) && (!is.list(cov) || is.null(names(cov)) || !all(names(cov) %in% vapply(bars, `[[`, "", "name")))) stop(sprintf("'%s' must be a list named by grouping factors of the model", arg), call. = FALSE); cov }
 
+valid_points <- function(x) {
+    is.numeric(x) && length(x) == 1L && is.finite(x) && x >= 1 && x <= .Machine$integer.max && x == floor(x)
+}
+
 fit_model <- function(M, spec, frame, call, formula, REML, nAGQ, start, control) {
     spec$family <- limited_family(spec$family, M$resp); M$data$family$limit <- if (is.null(spec$family$limit)) 0 else spec$family$limit
     name <- spec$family$family
     if (REML && name == "cumulative") stop("REML is not available for ordinal models", call. = FALSE)
     auto <- asked_auto <- identical(nAGQ, "auto")
     if (auto) nAGQ <- 1L
-    if (!is.numeric(nAGQ) || length(nAGQ) != 1L || is.na(nAGQ) || nAGQ < 1) stop("'nAGQ' must be a positive whole number or \"auto\"", call. = FALSE)
+    if (!valid_points(nAGQ)) stop("'nAGQ' must be a positive whole number or \"auto\"", call. = FALSE)
     nAGQ <- nAGQ0 <- as.integer(nAGQ)
     several <- length(M$data$parts) > 0L; M$unit <- unit_of(spec$family, M$resp$y)
     exact <- name == "gaussian" && spec$family$link == "identity" && !several
@@ -885,7 +908,7 @@ warm_start <- function(start, s, M) {
 #'
 #' With the direct solver, the time for crossed random effects increases with up to the cube of the number of levels
 #' of the smaller grouping factors. This becomes impractical for data such as ratings of tens of thousands of products by
-#' as many customers. The iterative solver requires only products of the matrix with vectors. It uses the
+#' as many customers. The iterative solver requires only products of the matrix with vectors. The solver uses the
 #' preconditioned conjugate gradient method for linear systems and stochastic Lanczos quadrature (Ubaru,
 #' Chen, and Saad, 2017) for the log determinant in the Laplace approximation. Kündig and Sigrist (2026) study this
 #' combination of methods for crossed random effects.
@@ -902,10 +925,10 @@ warm_start <- function(start, s, M) {
 #' The iterative solver is available for random effects in the main formula. The functions [check_laplace()], [correct_laplace()], and
 #' [cluster_robust()] cannot be used with it.
 #' @references Kündig, P. and Sigrist, F. (2026). Scalable Krylov subspace methods for generalized
-#'   mixed-effects models with crossed random effects. *arXiv preprint* arXiv:2505.09552.
+#'   mixed-effects models with crossed random effects. *Journal of Computational and Graphical Statistics*. \doi{10.1080/10618600.2026.2759707}
 #'
 #'   Ubaru, S., Chen, J., and Saad, Y. (2017). Fast estimation of tr(f(A)) via stochastic Lanczos
-#'   quadrature. *SIAM Journal on Matrix Analysis and Applications*, 38(4), 1075-1099.
+#'   quadrature. *SIAM Journal on Matrix Analysis and Applications*, 38(4), 1075-1099. \doi{10.1137/16M1104974}
 #' @param tol Convergence tolerance. A fit is accepted when the predicted remaining
 #'   improvement in the log likelihood is below this value, or below 1e-12 of the
 #'   log likelihood (at most 1e-6) if this is larger.
@@ -946,7 +969,7 @@ turboglmm_control <- function(tol = 1e-8, maxit = 200L, restarts = 3L, hessian =
 #' which case a message is printed (see [turboglmm_control()]). The other penalties
 #' are used only on request.
 #'
-#' The `soft` penalty is that of Sterzinger and Kosmidis (2023). It has two parts. The
+#' The `soft` penalty of Sterzinger and Kosmidis (2023) has two parts. The
 #' first is the logarithm of Jeffreys' prior for the model without random effects.
 #' The second is minus the sum of Huber loss functions of the logarithms of the
 #' diagonal elements, and of the off-diagonal elements, of the Cholesky factors of the
@@ -973,11 +996,11 @@ turboglmm_control <- function(tol = 1e-8, maxit = 200L, restarts = 3L, hessian =
 #' estimate is zero, the penalized estimate is approximately one standard error above zero.
 #' @references Chung, Y., Rabe-Hesketh, S., Dorie, V., Gelman, A., and Liu, J. (2013). A nondegenerate
 #'   penalized likelihood estimator for variance parameters in multilevel models. *Psychometrika*,
-#'   78(4), 685-709.
+#'   78(4), 685-709. \doi{10.1007/s11336-013-9328-2}
 #'
 #'   Sterzinger, P. and Kosmidis, I. (2023). Maximum softly-penalized likelihood for mixed
-#'   effects logistic regression. *Statistics and Computing*, 33(2), 53.
-#' @param soft If `TRUE`, the penalty described under Details is used. It is available for
+#'   effects logistic regression. *Statistics and Computing*, 33(2), 53. \doi{10.1007/s11222-023-10217-3}
+#' @param soft If `TRUE`, use the penalty described under Details. The penalty is available for
 #'   binary and binomial responses.
 #' @param beta_sd Standard deviation of independent normal priors for the fixed effects
 #'   other than the intercept, after the covariates have been standardized to unit

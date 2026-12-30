@@ -15,7 +15,7 @@ variance and orthogonalized. \code{Inf} specifies no penalty.}
 each covariance matrix, which is added to the log likelihood. The value 0 specifies no
 penalty, and 1 is a mild penalty.}
 
-\item{soft}{If \code{TRUE}, the penalty described under Details is used. It is available for
+\item{soft}{If \code{TRUE}, use the penalty described under Details. The penalty is available for
 binary and binomial responses.}
 }
 \value{
@@ -30,7 +30,7 @@ which case a message is printed (see \code{\link[=turboglmm_control]{turboglmm_c
 are used only on request.
 }
 \details{
-The \code{soft} penalty is that of Sterzinger and Kosmidis (2023). It has two parts. The
+The \code{soft} penalty of Sterzinger and Kosmidis (2023) has two parts. The
 first is the logarithm of Jeffreys' prior for the model without random effects.
 The second is minus the sum of Huber loss functions of the logarithms of the
 diagonal elements, and of the off-diagonal elements, of the Cholesky factors of the
@@ -59,8 +59,8 @@ estimate is zero, the penalized estimate is approximately one standard error abo
 \references{
 Chung, Y., Rabe-Hesketh, S., Dorie, V., Gelman, A., and Liu, J. (2013). A nondegenerate
 penalized likelihood estimator for variance parameters in multilevel models. \emph{Psychometrika},
-78(4), 685-709.
+78(4), 685-709. \doi{10.1007/s11336-013-9328-2}
 
 Sterzinger, P. and Kosmidis, I. (2023). Maximum softly-penalized likelihood for mixed
-effects logistic regression. \emph{Statistics and Computing}, 33(2), 53.
+effects logistic regression. \emph{Statistics and Computing}, 33(2), 53. \doi{10.1007/s11222-023-10217-3}
 }

@@ -21,7 +21,7 @@ For binary data and small counts with few observations per level, the Laplace
 approximation tends to underestimate the variances of the random effects. With
 crossed random effects quadrature is not available, so this bias cannot be removed
 by increasing \code{nAGQ}. This function reduces the bias by maximizing the Laplace
-approximation of the log likelihood plus the next term of its expansion. For models
+approximation of the log likelihood plus the next term in the expansion of the log integral (Ogden, 2021, equation 5). For models
 with one grouping factor, quadrature through \code{nAGQ} in \code{\link[=turboglmm]{turboglmm()}} is more accurate
 and is preferable.
 }
@@ -46,6 +46,9 @@ d$y <- rbinom(300, 1, plogis(d$x + rnorm(30)[d$a] + rnorm(30)[d$b]))
 fit <- turboglmm(y ~ x + (1 | a) + (1 | b), d, binomial)
 correct_laplace(fit)
 }
+\references{
+Ogden, H. (2021). On the error in Laplace approximations of high-dimensional integrals. \emph{Stat}, 10(1), e380. \doi{10.1002/sta4.380}
+}
 \seealso{
-\code{\link[=check_laplace]{check_laplace()}} estimates the size of the correction without refitting the model.
+\code{\link[=check_laplace]{check_laplace()}} estimates the size of the correction at the Laplace estimates.
 }

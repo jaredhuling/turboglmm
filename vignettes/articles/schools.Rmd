@@ -8,7 +8,9 @@ source("_article.R")
 library(turboglmm); library(ggplot2); turboglmm_threads(1); options(width = 96)
 ```
 
-This vignette shows how to compare two types of schools when their students differ, using a mixed model together with weights that balance the characteristics of the students and the schools. The data contain the mathematics scores of students in Catholic and public high schools in the United States. All students of a school belong to the same type, so the school is the unit that is compared, and the number of schools limits the information in the data. We compare two kinds of weights and explain how to recognize weights that lead to unreliable results.
+This article compares mathematics scores in Catholic and public high schools using a mixed model and two methods of weighting. We examine how much the estimated difference depends on a single school and how to assess the precision of a weighted comparison.
+
+Students in Catholic schools scored higher on average. They also differed from public school students in socioeconomic status. We estimate how much of the difference in scores remains after adjustment for the student and school characteristics recorded in the survey. The schools are the units that differ in type, so the number of schools limits the information available for this comparison.
 
 ## Students and schools
 
@@ -38,7 +40,7 @@ The average score is `r f1(raw[["Catholic"]] - raw[["Public"]])` points higher i
 
 ## Mixed model
 
-We first adjust for these differences with a mixed model. It contains the characteristics of the students and the size of the school. The socioeconomic status enters twice, as the value of the student and as the mean of the school, because the average status in a school may be related to the scores of all its students. We also allow the difference between the two types of schools to depend on the status of the student. The random effects describe the remaining differences between schools, both in the average score and in the difference between minority and other students.
+We first fit a mixed model that adjusts for student characteristics and school size. The socioeconomic status enters twice, as the value of the student and as the mean of the school, because the average status in a school may be related to the scores of all its students. We also allow the difference between the two types of schools to depend on the status of the student. The random effects describe the remaining differences between schools, both in the average score and in the difference between minority and other students.
 
 ```{r}
 fit <- turboglmm(MathAch ~ Sector * SES + MEANSES + Minority + Sex + Size + (1 + Minority | School),
@@ -57,11 +59,13 @@ The function `average_effects()` predicts the score of all students, first as if
 average_effects(fit, "Sector")
 ```
 
-The adjusted difference is `r f1(model$estimate)` points. It is correct if the model describes correctly how the scores depend on the covariates. This is difficult to verify for combinations of covariates that occur mostly in one type of school. For example, `r large[["Public"]]` of the `r count[["Public"]]` public schools have more than 1,300 students, but only `r large[["Catholic"]]` of the `r count[["Catholic"]]` Catholic schools.
+The adjusted difference is `r f1(model$estimate)` points. Earlier mathematics scores were unavailable, and families may have chosen schools for reasons the survey did not record. We therefore interpret this estimate as an adjusted association.
+
+The comparison depends heavily on the form of the model where one type of school is poorly represented. All public schools in the sample enrolled both boys and girls, whereas some Catholic schools enrolled only boys or only girls. Enrollment sizes also differed. For example, `r large[["Public"]]` of the `r count[["Public"]]` public schools have more than 1,300 students, but only `r large[["Catholic"]]` of the `r count[["Catholic"]]` Catholic schools.
 
 ## Balancing weights
 
-Weights reduce the dependence on the model. They are chosen such that the weighted Catholic schools and the weighted public schools both resemble the population of all students. The weighted average of the residuals then estimates the error of the model in each type of school, and `average_effects()` corrects the estimate for it. The vignette on [treatment effects](treatment-effects.html) explains this approach in detail.
+Weights reduce the dependence on the model. They are chosen such that the weighted Catholic schools and the weighted public schools both resemble the population of all students. The weighted average of the residuals then estimates the error of the model in each type of school, and `average_effects()` uses these errors to correct the estimated difference. The vignette on [treatment effects](treatment-effects.html) explains this approach in detail.
 
 The covariates are given as a formula. Because whole schools are compared, the function computes one weight for each school, from the averages of the covariates in the school. By default these are inverse probability weights, for which a logistic regression estimates the probability that a school is Catholic.
 
@@ -78,13 +82,15 @@ stopifnot(el[["Catholic"]] < 7, rank(-one$Size[one$Sector == "Catholic"])[one$Sc
 sim <- read.csv("../../bench/gallery/schools/standard_errors.csv"); row.names(sim) <- sim$method
 ```
 
-The last lines of the output show a problem. The effective number of Catholic schools is only `r f1(el[["Catholic"]])`, although there are `r count[["Catholic"]]`. The largest Catholic school has `r number(size)` students, and the logistic regression assigns such a large school a very low probability of being Catholic. It therefore receives `r pct(part)`% of the total weight of all Catholic schools, and the correction depends mostly on its students.
+The effective number of Catholic schools is only `r f1(el[["Catholic"]])`, although there are `r count[["Catholic"]]`. The largest Catholic school has `r number(size)` students, and the logistic regression assigns such a large school a very low probability of being Catholic. That school therefore receives `r pct(part)`% of the total weight of all Catholic schools, and the correction depends mostly on its students.
 
-The small standard error of `r f2(logistic$std.error)` is misleading. It is computed from the variation between schools, and if one school has much of the weight, the weighted average is close to the value of that school, so that little variation remains. We examined this in 1,000 data sets with the same schools and students and with scores simulated from the mixed model. The estimates with logistic weights had a standard deviation of `r f2(sim["logistic", "deviation"])`, but the average standard error was `r f2(sim["logistic", "standard_error"])`, and the 95% confidence intervals contained the true value in `r pct(sim["logistic", "coverage"])`% of the data sets.
+The small standard error of `r f2(logistic$std.error)` is misleading. The standard error depends on the weighted variation between schools. When one school receives much of the weight, the weighted average is close to the value for that school and the weighted variation is small. We examined this in 1,000 data sets with the same schools and students and with scores simulated from the mixed model. The estimates with logistic weights had a standard deviation of `r f2(sim["logistic", "deviation"])`, but the average standard error was `r f2(sim["logistic", "standard_error"])`, and the 95% confidence intervals contained the true value in `r pct(sim["logistic", "coverage"])`% of the data sets.
 
 ## Energy balancing
 
-Energy balancing (Huling and Mak, 2024) does not need a model for the type of school. It chooses the weights that make the joint distributions of the covariates in the two types of schools as similar as possible to each other and to the distribution in the population.
+The logistic weights leave us with little independent information from the Catholic schools. We next examine whether balancing the measured characteristics directly can reduce the influence of the largest school.
+
+Energy balancing (Huling and Mak, 2024) chooses weights without modeling the probability of attending a Catholic school. The weights make the joint distributions of the covariates in the two types of schools as similar as possible to each other and to the distribution in the population.
 
 ```{r, message = FALSE}
 energy <- average_effects(fit, "Sector", balancing_weights = covariates, balancing_method = "energy")
@@ -95,7 +101,9 @@ energy
 ee <- effective(weights(energy)); stopifnot(ee[["Catholic"]] > 25, energy$conf.low > 0)
 ```
 
-The effective number of Catholic schools is now `r f1(ee[["Catholic"]])`. The estimate of `r f1(energy$estimate)` points is close to that of the mixed model, but its standard error of `r f2(energy$std.error)` is larger than the `r f2(model$std.error)` of the model alone, because the weights use the information in the data less efficiently. In the simulation, the standard error with these weights agreed well with the actual variation of the estimates (`r f2(sim["energy", "standard_error"])` and `r f2(sim["energy", "deviation"])`), and the intervals contained the true value in `r pct(sim["energy", "coverage"])`% of the data sets.
+The effective number of Catholic schools increased to `r f1(ee[["Catholic"]])`. The adjusted difference of `r f1(energy$estimate)` points is close to the estimate from the mixed model alone. Its estimated standard error is `r f2(energy$std.error)`, compared with `r f2(model$std.error)` for the model alone.
+
+In the simulations the mean standard error with energy balancing was `r f2(sim["energy", "standard_error"])`, close to the standard deviation of the estimates (`r f2(sim["energy", "deviation"])`). The 95% intervals covered the true difference in `r f1(100 * sim["energy", "coverage"])`% of samples with energy balancing, `r f1(100 * sim["logistic", "coverage"])`% with logistic weights and `r f1(100 * sim["model", "coverage"])`% with the outcome model alone. We generated the scores from the same outcome model used in the analysis. The comparisons therefore apply to a correctly specified outcome model.
 
 The function `weights()` returns the weights of the students, so that we can examine how well the covariates are balanced. The figure shows the difference between the averages in Catholic and public schools, divided by the standard deviation of the covariate.
 
@@ -128,7 +136,7 @@ Without weights, the two types of schools differ mostly in size and in socioecon
 
 ## Differences by socioeconomic status
 
-The model allows the difference between the schools to depend on the socioeconomic status of the student. To see how large it is for different students, we divide them into three groups of equal size and estimate the difference in each group.
+The model allows the difference between the schools to depend on the socioeconomic status of the student. To estimate how the difference varies with socioeconomic status, we divide students into three groups of equal size and estimate the difference in each group.
 
 ```{r, message = FALSE}
 d$status <- cut(d$SES, quantile(d$SES, 0:3 / 3), c("Low", "Middle", "High"), include.lowest = TRUE)
@@ -149,7 +157,7 @@ The weights balance the covariates among all students. Within the three groups t
 
 ## Limitations
 
-The estimates have a causal interpretation only if all characteristics that affect both the choice of the school and the score were included. This is doubtful here. The data contain no earlier test scores, and families that choose a Catholic school may differ in ways that were not recorded. Weights cannot correct for this.
+Weighting can reduce differences in recorded characteristics. Unmeasured differences, such as differences in earlier mathematics achievement, may still account for part of the association.
 
 We included the size of the school, so the estimates compare schools of the same size. If the size of a school affects the scores, this part of the difference between Catholic and public schools is not included. The data also contain the proportion of students in an academic program and a measure of the discrimination climate. We did not adjust for them, because they may be consequences of the type of school.
 
@@ -161,4 +169,4 @@ Huling, J. D. and Mak, S. (2024). Energy balancing of covariate distributions. *
 
 ## Disclaimer
 
-Claude assisted with the writing of this article under the supervision of Jared Huling, who has reviewed all of the writing and work.
+Claude and Codex assisted with the writing of this article under the supervision of Jared Huling, who has reviewed all of the writing and work.

@@ -7,8 +7,8 @@
 #' compete for the same cores and because starting threads in such a process is not safe on all systems. At most 2 threads are used during `R CMD check`.
 #'
 #' On Macs with Apple silicon and macOS 15 or later, products of large matrices are computed by the Accelerate library of the operating system, which is
-#' faster for models with many covariates or with crossed random effects. The estimates with and without this library agree up to rounding error. It is not used if the environment variable `TURBOGLMM_ACCELERATE` is
-#' `0` when the first model of a session is fitted, for example for a comparison of computing times with other systems.
+#' faster for models with many covariates or with crossed random effects. The estimates with and without this library agree up to rounding error. To disable Accelerate, set the environment variable `TURBOGLMM_ACCELERATE` to
+#' `0` before fitting the first model of the session, for example when comparing computing times across systems.
 #' @param n `NULL` to report the current setting, or a positive whole number.
 #' @return A list with the number of `threads` and whether `openmp` is available,
 #'   invisibly when `n` is given.
@@ -24,7 +24,14 @@ turboglmm_threads <- function(n = NULL) {
     invisible(list(threads = openmp_info_cpp()[4L], openmp = info[1L] == 1L))
 }
 
-in_forked_worker <- function() tryCatch(isTRUE(get("isChild", envir = asNamespace("parallel"))()), error = function(e) FALSE)
+in_forked_worker <- function() {
+    if (.Platform$OS.type == "windows") return(FALSE)
+    # A worker can already exist when parallelly would decline to start one.
+    # Enable detection only for this query. No process is started here.
+    old <- options(parallelly.fork.enable = TRUE)
+    on.exit(options(old))
+    parallelly::isForkedChild()
+}
 
 env_count <- function(var) {
     x <- suppressWarnings(as.integer(strsplit(Sys.getenv(var, ""), ",", fixed = TRUE)[[1L]][1L]))

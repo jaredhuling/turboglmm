@@ -279,8 +279,11 @@ drop1.turboglmm <- function(object, scope, test = c("Chisq", "none"), ...) {
 #' Accuracy of the Laplace approximation
 #'
 #' The Laplace approximation can be inaccurate for binary data or small counts when there are few
-#' observations per level and the variances of the random effects are large. This function estimates, without
-#' refitting the model, how much each parameter estimate is affected.
+#' observations per level and the variances of the random effects are large. This function estimates
+#' how much the estimates would change with a more accurate approximation. The comparison
+#' starts at the Laplace estimates obtained by maximum likelihood. If the supplied fit used
+#' quadrature, REML or the soft penalty for separation, the model is first refitted to obtain
+#' these estimates. The correction itself uses one Newton step.
 #'
 #' For a model with one grouping factor and at most 3 coefficients per level, the calculation uses the
 #' gradient of the log likelihood computed by quadrature. For other models, including those with crossed
@@ -291,12 +294,15 @@ drop1.turboglmm <- function(object, scope, test = c("Chisq", "none"), ...) {
 #' [correct_laplace()] is preferable.
 #' @param object A fitted model.
 #' @param draws Number of random draws for one part of the second-order term with several grouping factors.
-#' @param points Number of quadrature points for a model with one grouping factor.
+#' @param points Positive whole number of quadrature points per random effect for a model with one grouping factor.
 #' @return A data frame of class `turboglmm_laplace`: for each parameter the estimate, the approximate
 #'   corrected estimate, and the change in standard errors. In the data frame, standard deviations are on
 #'   the log scale and correlations on the inverse hyperbolic tangent scale, to which their standard errors refer. The printed table
 #'   shows them on their original scale. The corrected values are `NA` for covariance matrices that are estimated as singular. The attribute `loglik` holds
-#'   the change of the log likelihood at the current estimates.
+#'   the change in log likelihood relative to the Laplace approximation, evaluated at the
+#'   Laplace estimates. The attribute `refitted` indicates whether the baseline required a refit.
+#'   Coefficients for dispersion, shape, zero inflation and thresholds are on the scales
+#'   returned by `vcov(object, component = "all")` and have the corresponding row names.
 #' @examples
 #' set.seed(4)
 #' d <- data.frame(id = factor(rep(1:200, each = 2)), x = rnorm(400))
@@ -308,6 +314,8 @@ check_laplace <- function(object, draws = 200L, points = 15L) {
     if (!object$control$hessian) stop("check_laplace() needs a fit with hessian = TRUE", call. = FALSE)
     if (isTRUE(object$corrected)) stop("this fit has already been corrected; use check_laplace() on the original fit", call. = FALSE)
     no_iterative(object, "check_laplace()"); no_survey(object, "check_laplace()")
+    if (!valid_points(points)) stop("'points' must be a positive whole number", call. = FALSE)
+    refitted <- object$REML || isTRUE(object$spec$prior$soft) || object$nAGQ > 1L
     object <- refit_ml(object, quiet = TRUE)
     object <- refit_points(object, 1L) # a fit that used quadrature is compared with its Laplace fit
     e <- engine_of(object); M <- e$model; it <- object$internal; psi <- it$psi
@@ -325,14 +333,19 @@ check_laplace <- function(object, draws = 200L, points = 15L) {
         cr <- function(x) engine_correction_cpp(e$ptr, matrix(x), eps)
         delta <- cr(psi); sh <- approx_shift(function(x) -cr(x), psi, it$hessian)
     }
-    p <- length(it$beta); nt <- length(it$theta); new <- psi + sh$step
-    ok <- !is.na(object$coefficients)
-    est <- c(object$coefficients[ok], object$varpar)
-    cor <- c(object$coefficients[ok] + as.numeric(it$B %*% sh$step[seq_len(p)]), if (nt) object$varpar + as.numeric(num_jacobian(function(t) natural_theta(M, t), it$theta) %*% sh$step[p + seq_len(nt)]))
-    se <- c(sqrt(diag(vcov.turboglmm(object))), sqrt(diag(object$vcov_varpar)))
-    zero <- c(rep(FALSE, sum(ok)), singular_varpar(object)); cor[zero] <- NA # a Newton step in the log of a variance of zero has no meaning
+    p <- length(it$beta); nt <- length(it$theta)
+    # Use the same parameter transformations as the covariance matrix, including
+    # the dependence of ordinal thresholds on the centered covariates.
+    b <- all_coef(object)
+    est <- c(b, object$varpar)
+    change <- c(as.numeric(it$map %*% sh$step),
+        if (nt) as.numeric(num_jacobian(function(t) natural_theta(M, t), it$theta) %*% sh$step[p + seq_len(nt)]))
+    cor <- est + change
+    se <- sqrt(c(diag(object$vcov), diag(object$vcov_varpar)))
+    zero <- c(rep(FALSE, length(b)), singular_varpar(object))
+    cor[zero] <- NA
     tab <- data.frame(estimate = est, corrected = cor, change.in.se = (cor - est) / se, row.names = make.unique(names(est)))
-    structure(tab, scale = c(rep("identity", sum(ok)), ifelse(startsWith(names(object$varpar), "cor("), "tanh", "exp")), loglik = delta, saddle = sh$saddle, method = if (single) sprintf("quadrature with %d points", points) else "second-order expansion", class = c("turboglmm_laplace", "data.frame"))
+    structure(tab, scale = c(rep("identity", length(b)), ifelse(startsWith(names(object$varpar), "cor("), "tanh", "exp")), refitted = refitted, loglik = delta, saddle = sh$saddle, method = if (single) sprintf("quadrature with %d points", points) else "second-order expansion", class = c("turboglmm_laplace", "data.frame"))
 }
 with_seed <- function(seed, expr) {
     old <- get0(".Random.seed", envir = globalenv(), inherits = FALSE)
@@ -344,10 +357,11 @@ print.turboglmm_laplace <- function(x, digits = 3L, ...) {
     single <- startsWith(attr(x, "method"), "quad"); y <- x; class(y) <- "data.frame"; k <- attr(x, "scale"); m <- max(abs(x$change.in.se), na.rm = TRUE)
     back <- function(v) ifelse(k == "exp", exp(v), ifelse(k == "tanh", tanh(v), v)); y$estimate <- back(y$estimate); y$corrected <- back(y$corrected)
     cat(sprintf("Accuracy of the Laplace approximation (%s)\n", attr(x, "method")))
-    cat(sprintf("Predicted estimates with %s, without refitting the model\n\n", if (single) "quadrature" else "the next term of the expansion"))
+    if (isTRUE(attr(x, "refitted"))) cat("The model was refitted by maximum likelihood with the Laplace approximation.\n")
+    cat(sprintf("Laplace estimates and predicted estimates with %s\n\n", if (single) "quadrature" else "the next term of the expansion"))
     print(format(y, digits = digits), ...)
-    cat(sprintf("\nChange of the log likelihood at the estimates: %.3f\n", attr(x, "loglik")))
-    cat(sprintf("Largest change of an estimate: %.2f standard errors. ", m), if (m < 0.1) "The approximation is accurate for these data." else if (m < 0.5) "The approximation has a small effect on the estimates."
+    cat(sprintf("\nChange in log likelihood at the Laplace estimates: %.3f\n", attr(x, "loglik")))
+    cat(sprintf("Largest predicted change of an estimate: %.2f standard errors. ", m), if (m < 0.1) "The predicted changes in the estimates are small." else if (m < 0.5) "The approximation has a small effect on the estimates."
         else "The approximation has a material effect on the estimates.", "\n", sep = "")
     if (m >= 0.1) cat(if (single) "Quadrature, which nAGQ = \"auto\" selects when needed, is more accurate.\n" else "correct_laplace() fits the model with this term.\n")
     if (anyNA(x$corrected)) cat("No prediction is given for covariance matrices that are estimated as singular, for example a variance of zero.\n")
@@ -367,7 +381,7 @@ print.turboglmm_laplace <- function(x, digits = 3L, ...) {
 #' problem if the likelihood improves by more than would be expected by chance in 5% of data sets with a constant effect. With more than three
 #' such coefficients, those with the strongest signs of variation are examined, and with more than 20,000 rows, a part of the data is used. The same condition
 #' leads to a note below the table of `summary()`. For models with overdispersion, the row refers to the p-values as well. A note with 12 or fewer groups states that the data
-#' cannot show reliably whether an effect is constant. It describes the design and appears for correct models too. The absence of a
+#' cannot show reliably whether an effect is constant. This note describes the design and can appear even when the model is correct. The absence of a
 #' message does not guarantee that a p-value is accurate, in particular for binary responses with small groups. The
 #' checks do not depend on the p-values and do not change them.
 #' @param object A fitted model.
@@ -411,7 +425,7 @@ check_fit <- function(object) {
         lc <- tryCatch(check_laplace(object), error = function(e) NULL)
         if (!is.null(lc)) { m <- max(abs(lc$change.in.se), na.rm = TRUE)
             add("Laplace approximation", if (m < 0.1) "ok" else if (m < 0.5) "note" else "problem",
-                sprintf("The approximation changes the estimates by up to about %.2f standard errors.%s", m, if (m < 0.1) "" else if (startsWith(attr(lc, "method"), "quad")) " Quadrature (nAGQ > 1) is more accurate." else " See check_laplace() for the affected parameters.")) }
+                sprintf("The largest predicted change is about %.2f standard errors.%s", m, if (m < 0.1) "" else if (startsWith(attr(lc, "method"), "quad")) " Quadrature (nAGQ > 1) is more accurate." else " See check_laplace() for the affected parameters.")) }
     }
     if (is_iterative(object)) add("Monte Carlo error", if (object$fit$mc_ratio <= 0.1) "ok" else "note", sprintf("The fit used the iterative solver with %d random vectors. The Monte Carlo error of each estimate is at most %.2g of its standard error, and that of the log likelihood is %.2g. The accuracy of the Laplace approximation was not checked.", object$fit$probes, object$fit$mc_ratio, object$fit$mc_loglik))
     if (object$nAGQ > 1L) { ch <- object$fit$agq_change

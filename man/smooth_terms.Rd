@@ -49,7 +49,7 @@ with variance \eqn{\sigma^2}, one minus the ratio of the conditional variance to
 \section{One curve for each group}{
 
 In a hierarchical model, the relationship between the response and \code{x} differs between groups. The model
-\code{y ~ s(x) + s(x, id, bs = "fs")} has a common curve and, for each level of the factor \code{id}, a random curve that describes the deviation of the group from the common one. The
+\code{y ~ s(x) + s(x, id, bs = "fs")} has a common curve and, for each level of the factor \code{id}, a random curve that describes the deviation of the group from the common one (Pedersen et al., 2019). The
 curves of the groups have the same smoothness, and each is shrunk toward zero to an extent that depends on the information in the group. Their
 level and slope are included, so the term \code{(1 | id)} is not needed in addition. The option \code{m = 1} penalizes the slope as well, which can
 separate the common curve and the deviations more clearly. With \code{by = treatment}, the variances of the deviations differ between the treatments.
@@ -74,4 +74,7 @@ plot(smooth_estimates(fit))
 curves <- turboglmm(y ~ s(x) + s(x, id, bs = "fs", k = 5), d)
 smooth_terms(curves)
 head(subset(smooth_estimates(curves), group == "3"))
+}
+\references{
+Pedersen, E. J., Miller, D. L., Simpson, G. L., and Ross, N. (2019). Hierarchical generalized additive models in ecology: an introduction with mgcv. \emph{PeerJ}, 7, e6876. \doi{10.7717/peerj.6876}
 }

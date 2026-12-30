@@ -31,21 +31,26 @@ has been removed. A random slope is removed together with its correlations.
 Under the hypothesis the variance is zero, which is on the boundary of the parameter space, and the usual chi-squared distribution of the
 likelihood ratio statistic then yields p-values that are too large. With \code{method = "mixture"}, a random effect that has one
 coefficient and c covariances with others is compared with an equal mixture of chi-squared distributions with c and c + 1 degrees of freedom, where the
-distribution with 0 degrees of freedom is a point mass at zero. This is a large-sample result that assumes that
-the other variances are positive. For a term that removes several coefficients at once, such as the indicators of a factor, no simple mixture is available, and the
+distribution with 0 degrees of freedom is a point mass at zero. For example, testing a random slope that is correlated with a random intercept removes both the slope variance
+and one covariance, so the two degrees of freedom are 1 and 2. Baey, Cournède, and Kuhn (2019) derive the large-sample
+distributions for diagonal and unstructured covariance matrices. The remaining covariance matrix must be positive definite. For a term that removes several coefficients at once, such as the indicators of a factor, no simple mixture is available, and the
 conservative chi-squared distribution is used, which the output marks.
 
 For a reduced-rank term \code{rr()} of rank d, the test compares the model with one of rank d - 1, or with a model without the term if d = 1. The likelihood ratio
 statistic then has no simple reference distribution, so the p-value is available only with \code{method = "bootstrap"}.
 
-With \code{method = "bootstrap"}, the statistic is compared with its values in data simulated from the smaller model. It applies in
-each of these cases and does not require a large number of groups, but it takes longer.
+With \code{method = "bootstrap"}, the statistic is compared with its values in data simulated from the smaller model. The bootstrap applies in
+each of these cases and can be used with few groups, at the cost of additional computing time.
 }
 \examples{
 set.seed(1)
 d <- data.frame(id = factor(rep(1:30, each = 10)), x = rnorm(300))
 d$y <- d$x + rnorm(30)[d$id] + rnorm(30, sd = 0.3)[d$id] * d$x + rnorm(300)
 test_random(turboglmm(y ~ x + (1 + x | id), d))
+}
+\references{
+Baey, C., Cournède, P.-H., and Kuhn, E. (2019). Asymptotic distribution of likelihood ratio test statistics for variance components in nonlinear mixed effects models.
+\emph{Computational Statistics & Data Analysis}, 135, 107-122. \doi{10.1016/j.csda.2019.01.014}
 }
 \seealso{
 \code{\link[=test_effects]{test_effects()}} for fixed effects; \code{confint(method = "profile", component = "varpar")} for intervals for standard deviations.
