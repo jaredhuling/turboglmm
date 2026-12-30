@@ -55,6 +55,9 @@ split_group_smooths <- function(calls, data, env) {
             if (sum(group) > 1L || !plain) stop(sprintf("%s needs one grouping factor that is a variable of the data; combine several factors with interaction() in a new variable", shown), call. = FALSE)
             if (all(group)) stop(sprintf("%s has no numeric variable; use (1 | %s) for a random intercept", shown, deparse1(term[[1L]])), call. = FALSE)
             if (isTRUE(spec$fixed)) stop(sprintf("the argument 'fx' in %s is not available, because the curves of the groups are random", shown), call. = FALSE)
+            # Before mgcv 1.8-40, ExtractData reads xt$sumConv before the fs constructor
+            # has a chance to interpret a basis name such as xt = "cr".
+            if (is.character(spec$xt) && length(spec$xt) == 1L) spec$xt <- list(bs = spec$xt)
             g <- term[[which(group)]]; x <- c(term[!group], if (!is.null(by)) list(by))
             bars[[length(bars) + 1L]] <- list(lhs = join("+", x), group = g, type = "curve", nu = NULL, rank = NULL, name = deparse1(g), label = shown, env = env, spec = spec)
         }
