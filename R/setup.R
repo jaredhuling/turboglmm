@@ -29,7 +29,7 @@ parse_formula <- function(formula) {
         if (isTRUE(eval(args$hom)) && type %in% c("cs", "ar1", "toep", "diag")) type <- paste0("hom", type)
         if (identical(eval(args$hom), FALSE) && type == "ar1") type <- "hetar1"
         type <- sub("^homar1$", "ar1", type)
-        list(lhs = b[[2L]], group = b[[3L]], type = type, nu = eval(args$nu, environment(formula)), rank = if (type == "rr") rank_argument(args, environment(formula)), name = if (is.numeric(b[[3L]])) "all" else deparse1(b[[3L]]), label = deparse1(b[[2L]]), env = environment(formula))
+        list(lhs = b[[2L]], group = b[[3L]], type = type, nu = eval(args$nu, environment(formula)), rank = if (type == "rr") rank_argument(args, environment(formula)), name = if (is.numeric(b[[3L]])) "all" else group_label(b[[3L]]), label = deparse1(b[[2L]]), env = environment(formula))
     })
     list(fixed = fixed, bars = bars)
 }
@@ -72,7 +72,7 @@ exact_gaussian <- function(object) object$family$family == "gaussian" && object$
 # One model frame holding the response and the raw variables of every part of the
 # model, so that terms such as log(x) or poly(x, 2) can be evaluated in each part.
 frame_formula <- function(fixed, bars, others, data) {
-    env <- environment(fixed)
+    env <- environment(fixed); bars <- lapply(bars, function(b) { if (is_mm(b$group)) b$group <- 1; b }) # see membership_frame()
     vars <- unique(c(all.vars(fixed[[3L]]), unlist(lapply(bars, function(b) c(all.vars(b$lhs), all.vars(b$group)))), unlist(lapply(others, all.vars))))
     n <- NROW(eval(fixed[[2L]], data, env))
     for (g in unique(unlist(lapply(bars, function(b) all.vars(b$group)))))
@@ -158,8 +158,13 @@ make_terms <- function(bars, data, cov = NULL, cov_inverse = NULL) {
     bars <- unlist(lapply(bars, function(b) if (identical(b$type, "curve")) curve_terms(b, data) else list(b)), recursive = FALSE)
     out <- vector("list", length(bars))
     for (i in seq_along(bars)) {
-        b <- bars[[i]]
-        g <- group_factor(b$group, data)
+        b <- bars[[i]]; W <- NULL
+        if (is_mm(b$group)) {
+            if (!b$type %in% names(cov_codes)[1:9] || is_curve(b)) stop(sprintf("%s() cannot be combined with mm()", b$type), call. = FALSE)
+            if (!is.null(cov[[b$name]]) || !is.null(cov_inverse[[b$name]])) stop("known covariance matrices are not available for the levels in mm()", call. = FALSE)
+            W <- membership(b$group, data, b$env)$W; W <- W[, Matrix::colSums(W != 0) > 0, drop = FALSE]; if (!ncol(W)) stop(sprintf("no row belongs to a level of %s", b$name), call. = FALSE)
+            g <- factor(colnames(W)[membership_slots(W)$lev[, 1L] + 1L], levels = colnames(W)) # one of the levels of each row; W has all of them
+        } else g <- group_factor(b$group, data)
         if (!is.null(P <- coordinates_of(b, data))) { out[[i]] <- make_position_term(b, P, g); next }
         if (!length(all.vars(b$group))) stop(sprintf("the random effects in (%s | %s) have a constant as their group; this is available for processes in time or space, for example exp(x + y | 1)", b$label, deparse1(b$group)), call. = FALSE)
         if (is_curve(b)) { m <- list(Z = b$Z); b$Z <- NULL } else m <- term_matrix(b, data)
@@ -217,6 +222,7 @@ make_terms <- function(bars, data, cov = NULL, cov_inverse = NULL) {
              else diag(1 / sqrt(mean(rms^2)), k)
         out[[i]] <- c(b, list(k = k, names = names_k, xlev = m$xlev, tt = m$tt, known = FALSE, extra = extra, A = A, Z = Z, f = g, levels = levels_g))
         out[[i]]$type <- type; out[[i]]$fname <- b$name; if (!is.null(Q)) { out[[i]]$Q <- Q; out[[i]]$fname <- paste0(b$name, " (inverse covariance)") }
+        if (!is.null(W)) { out[[i]]$W <- W; out[[i]]$fname <- deparse1(b$group) }
     }
     for (i in seq_along(out)) if (term_part(out[[i]]) != "cond") out[[i]]$name <- paste0(out[[i]]$part, "~", out[[i]]$name)
     out
@@ -237,9 +243,10 @@ check_inverse <- function(Q, used, name) {
     Q <- methods::as(methods::as(Matrix::drop0((Q + Matrix::t(Q)) / 2), "generalMatrix"), "CsparseMatrix"); dimnames(Q) <- list(nm, nm); Q
 }
 # Are the levels of the grouping factor of a term dependent?
-dependent_levels <- function(t) t$known || !is.null(t$Q)
+# Are the random effects of the rows of different levels correlated?
+dependent_levels <- function(t) t$known || !is.null(t$Q) || has_members(t)
 # Is the likelihood a product of integrals of dimension 3 or less over the levels of one factor?
-quadrature_possible <- function(M) length(M$factors) == 1L && M$factors[[1L]]$K <= 3L && all(vapply(M$terms, function(t) is.null(t$Q), TRUE))
+quadrature_possible <- function(M) length(M$factors) == 1L && M$factors[[1L]]$K <= 3L && all(vapply(M$terms, function(t) is.null(t$Q) && !has_members(t), TRUE))
 # Draws from N(0, Q^{-1}), one for each level. With Q = P'LL'P, these are P'L^{-T}z for standard normal z.
 draw_inverse <- function(Q) { C <- Matrix::Cholesky(Matrix::forceSymmetric(Q), LDL = FALSE); as.numeric(Matrix::solve(C, Matrix::solve(C, stats::rnorm(nrow(Q)), system = "Lt"), system = "Pt")) }
 
@@ -378,7 +385,8 @@ engine_data <- function(resp, offset, X, Xdisp, Xzi, terms, family, prior, corre
     ukeys <- unique(keys)
     factors <- lapply(ukeys, function(k) {
         idx <- which(keys == k); idx <- idx[order(vapply(terms[idx], is_position, TRUE))] # position terms last
-        list(terms = idx, lev = as.integer(terms[[idx[1L]]]$f), m = nlevels(terms[[idx[1L]]]$f), K = sum(vapply(terms[idx], term_rank, 1L)))
+        t <- terms[[idx[1L]]]; s <- if (has_members(t)) membership_slots(t$W)
+        c(list(terms = idx, lev = if (is.null(s)) as.integer(t$f) else s$lev + 1L, m = nlevels(t$f), K = sum(vapply(terms[idx], term_rank, 1L))), if (!is.null(s)) list(member = s$member, W = t$W))
     })
     ord <- integer()
     if (length(factors)) {
@@ -386,13 +394,17 @@ engine_data <- function(resp, offset, X, Xdisp, Xzi, terms, family, prior, corre
         m <- vapply(factors, `[[`, 1L, "m"); K <- vapply(factors, `[[`, 1L, "K")
         cost <- m * K^3 + (sum(m * K) - m * K)^3 + 5 * n * (sum(K) - K)^2
         ord <- if (nested) order(-m) else c(which.min(cost), setdiff(order(-m * K), which.min(cost))) # with survey weights, from the innermost factor to the outermost
+        # Rows with several levels of a factor: this factor cannot be eliminated first. The largest other factor is, if it is at least as large. Otherwise
+        # the engine adds a first factor without coefficients in the model; see `hidden` in engine.h.
+        several <- vapply(factors, function(f) !is.null(f$member), TRUE)
+        if (any(several)) { large <- which(!several & m * K >= sum((m * K)[several])); first <- if (length(large)) large[which.max((m * K)[large])] else which(several)[1L]; ord <- c(first, setdiff(order(-m * K), first)) }
         factors <- factors[ord]
-        sorted <- !is.unsorted(factors[[1L]]$lev)
+        sorted <- !several[ord[1L]] && !is.unsorted(factors[[1L]]$lev)
         # the crossproducts of a Gaussian model do not depend on the order of the rows; see sort_model()
-        later <- !sorted && name == "gaussian" && family$link == "identity" && is.null(correlation) && !length(parts) && ncol(od$X) <= 1L && !any(vapply(terms, is_position, TRUE))
-        sorted <- sorted || later; perm <- if (sorted) seq_len(n) else order(factors[[1L]]$lev)
+        later <- !sorted && name == "gaussian" && family$link == "identity" && is.null(correlation) && !length(parts) && ncol(od$X) <= 1L && !any(vapply(terms, is_position, TRUE)) && !any(several)
+        sorted <- sorted || later; perm <- if (sorted) seq_len(n) else order(factors[[1L]]$lev[seq_len(n)])
         # with an inverse covariance matrix, the rows with the same levels of all factors are adjacent; see `Q` in engine.h
-        if (any(vapply(terms, function(t) !is.null(t$Q), TRUE))) { perm <- do.call(order, lapply(factors, `[[`, "lev")); sorted <- !is.unsorted(perm); later <- FALSE }
+        if (several[ord[1L]] || any(vapply(terms, function(t) !is.null(t$Q), TRUE))) { perm <- do.call(order, unname(as.data.frame(do.call(cbind, lapply(factors, `[[`, "lev"))))); sorted <- !is.unsorted(perm); later <- FALSE }
     } else { perm <- seq_len(n); sorted <- TRUE; later <- FALSE }
     # correlated residuals also need the rows of a group together, in the order of their positions
     rescor <- if (is.null(correlation)) NULL else correlation(if (length(factors)) factors[[1L]]$lev else rep(1L, n))
@@ -406,7 +418,7 @@ engine_data <- function(resp, offset, X, Xdisp, Xzi, terms, family, prior, corre
             Zs[[length(Zs) + 1L]] <- rows(if (t$known || is_position(t)) raw_design(t) else if (t$k == 1L && t$A[1L] == 1) t$Z else t$Z %*% t$A)
             tpos[[i]] <<- c(f, col); zpos[i] <<- zcol; col <- col + term_rank(t); zcol <- zcol + t$k; part <- c(part, rep(match(term_part(t), parts, 0L), t$k))
         }
-        c(list(m = factors[[f]]$m, K = as.integer(factors[[f]]$K), Z = unname(do.call(cbind, Zs)), lev = rows(factors[[f]]$lev) - 1L, part = part), if (!is.null(Q <- terms[[factors[[f]]$terms[1L]]]$Q)) list(Q = unname(Q)))
+        c(list(m = factors[[f]]$m, K = as.integer(factors[[f]]$K), Z = unname(do.call(cbind, Zs)), lev = rows(factors[[f]]$lev) - 1L, part = part), if (!is.null(Q <- terms[[factors[[f]]$terms[1L]]]$Q)) list(Q = unname(Q)), if (!is.null(factors[[f]]$member)) list(member = rows(factors[[f]]$member)))
     })
     zi <- !is.null(oz)
     disp <- isTRUE(tab$disp)
@@ -533,7 +545,7 @@ start_values <- function(resp, offset, E, family, gram = NULL, zeros = FALSE) {
         # Large data: use every row of a subset of the levels of the first factor.
         # Starting values affect the number of iterations, not the solution.
         f <- if (length(E$factors)) E$factors[[1L]] else NULL
-        use <- if (!is.null(f) && f$m > 200L) f$lev %% ceiling(f$m / max(100, as.numeric(f$m) * limit / n)) == 0L else rep_len(c(TRUE, rep(FALSE, ceiling(n / limit) - 1L)), n)
+        use <- if (!is.null(f) && f$m > 200L && is.null(f$member)) f$lev %% ceiling(f$m / max(100, as.numeric(f$m) * limit / n)) == 0L else rep_len(c(TRUE, rep(FALSE, ceiling(n / limit) - 1L)), n)
         # With large groups, a subset of the levels can still have too many rows. Every k-th of them is kept,
         # so that the subset is never subsampled again.
         kept <- sum(use); if (kept > 2L * limit) use[use] <- rep_len(c(TRUE, rep(FALSE, ceiling(kept / limit) - 1L)), kept)
@@ -541,7 +553,7 @@ start_values <- function(resp, offset, E, family, gram = NULL, zeros = FALSE) {
         if (qr(Xs)$rank == ncol(Xs) && sum(use) > 10L * ncol(Xs)) {
             r <- resp; for (v in c("y", "size", "wt")) r[[v]] <- resp[[v]][use]
             G <- E; G$ox$X <- Xs; G$od$X <- E$od$X[use, , drop = FALSE]; if (!is.null(E$oz)) G$oz$X <- E$oz$X[use, , drop = FALSE]
-            G$factors <- lapply(E$factors, function(g) { g$lev <- g$lev[use]; g })
+            G$factors <- lapply(E$factors, function(g) { if (is.null(g$member)) g$lev <- g$lev[use] else g$W <- g$W[use, , drop = FALSE]; g })
             s <- start_values(r, offset[use], G, family, zeros = zeros)
             na <- length(s$aux); if (na) { i <- length(s$prec) - na + seq_len(na); s$prec[i] <- s$prec[i] * sum(use) / n } # curvature grows with the rows
             return(s)
@@ -625,7 +637,8 @@ start_values <- function(resp, offset, E, family, gram = NULL, zeros = FALSE) {
         s <- ev$deriv[, 1L]; w <- pmax(ev$deriv[, 2L], 0); ok <- is.finite(s) & is.finite(w); s[!ok] <- 0; w[!ok] <- 0
         unit <- 1 / sqrt(max(stats::median(w[w > 0]), 1e-12 / unit_of(family, y)^2))
         for (f in seq_along(E$factors)) {
-            U <- as.numeric(rowsum(s, E$factors[[f]]$lev)); I <- as.numeric(rowsum(w, E$factors[[f]]$lev))
+            if (is.null(W <- E$factors[[f]]$W)) { U <- as.numeric(rowsum(s, E$factors[[f]]$lev)); I <- as.numeric(rowsum(w, E$factors[[f]]$lev)) }
+            else { U <- as.numeric(Matrix::crossprod(W, s)); I <- as.numeric(Matrix::crossprod(W^2, w)) }
             v <- sum(U^2 - I) / sum(I^2)
             sds[f] <- if (is.finite(v) && v > 0) min(max(sqrt(v), 0.1 * unit), 3 * unit) else 0.2 * unit
         }

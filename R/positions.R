@@ -89,7 +89,7 @@ flat_ranges <- function(M, H, offset) {
     k <- unlist(lapply(which(vapply(M$terms, is_position, TRUE)), function(i) offset + M$tstart[i] + 2L)); if (length(k)) k[!is.finite(diag(H)[k]) | abs(diag(H)[k]) < 1e-4] else integer()
 }
 # Rows of the result of ranef() that belong to the observations.
-term_index <- function(t) if (t$known || is_position(t)) t$index else as.integer(t$f)
+term_index <- function(t) if (t$known || is_position(t)) t$index else if (has_members(t)) members_at(t$W) else as.integer(t$f)
 
 # Correlations between two sets of (scaled) positions.
 position_cor <- function(t, A, B, par, jitter = FALSE) {

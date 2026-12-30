@@ -169,16 +169,16 @@ engine_correction_cpp <- function(ptr, psi, eps) {
     .Call(`_turboglmm_engine_correction_cpp`, ptr, psi, eps)
 }
 
-engine_newrow_cpp <- function(ptr, Z, lev, slopes = TRUE) {
-    .Call(`_turboglmm_engine_newrow_cpp`, ptr, Z, lev, slopes)
+engine_newrow_cpp <- function(ptr, Z, lev, own, slopes = TRUE) {
+    .Call(`_turboglmm_engine_newrow_cpp`, ptr, Z, lev, own, slopes)
 }
 
 engine_mean_slopes_cpp <- function(ptr, psi, node, lweight) {
     .Call(`_turboglmm_engine_mean_slopes_cpp`, ptr, psi, node, lweight)
 }
 
-row_variance_cpp <- function(ptr, Z, lev, X, V, rest, G) {
-    .Call(`_turboglmm_row_variance_cpp`, ptr, Z, lev, X, V, rest, G)
+row_variance_cpp <- function(ptr, Z, lev, own, X, V, rest, G) {
+    .Call(`_turboglmm_row_variance_cpp`, ptr, Z, lev, own, X, V, rest, G)
 }
 
 whitening_cpp <- function(V) {

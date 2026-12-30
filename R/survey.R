@@ -115,6 +115,7 @@ check_survey_model <- function(M) {
     if (any(vapply(M$terms, is_smooth, TRUE))) no("smooth terms are not available")
     if (!length(M$terms)) stop("the formula has no random effects; use survey::svyglm()", call. = FALSE)
     if (any(vapply(M$terms, term_part, "") != "cond")) no("random effects in 'ziformula' or 'dispformula' are not available")
+    if (any(vapply(M$terms, has_members, TRUE))) no("mm() is not available")
     if (any(vapply(M$terms, function(t) dependent_levels(t) || is_position(t) || is_reduced(t), TRUE))) no("rr() and processes in time or space are not available")
 }
 

@@ -72,6 +72,7 @@ struct Factor {
     std::vector<int> optr, obs;  // rows by level (factors 1, ...)
     Mat Lambda;                  // Kz x K, the identity in the columns after Kc
     std::vector<int> lo, hi;     // rows of the nonzero elements of each column of Lambda
+    int owner = -1;              // factor that has the coefficients of this one, or -1 if it has its own; see struct Problem
     SpMat Q;                     // inverse covariance matrix of u between the levels, or empty for the identity; K = 1. See below
 };
 
@@ -89,6 +90,11 @@ struct Factor {
 // H has the nonzero pattern of Q and of the rows of the data. Factor 0 has a block diagonal H and cannot have such
 // a matrix. The model therefore receives a first factor without coefficients in the model (`hidden`), with one level for each combination
 // of the levels of the other factors. Its rows of T are zero, so that u = 0 and its part of H is the identity.
+//
+// Multiple membership. If a row belongs to the levels l_1, ..., l_r with weights a_1, ..., a_r, its predictor contains
+// sum_s a_s z'b_{l_s}. This is the model with r factors that have the levels l_s, the designs a_s z, and the same coefficients.
+// The first of these factors has the coefficients, and `owner` of the others, which follow it, is its index. A row with fewer levels repeats
+// one of them with weight zero. Levels of such a factor occur together in a row, so that it cannot be factor 0.
 struct Problem {
     Index n = 0; int p = 0;      // rows of the designs of eta and the random effects
     Index nobs = 0;              // observations; n = nobs * nrow
@@ -302,6 +308,9 @@ public:
     Vec last_step_u, last_grad_u, last_step_b, last_grad_b;
 
     int threads() const { return P.nthread; }
+    bool shares(int f) const { return P.fac[f].owner >= 0; } // does the factor use the coefficients of another one?
+    int group_end(int f) const { int e = f + 1; while (e < F && P.fac[e].owner == f) ++e; return e; } // after the factors that share the coefficients of f
+    std::vector<int> own;            // index of each factor of the R object
 #include "iterative.h"
 #include "gram.h"
 #include "rescor.h"
@@ -319,14 +328,15 @@ public:
             for (int j = 0; j < m0; ++j) ptr0[j + 1] += ptr0[j];
         }
         q2 = 0;
-        for (int f = 1; f < F; ++f) { P.fac[f].off = q2; q2 += Index(P.fac[f].m) * P.fac[f].K; }
+        for (int f = 1; f < F; ++f) { if (shares(f)) { P.fac[f].off = P.fac[P.fac[f].owner].off; continue; } P.fac[f].off = q2; q2 += Index(P.fac[f].m) * P.fac[f].K; }
         q = q0 + q2;
         for (auto& f : P.fac) { f.T.resize(n * f.K); f.Lambda = Mat::Zero(f.Kz, f.K); f.lo.assign(f.K, 0); f.hi.assign(f.K, 0); }
         for (const auto& t : P.terms) if (t.type != POSITION) for (int c = 0; c < t.rank(); ++c) { Factor& f = P.fac[t.factor]; f.lo[t.col + c] = t.zcol + c; f.hi[t.col + c] = t.zcol + t.k; }
+        for (int f = 0; f < F; ++f) if (shares(f)) { P.fac[f].lo = P.fac[P.fac[f].owner].lo; P.fac[f].hi = P.fac[P.fac[f].owner].hi; }
         cfac.resize(q2);
         for (int f = 1; f < F; ++f) {
             Factor& g = P.fac[f];
-            for (Index c = 0; c < Index(g.m) * g.K; ++c) cfac[g.off + c] = f;
+            if (!shares(f)) for (Index c = 0; c < Index(g.m) * g.K; ++c) cfac[g.off + c] = f;
             g.pos.resize(n);
             g.optr.assign(g.m + 1, 0); g.obs.resize(n);
             for (Index i = 0; i < n; ++i) g.optr[g.lev[i] + 1]++;
@@ -341,14 +351,15 @@ public:
             for (int j = 0; j < m0; ++j) {
                 const Index start = rrow.size();
                 for (int f = 1; f < F; ++f) {
-                    Factor& g = P.fac[f];
+                    if (shares(f)) continue;
+                    Factor& g = P.fac[f]; const int end = group_end(f);
                     where.clear();
-                    for (int i = ptr0[j]; i < ptr0[j + 1]; ++i) where.push_back(g.lev[i]);
+                    for (int h = f; h < end; ++h) for (int i = ptr0[j]; i < ptr0[j + 1]; ++i) where.push_back(P.fac[h].lev[i]);
                     std::sort(where.begin(), where.end());
                     where.erase(std::unique(where.begin(), where.end()), where.end());
                     const Index base = rrow.size() - start;
-                    for (int i = ptr0[j]; i < ptr0[j + 1]; ++i)
-                        g.pos[i] = static_cast<int>(base + g.K * (std::lower_bound(where.begin(), where.end(), g.lev[i]) - where.begin()));
+                    for (int h = f; h < end; ++h) for (int i = ptr0[j]; i < ptr0[j + 1]; ++i)
+                        P.fac[h].pos[i] = static_cast<int>(base + g.K * (std::lower_bound(where.begin(), where.end(), P.fac[h].lev[i]) - where.begin()));
                     for (int l : where) for (int a = 0; a < g.K; ++a) rrow.push_back(static_cast<int>(g.off + Index(l) * g.K + a));
                 }
                 rptr[j + 1] = rrow.size();
@@ -676,18 +687,22 @@ public:
         const int f = cfac[c]; const Factor& g = P.fac[f];
         const Index rel = c - g.off, l = rel / g.K; const int a = static_cast<int>(rel % g.K);
         if (g.Q.size()) { for (SpMat::InnerIterator it(g.Q, rel); it; ++it) if (it.row() >= rel) col[g.off + it.row()] += it.value(); } else col[c] += 1;
-        for (int k = g.optr[l]; k < g.optr[l + 1]; ++k) {
-            const int i = g.obs[k];
-            const double* t = g.T.data() + Index(i) * g.K;
-            const double x = wt[i] * t[a];
-            double* o = col + g.off + l * g.K;
-            for (int r = a; r < g.K; ++r) o[r] += x * t[r];
-            for (int f2 = f + 1; f2 < F; ++f2) {
+        const int end = group_end(f);
+        for (int f1 = f; f1 < end; ++f1) { const Factor& g1 = P.fac[f1]; for (int k = g1.optr[l]; k < g1.optr[l + 1]; ++k) {
+            const int i = g1.obs[k];
+            const double x = wt[i] * g1.T[Index(i) * g1.K + a];
+            if (x == 0) continue;
+            for (int f2 = f; f2 < end; ++f2) { // levels of the same factor
+                const Factor& h = P.fac[f2]; const Index l2 = h.lev[i]; if (l2 < l) continue;
+                const double* t2 = h.T.data() + Index(i) * h.K; double* o = col + h.off + l2 * h.K;
+                for (int r = l2 == l ? a : 0; r < h.K; ++r) o[r] += x * t2[r];
+            }
+            for (int f2 = end; f2 < F; ++f2) {
                 const Factor& h = P.fac[f2]; const double* t2 = h.T.data() + Index(i) * h.K;
                 double* o2 = col + h.off + Index(h.lev[i]) * h.K;
                 for (int r = 0; r < h.K; ++r) o2[r] += x * t2[r];
             }
-        }
+        } }
         for (Index k = cptr[c]; k < cptr[c + 1]; ++k) {
             const int j = cj[k]; const Index pos = cpos[k], rj = rptr[j + 1] - rptr[j];
             const int* rr = rrow.data() + rptr[j];
@@ -920,6 +935,7 @@ public:
             if (!t.build(th + t.start, L) || !L.allFinite()) return false;
             P.fac[t.factor].Lambda.block(t.zcol, t.col, t.k, t.rank()) = L;
         }
+        for (auto& g : P.fac) if (g.owner >= 0) g.Lambda = P.fac[g.owner].Lambda;
         if (pt.size() && !position_parameters(th)) return false;
         o += P.ntheta;
         if (rc.on && !whiten(th + rc.start, nd() ? Vec(P.Ad * psi.segment(o, nd())) : Vec(Vec::Zero(P.n)))) return false;
@@ -965,7 +981,7 @@ public:
     // which is zero up to max_sd, gives such a fit a well defined end.
     double wall() const {
         double x = 0;
-        if (P.fs.multi) for (int f = 0; f < F; ++f) for (int c = 0; c < P.fac[f].Kzc; ++c) if (P.part[f][c] > 0) { const double e = P.fac[f].Lambda.row(c).norm() - P.max_sd; if (e > 0) x += e * e; }
+        if (P.fs.multi) for (int f = 0; f < F; ++f) for (int c = 0; !shares(f) && c < P.fac[f].Kzc; ++c) if (P.part[f][c] > 0) { const double e = P.fac[f].Lambda.row(c).norm() - P.max_sd; if (e > 0) x += e * e; }
         if (P.fs.multi) for (const auto& q : pt) if (P.part[q.factor][q.zcol] > 0) { const double e = std::fabs(q.sd) - P.max_sd; if (e > 0) x += e * e; }
         for (const auto& q : pt) x += range_wall(q);
         return x;
@@ -1342,7 +1358,7 @@ public:
         const int o0 = nbeta_outer();
         if (P.extra_rows > 0) val += 0.5 * P.extra_rows * a[0][0];
         val += wall();
-        if (P.cov_shape > 0) for (int f = 0; f < F; ++f) val -= P.cov_shape * P.fac[f].Lambda.diagonal().array().abs().log().sum();
+        if (P.cov_shape > 0) for (int f = 0; f < F; ++f) if (!shares(f)) val -= P.cov_shape * P.fac[f].Lambda.diagonal().array().abs().log().sum();
         if (P.cov_shape > 0) for (const auto& q : pt) val -= P.cov_shape * std::log(std::fabs(q.sd));
         if (grad) { grad->setZero(npar()); val += gradient(psi, *grad, o0); }
         return val;
@@ -1469,6 +1485,8 @@ public:
                 o += K; G += Kr * Kc;
             }
         }
+        std::vector<Index> at(F + 1, 0); for (int f = 0; f < F; ++f) at[f + 1] = at[f] + Index(P.fac[f].Kzc) * P.fac[f].Kc;
+        for (int f = 0; f < F; ++f) if (shares(f)) out.middleRows(at[P.fac[f].owner], at[f + 1] - at[f]) += out.middleRows(at[f], at[f + 1] - at[f]).eval();
         return out;
     }
 
@@ -1483,7 +1501,9 @@ public:
         const double* G = Gsum.data();
         std::vector<Mat> Gf(F);
         for (int f = 0; f < F; ++f) {
-            const int Kc = P.fac[f].Kc, Kr = P.fac[f].Kzc; if (!Kc) continue; Gf[f] = Eigen::Map<const Mat>(G, Kr, Kc); G += Kr * Kc;
+            const int Kc = P.fac[f].Kc, Kr = P.fac[f].Kzc; if (!Kc) continue;
+            if (shares(f)) Gf[P.fac[f].owner] += Eigen::Map<const Mat>(G, Kr, Kc); else Gf[f] = Eigen::Map<const Mat>(G, Kr, Kc);
+            G += Kr * Kc; if (shares(f)) continue;
             if (P.cov_shape > 0) for (int a = 0; a < Kc; ++a) Gf[f](a, a) -= P.cov_shape / P.fac[f].Lambda(a, a);
             if (P.fs.multi) for (int c = 0; c < Kr; ++c) if (P.part[f][c] > 0) { const double r = P.fac[f].Lambda.row(c).norm(); if (r > P.max_sd) Gf[f].row(c) += 2 * (r - P.max_sd) / r * P.fac[f].Lambda.row(c).head(Kc); }
         }

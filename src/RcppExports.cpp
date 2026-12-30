@@ -591,16 +591,17 @@ BEGIN_RCPP
 END_RCPP
 }
 // engine_newrow_cpp
-List engine_newrow_cpp(SEXP ptr, List Z, List lev, bool slopes);
-RcppExport SEXP _turboglmm_engine_newrow_cpp(SEXP ptrSEXP, SEXP ZSEXP, SEXP levSEXP, SEXP slopesSEXP) {
+List engine_newrow_cpp(SEXP ptr, List Z, List lev, std::vector<int> own, bool slopes);
+RcppExport SEXP _turboglmm_engine_newrow_cpp(SEXP ptrSEXP, SEXP ZSEXP, SEXP levSEXP, SEXP ownSEXP, SEXP slopesSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
     Rcpp::traits::input_parameter< SEXP >::type ptr(ptrSEXP);
     Rcpp::traits::input_parameter< List >::type Z(ZSEXP);
     Rcpp::traits::input_parameter< List >::type lev(levSEXP);
+    Rcpp::traits::input_parameter< std::vector<int> >::type own(ownSEXP);
     Rcpp::traits::input_parameter< bool >::type slopes(slopesSEXP);
-    rcpp_result_gen = Rcpp::wrap(engine_newrow_cpp(ptr, Z, lev, slopes));
+    rcpp_result_gen = Rcpp::wrap(engine_newrow_cpp(ptr, Z, lev, own, slopes));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -619,19 +620,20 @@ BEGIN_RCPP
 END_RCPP
 }
 // row_variance_cpp
-Vec row_variance_cpp(SEXP ptr, List Z, List lev, SEXP X, Mat V, Mat rest, Mat G);
-RcppExport SEXP _turboglmm_row_variance_cpp(SEXP ptrSEXP, SEXP ZSEXP, SEXP levSEXP, SEXP XSEXP, SEXP VSEXP, SEXP restSEXP, SEXP GSEXP) {
+Vec row_variance_cpp(SEXP ptr, List Z, List lev, std::vector<int> own, SEXP X, Mat V, Mat rest, Mat G);
+RcppExport SEXP _turboglmm_row_variance_cpp(SEXP ptrSEXP, SEXP ZSEXP, SEXP levSEXP, SEXP ownSEXP, SEXP XSEXP, SEXP VSEXP, SEXP restSEXP, SEXP GSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
     Rcpp::traits::input_parameter< SEXP >::type ptr(ptrSEXP);
     Rcpp::traits::input_parameter< List >::type Z(ZSEXP);
     Rcpp::traits::input_parameter< List >::type lev(levSEXP);
+    Rcpp::traits::input_parameter< std::vector<int> >::type own(ownSEXP);
     Rcpp::traits::input_parameter< SEXP >::type X(XSEXP);
     Rcpp::traits::input_parameter< Mat >::type V(VSEXP);
     Rcpp::traits::input_parameter< Mat >::type rest(restSEXP);
     Rcpp::traits::input_parameter< Mat >::type G(GSEXP);
-    rcpp_result_gen = Rcpp::wrap(row_variance_cpp(ptr, Z, lev, X, V, rest, G));
+    rcpp_result_gen = Rcpp::wrap(row_variance_cpp(ptr, Z, lev, own, X, V, rest, G));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -815,9 +817,9 @@ static const R_CallMethodDef CallEntries[] = {
     {"_turboglmm_engine_color_cpp", (DL_FUNC) &_turboglmm_engine_color_cpp, 3},
     {"_turboglmm_rescor_values_cpp", (DL_FUNC) &_turboglmm_rescor_values_cpp, 3},
     {"_turboglmm_engine_correction_cpp", (DL_FUNC) &_turboglmm_engine_correction_cpp, 3},
-    {"_turboglmm_engine_newrow_cpp", (DL_FUNC) &_turboglmm_engine_newrow_cpp, 4},
+    {"_turboglmm_engine_newrow_cpp", (DL_FUNC) &_turboglmm_engine_newrow_cpp, 5},
     {"_turboglmm_engine_mean_slopes_cpp", (DL_FUNC) &_turboglmm_engine_mean_slopes_cpp, 4},
-    {"_turboglmm_row_variance_cpp", (DL_FUNC) &_turboglmm_row_variance_cpp, 7},
+    {"_turboglmm_row_variance_cpp", (DL_FUNC) &_turboglmm_row_variance_cpp, 8},
     {"_turboglmm_whitening_cpp", (DL_FUNC) &_turboglmm_whitening_cpp, 1},
     {"_turboglmm_row_quad_cpp", (DL_FUNC) &_turboglmm_row_quad_cpp, 2},
     {"_turboglmm_family_eval_cpp", (DL_FUNC) &_turboglmm_family_eval_cpp, 9},

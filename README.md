@@ -157,6 +157,7 @@ The outcome determines the `family`, and the remaining structure of the model is
 | Random intercepts and slopes | `(1 + time \| patient)` |
 | Nested groups | `(1 \| school/class)` |
 | Crossed groups | `(1 \| student) + (1 \| item)` |
+| Observations that belong to several groups, such as students who changed schools | `(1 \| mm(school1, school2))` |
 | Several coefficients with a structured covariance matrix | `diag()`, `cs()`, `ar1()`, `toep()`, as in `cs(0 + treatment \| clinic)` |
 | Process at irregular times | `exp(time \| patient)` |
 | Spatial process | `mat(x + y \| 1)` |
@@ -177,7 +178,7 @@ The outcome determines the `family`, and the remaining structure of the model is
 
 Most of these parts can be combined, but some outcomes have fewer options:
 
-* Cox models have random intercepts and slopes for nested and crossed groups, and `cov`. Smooth terms, structured or reduced-rank covariance matrices, and `cov_inverse` are not available for them.
+* Cox models have random intercepts and slopes for nested and crossed groups, and `cov`. Smooth terms, structured or reduced-rank covariance matrices, `cov_inverse`, and `mm()` are not available for them.
 * Ordinal models can include smooth terms and all types of random effects, but not zero inflation or a dispersion model.
 * Zero inflation is available for counts, binary outcomes, and proportions, and for Gamma and lognormal models. A dispersion model requires a distribution with a dispersion parameter.
 

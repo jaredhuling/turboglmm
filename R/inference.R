@@ -398,7 +398,7 @@ check_fit <- function(object) {
         else if (length(R) == 1L && s$type %in% c("ar1", "cs") && abs(R) > 0.999) add("residual correlation", "note", sprintf("The correlation %s is %.4f, so the residuals of a group are nearly constant or alternate in sign, and their variance is estimated imprecisely.", s$label, R))
         else add("residual correlation", "ok", sprintf("The correlation matrix %s has full rank.", s$label))
     }
-    few <- object$groups[object$groups < 5L & !vapply(engine_of(object)$model$terms, function(t) dependent_levels(t) || is_position(t), TRUE)[!object$smooth]]
+    few <- object$groups[object$groups < 5L & !vapply(engine_of(object)$model$terms, function(t) dependent_levels(t) && !has_members(t) || is_position(t), TRUE)[!object$smooth]]
     if (length(few)) add("number of levels", "note", sprintf("%s has only %d levels, so its variance is estimated imprecisely; a fixed effect may be preferable.", names(few), few))
     if (is_binomial(name) || name == "cumulative" || is_count(name)) {
         if (separation(object)) add("separation", "problem", "Some coefficients are very large with very large standard errors, and the maximum likelihood estimate is infinite: a covariate (nearly) perfectly predicts a categorical response, or every count is zero for some values of the covariates. Use prior = turboglmm_prior(soft = TRUE) for binary and binomial responses, or turboglmm_prior(beta_sd = 2.5), for finite estimates, or profile likelihood intervals.")

@@ -79,7 +79,7 @@ get_df.turboglmm <- function(x, type = "residual", ...) {
 #' @exportS3Method insight::get_variance
 get_variance.turboglmm <- function(x, component = "all", verbose = TRUE, ...) {
     M <- engine_of(x)$model; if (!any(!x$smooth & x$component == "cond")) { if (isTRUE(verbose)) warning("the model has no random effects", call. = FALSE); return(NULL) }
-    random <- function(o) { m <- engine_of(o)$model; sum(vapply(which(!o$smooth & o$component == "cond"), function(i) { t <- m$terms[[i]]; S <- o$Sigma[[i]]; if (t$known) S[1L] * mean(rowSums(t$extra^2)[t$index]) else if (!is.null(t$Q)) S[1L] * mean(prior_variance(o, i)[as.integer(t$f)]) else mean(rowSums((t$Z %*% S) * t$Z)) }, 0)) }
+    random <- function(o) { m <- engine_of(o)$model; sum(vapply(which(!o$smooth & o$component == "cond"), function(i) { t <- m$terms[[i]]; S <- o$Sigma[[i]]; if (t$known) S[1L] * mean(rowSums(t$extra^2)[t$index]) else if (!is.null(t$Q)) S[1L] * mean(prior_variance(o, i)[as.integer(t$f)]) else if (has_members(t)) { Z <- scaled_design(t$Z, t$W); mean(rowSums((Z %*% S) * Z)) } else mean(rowSums((t$Z %*% S) * t$Z)) }, 0)) }
     ok <- names(x$coefficients)[!is.na(x$coefficients)]; fixed <- as.numeric(M$fx$X[, ok, drop = FALSE] %*% x$coefficients[ok])
     for (i in which(x$smooth)) fixed <- fixed + as.numeric(M$terms[[i]]$Z %*% x$ranef[[i]][1L, ])
     fam <- x$family$family; link <- x$family$link; phi <- if (length(k <- known_phi(x))) sigma.turboglmm(x) else if (length(x$aux$disp) == 1L && !any(x$component == "disp")) exp(x$aux$disp[[1L]]) else NA

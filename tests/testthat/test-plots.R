@@ -20,6 +20,9 @@ test_that("curves of groups allow transformed covariates, missing values, offset
     o <- turboglmm(count ~ time + offset(log(dose)) + (1 | id), pd, poisson); p <- plot_groups(o, "time", groups = "4", n = 2); nd <- pd[c(25, 25), ]; nd$time <- c(0, 7); nd$dose <- mean(pd$dose[25:32]); expect_equal(layer(drawn(p), "GeomLine")[[2]]$y, unname(predict(o, nd)))
     z <- turboglmm(y ~ time + (1 | arm / id), pd); drawn(plot_groups(z, "time", factor = "arm")); drawn(plot_groups(z, "time", factor = "id:arm", groups = 3)); expect_error(plot_groups(z, "time", factor = "clinic"), "arm")
     v <- with(pd, turboglmm(y ~ time + (1 | id))); drawn(plot_groups(v, "time", groups = 2)) # no argument 'data'
+    pd$site <- rep(c(101, 205, 205, 330), 30); s <- turboglmm(y ~ time + (1 | id) + (1 | site), pd); p <- drawn(plot_groups(s, "time", factor = "id", groups = "1", n = 3)) # the most frequent site of the group, not a mean of the numbers
+    expect_equal(layer(p, "GeomLine")[[2]]$y, unname(predict(s, data.frame(time = c(0, 3.5, 7), id = "1", site = 205))), tolerance = 1e-10)
+    pd$other <- rep(c(101, 330, 205, 205), 30); w <- turboglmm(y ~ time + (1 | mm(site, other)) + (1 | id), pd); expect_equal(ggplot2::ggplot_build(drawn(plot_groups(w, "time", groups = "2")))$layout$layout$PANEL, factor(1)); expect_error(plot_groups(w, "time", factor = "mm(site, other)"), "several levels")
 })
 test_that("requests that cannot be plotted are explained", {
     f <- turboglmm(y ~ time + arm + (1 | id), pd); expect_error(plot_groups(f), "name of a covariate"); expect_error(plot_groups(f, "dose"), "not a variable"); expect_error(plot_groups(f, "arm"), "not numeric")

@@ -150,6 +150,29 @@ Every level in the data must be a row name of the matrix. Only random intercepts
 and Cox models are not available with \code{cov_inverse}.
 }
 
+\section{Rows with several levels}{
+
+A row can belong to several levels of a grouping factor, such as a student who attended two schools or a patient who was treated by several nurses.
+These models are known as multiple membership models. The term \code{(1 | mm(school1, school2))} adds the weighted sum \eqn{w_1 b_{school1} + w_2 b_{school2}}{w1 b[school1] + w2 b[school2]}
+to the linear predictor. Both variables refer to the same schools, so that each school has one random effect, and one variance is estimated. Random slopes are
+specified as in \code{(1 + x | mm(school1, school2))}.
+
+The levels of a row have equal weights that add up to one by default. The argument \code{weights} accepts other values, for example the time spent in each
+school, as in \code{mm(school1, school2, weights = cbind(time1, time2))}. They are used without a change, and a message is given if they do not add up to one. Missing values of a grouping
+variable mean that the row has fewer levels, as for a student who stayed in one school. Rows without any known level are treated as rows with missing values.
+
+If the number of levels differs much between rows, the weights can be given as a matrix with one row for each observation and one column for each level, as in \code{(1 | mm(W))}. The matrix can be a sparse
+matrix of the package Matrix, and its column names are the names of the levels. The weights can be negative, for example 1 for the home team and -1 for the visiting team in a model for the difference
+of their scores. A row of zeros has a random effect of zero.
+
+For independent random intercepts with variance \eqn{\sigma^2}{sigma^2}, the weighted sum has the variance \eqn{\sigma^2 (w_1^2 + w_2^2)}{sigma^2 (w1^2 + w2^2)}. With equal weights, this is half of
+the variance for a student with one school. The reported variance is that of a single level.
+
+The likelihood is the Laplace approximation, or exact for Gaussian models, since the random effects of the levels are not independent given the data. The iterative solver, known covariance
+matrices, \code{rr()}, processes in time and space, \code{correlation}, Cox models, and \code{\link[=svyglmm]{svyglmm()}} are not available with \code{mm()}. The function \code{\link[=cluster_robust]{cluster_robust()}} needs clusters that contain all rows
+of each level, such as districts if students change schools only within a district.
+}
+
 \section{Standardization and convergence}{
 
 Covariates are centered, scaled, and orthogonalized before fitting, so that
@@ -409,6 +432,21 @@ animals <- data.frame(animal = rep(k, 3), age = rep(1:3, each = length(k)))
 genetic <- as.numeric(Matrix::solve(D, rnorm(K) * sqrt(ifelse(is.na(sire), 1, 0.5))))
 animals$weight <- 10 + 2 * animals$age + genetic[animals$animal] + rnorm(nrow(animals))
 turboglmm(weight ~ age + (1 | animal), data = animals, cov_inverse = list(animal = Q))
+
+# students who attended one or two of 25 schools, with the share of time in each
+set.seed(4)
+effect <- rnorm(25)
+students <- data.frame(first = rep(1:25, 12), second = NA, share = 1, hours = rexp(300))
+moved <- 1:90
+students$second[moved] <- sample(25, 90, replace = TRUE)
+students$share[moved] <- runif(90)
+mean_effect <- students$share * effect[students$first]
+added <- (1 - students$share[moved]) * effect[students$second[moved]]
+mean_effect[moved] <- mean_effect[moved] + added
+students$score <- 2 + 0.3 * students$hours + mean_effect + rnorm(300)
+students$rest <- 1 - students$share
+turboglmm(score ~ hours + (1 | mm(first, second, weights = cbind(share, rest))),
+          data = students)
 
 # a Cox model for the time to a tumor in rats, with a random effect for each litter
 if (requireNamespace("survival", quietly = TRUE)) {

@@ -39,7 +39,8 @@ or that has a random slope for that factor, receives the number of levels minus 
 coefficients. In simulations of binary and Poisson models with a treatment assigned to whole groups,
 normal tests at the 5\% level rejected a true null hypothesis in 7 to 15\% of samples with 8 groups, and
 between-within tests in 2 to 9\%. With 60 groups the two were similar. In crossed designs with 8 or 12 levels, the
-corresponding percentages were 10 to 13\% and 5 to 7\%.
+corresponding percentages were 10 to 13\% and 5 to 7\%. For terms with \code{mm()}, the same rule applies to a covariate that is the weighted sum of
+values of the levels, such as the mean size of the schools that a student attended.
 
 The method of Kenward and Roger (1997) is available for Gaussian models fitted by restricted maximum likelihood. In addition to the degrees of
 freedom, it increases the standard errors, which otherwise neglect that the variances and correlations are estimated, and it scales F statistics with several numerator

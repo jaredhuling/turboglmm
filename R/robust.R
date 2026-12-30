@@ -72,7 +72,8 @@ cluster_ids <- function(object, cluster, independent = TRUE) {
         else if (!length(M$terms)) stop("'cluster' is needed for a model without random effects", call. = FALSE)
         else {
         if (independent && any(vapply(M$terms, `[[`, TRUE, "known"))) stop("with a known covariance matrix between levels, levels are not independent; give 'cluster'", call. = FALSE)
-        own <- which(!vapply(M$terms, is_smooth, TRUE)); if (!length(own)) stop("a grouping variable is needed for a model whose only random effects are smooth terms, for example ~ id", call. = FALSE)
+        own <- which(!vapply(M$terms, function(t) is_smooth(t) || has_members(t), TRUE)); if (!length(own) && any(vapply(M$terms, has_members, TRUE))) stop("a row can belong to several levels in mm(), so these are not separate groups; 'cluster' must be a variable that does, for example ~ district", call. = FALSE)
+        if (!length(own)) stop("a grouping variable is needed for a model whose only random effects are smooth terms, for example ~ id", call. = FALSE)
         i <- own[which.min(vapply(M$terms[own], function(t) nlevels(t$f), 1L))]; f <- M$terms[[i]]$f; label <- M$terms[[i]]$name }
     } else if (inherits(cluster, "formula")) {
         label <- deparse1(cluster[[length(cluster)]]); env <- environment(object$formula); data <- eval(object$call$data, env)
@@ -84,6 +85,11 @@ cluster_ids <- function(object, cluster, independent = TRUE) {
     if (anyNA(f)) stop("'cluster' has missing values", call. = FALSE)
     m <- nlevels(f); if (m < 2L) stop("at least 2 clusters are needed", call. = FALSE)
     if (independent) for (t in M$terms) {
+        if (has_members(t)) { # each level must occur in one cluster only
+            T <- methods::as(t$W, "TsparseMatrix"); u <- T@x != 0; l <- T@j[u]; g <- as.integer(f)[T@i[u] + 1L]
+            if (any(g != g[match(l, l)])) stop(sprintf("levels of '%s' are in more than one cluster of '%s', so the clusters are not independent", t$name, label), call. = FALSE)
+            next
+        }
         if (dependent_levels(t)) stop(sprintf("the random effects of '%s' are correlated between its levels, so the clusters are not independent", t$name), call. = FALSE)
         id <- t$f
         first <- match(levels(id), id)
@@ -99,7 +105,7 @@ default_ddf <- function(object) {
     if (!is.null(object$robust)) return("clusters")
     if (!object$control$hessian || (!length(object$Sigma) && !(object$REML && exact_gaussian(object)) && is.null(object$spec$correlation))) return("asymptotic")
     if (exact_gaussian(object)) return("satterthwaite")
-    plain <- vapply(model_of(object)$model$terms, function(t) nlevels(t$f) > 1L && !dependent_levels(t) && !is_smooth(t) && term_part(t) == "cond", TRUE)
+    plain <- vapply(model_of(object)$model$terms, function(t) has_df(t), TRUE)
     if (any(plain)) "between-within" else "asymptotic"
 }
 ddf_choices <- c("auto", "satterthwaite", "kenward-roger", "between-within", "asymptotic")
@@ -110,17 +116,22 @@ coef_df <- function(object, L, ddf = "auto") {
            "between-within" = between_within_df(object, L), asymptotic = rep(Inf, nrow(L)))
 }
 
+# Terms whose levels are counted for the degrees of freedom.
+has_df <- function(t) nlevels(t$f) > 1L && (has_members(t) || !dependent_levels(t)) && !is_smooth(t) && term_part(t) == "cond"
+
 # A coefficient is estimated between the levels of a grouping factor when its
 # column is constant within every level, or when the factor has a random slope for it or, in an interaction, for
 # the covariate that varies within the levels. Its
 # degrees of freedom are the number of levels minus the number of such
 # coefficients, the smallest value over the grouping factors; otherwise they are the
 # number of observations minus the numbers of levels and of the remaining coefficients.
+# For rows with several levels, a column that is constant within levels corresponds to one that is a weighted sum of values of the levels, x = W c.
 between_within_df <- function(object, L) {
     M <- model_of(object)$model; ok <- !is.na(object$coefficients); use <- used_rows(M$resp); X <- M$fx$X[use, names(object$coefficients)[ok], drop = FALSE]
     n <- nrow(X); p <- ncol(X); sparse <- is_sparse(X); if (!sparse) scale <- pmax(apply(abs(X), 2L, max), 1e-300)
-    terms <- Filter(function(t) nlevels(t$f) > 1L && !dependent_levels(t) && !is_smooth(t) && term_part(t) == "cond", M$terms); if (!length(terms)) return(rep(Inf, nrow(L))); keys <- vapply(terms, `[[`, "", "name")
+    terms <- Filter(has_df, M$terms); if (!length(terms)) return(rep(Inf, nrow(L))); keys <- vapply(terms, function(t) if (has_members(t)) t$fname else t$name, "")
     between <- vapply(unique(keys), function(k) {
+        if (has_members(t <- terms[[match(k, keys)]])) return(in_membership(X, t$W[use, , drop = FALSE], do.call(cbind, lapply(terms[keys == k], function(t) t$Z[use, , drop = FALSE]))))
         id <- as.integer(droplevels(terms[[match(k, keys)]]$f[use])); first <- match(seq_len(max(id)), id)
         slopes <- do.call(cbind, lapply(terms[keys == k], function(t) t$Z[use, , drop = FALSE]))
         if (sparse) { # from sums of squares: within the levels, and after regression on the design of the random slopes
@@ -131,7 +142,7 @@ between_within_df <- function(object, L) {
             colSums(abs(X - slopes %*% qr.coef(qr(slopes), X))^2, na.rm = TRUE) < 1e-16 * n * scale^2 |
             between_levels(X, slopes, id) # also interactions of a covariate that has a random slope with a covariate of the levels
     }, logical(p))
-    between <- matrix(between, p); m <- vapply(unique(keys), function(k) nlevels(droplevels(terms[[match(k, keys)]]$f[use])), 1L)
+    between <- matrix(between, p); m <- vapply(unique(keys), function(k) { t <- terms[[match(k, keys)]]; if (has_members(t)) min(n, sum(Matrix::colSums(t$W[use, , drop = FALSE] != 0) > 0)) else nlevels(droplevels(t$f[use])) }, 1L)
     inner <- rowSums(between) == 0
     # In a Cox model, the baseline hazards of the strata take the place of the intercept if the strata do not vary within the groups. Coefficients that are estimated within the groups have normal tests, because neither the number
     # of rows, which can be divided without a change of the likelihood, nor the number of events is a sample size for them.
@@ -145,4 +156,16 @@ between_within_df <- function(object, L) {
     for (f in which(!single)) d <- ifelse(between[, f], pmin(d, max(1, m[f] - base - sum(between[, f]))), d)
     if (base && any(single)) d <- pmin(d, max(1, n - base - p))
     apply(abs(L) > 1e-12, 1L, function(use) if (any(use)) min(d[use]) else Inf)
+}
+
+# Which columns of X are linear combinations of the columns of W and, with random slopes, of their products with the covariates? Uses the residual sums of
+# squares x'x - x'S(S'S + d I)^{-1}S'x with a small constant d, because S'S can be singular.
+in_membership <- function(X, W, slopes) {
+    varying <- which(apply(slopes, 2L, function(z) diff(range(z)) > 0)); S <- do.call(cbind, c(list(W), lapply(varying, function(j) W * slopes[, j])))
+    A <- Matrix::forceSymmetric(Matrix::crossprod(S)); C <- Matrix::Cholesky(A, LDL = FALSE, Imult = 1e-9 * mean(Matrix::diag(A))); p <- ncol(X); out <- logical(p)
+    for (j in split(seq_len(p), (seq_len(p) - 1L) %/% 50L)) {
+        x <- X[, j, drop = FALSE]; b <- as.matrix(Matrix::crossprod(S, x)); total <- Matrix::colSums(x^2)
+        out[j] <- total - colSums(b * as.matrix(Matrix::solve(C, b, system = "A"))) < 1e-7 * total
+    }
+    out
 }

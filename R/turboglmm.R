@@ -45,6 +45,27 @@
 #' Every level in the data must be a row name of the matrix. Only random intercepts can have a known covariance matrix. Quadrature, the iterative solver, `correlation`,
 #' and Cox models are not available with `cov_inverse`.
 #'
+#' @section Rows with several levels:
+#' A row can belong to several levels of a grouping factor, such as a student who attended two schools or a patient who was treated by several nurses.
+#' These models are known as multiple membership models. The term `(1 | mm(school1, school2))` adds the weighted sum \eqn{w_1 b_{school1} + w_2 b_{school2}}{w1 b[school1] + w2 b[school2]}
+#' to the linear predictor. Both variables refer to the same schools, so that each school has one random effect, and one variance is estimated. Random slopes are
+#' specified as in `(1 + x | mm(school1, school2))`.
+#'
+#' The levels of a row have equal weights that add up to one by default. The argument `weights` accepts other values, for example the time spent in each
+#' school, as in `mm(school1, school2, weights = cbind(time1, time2))`. They are used without a change, and a message is given if they do not add up to one. Missing values of a grouping
+#' variable mean that the row has fewer levels, as for a student who stayed in one school. Rows without any known level are treated as rows with missing values.
+#'
+#' If the number of levels differs much between rows, the weights can be given as a matrix with one row for each observation and one column for each level, as in `(1 | mm(W))`. The matrix can be a sparse
+#' matrix of the package Matrix, and its column names are the names of the levels. The weights can be negative, for example 1 for the home team and -1 for the visiting team in a model for the difference
+#' of their scores. A row of zeros has a random effect of zero.
+#'
+#' For independent random intercepts with variance \eqn{\sigma^2}{sigma^2}, the weighted sum has the variance \eqn{\sigma^2 (w_1^2 + w_2^2)}{sigma^2 (w1^2 + w2^2)}. With equal weights, this is half of
+#' the variance for a student with one school. The reported variance is that of a single level.
+#'
+#' The likelihood is the Laplace approximation, or exact for Gaussian models, since the random effects of the levels are not independent given the data. The iterative solver, known covariance
+#' matrices, `rr()`, processes in time and space, `correlation`, Cox models, and [svyglmm()] are not available with `mm()`. The function [cluster_robust()] needs clusters that contain all rows
+#' of each level, such as districts if students change schools only within a district.
+#'
 #' @section Standardization and convergence:
 #' Covariates are centered, scaled, and orthogonalized before fitting, so that
 #' the units of the covariates do not affect the computation. All results are
@@ -328,6 +349,21 @@
 #' animals$weight <- 10 + 2 * animals$age + genetic[animals$animal] + rnorm(nrow(animals))
 #' turboglmm(weight ~ age + (1 | animal), data = animals, cov_inverse = list(animal = Q))
 #'
+#' # students who attended one or two of 25 schools, with the share of time in each
+#' set.seed(4)
+#' effect <- rnorm(25)
+#' students <- data.frame(first = rep(1:25, 12), second = NA, share = 1, hours = rexp(300))
+#' moved <- 1:90
+#' students$second[moved] <- sample(25, 90, replace = TRUE)
+#' students$share[moved] <- runif(90)
+#' mean_effect <- students$share * effect[students$first]
+#' added <- (1 - students$share[moved]) * effect[students$second[moved]]
+#' mean_effect[moved] <- mean_effect[moved] + added
+#' students$score <- 2 + 0.3 * students$hours + mean_effect + rnorm(300)
+#' students$rest <- 1 - students$share
+#' turboglmm(score ~ hours + (1 | mm(first, second, weights = cbind(share, rest))),
+#'           data = students)
+#'
 #' # a Cox model for the time to a tumor in rats, with a random effect for each litter
 #' if (requireNamespace("survival", quietly = TRUE)) {
 #'   female <- subset(survival::rats, sex == "f")
@@ -382,7 +418,10 @@ turboglmm <- function(formula, data = NULL, family = stats::gaussian(), ziformul
     mfc <- cl[c(1L, match(c("data", "subset", "weights", "offset", "na.action"), names(cl), 0L))]
     mfc[[1L]] <- quote(stats::model.frame)
     mfc$formula <- frame_formula(own, pf$bars, c(list(zf$fixed, df$fixed, correlation_vars(rescor)), lapply(sm$smooths, function(e) as.call(list(as.name("~"), e)))), data)
-    frame <- complete_frame(mfc, parent.frame(), is.null(cl$na.action) && is.null(attr(data, "na.action")))
+    members <- membership_columns(pf$bars, data); whole <- is.null(cl$na.action) && is.null(attr(data, "na.action"))
+    if (length(members) && !is.null(rescor)) stop("'correlation' cannot be combined with mm()", call. = FALSE)
+    if (length(members) && identical(control$solver, "iterative")) stop("the iterative solver is not available with mm()", call. = FALSE)
+    frame <- if (length(members)) membership_frame(members, mfc, parent.frame(), whole, NROW(eval(pf$fixed[[2L]], if (is.environment(data)) NULL else data, if (is.environment(data)) data else environment(formula)))) else complete_frame(mfc, parent.frame(), whole)
     if (nrow(frame) == 0L) stop("no complete observations", call. = FALSE)
     if (length(mats)) frame <- add_matrices(frame, mats, mfc, parent.frame())
     if (known) { df$fixed <- fix_offsets(df$fixed, names(frame), data); dispformula <- fix_offsets(dispformula, names(frame), data) }
@@ -460,7 +499,7 @@ build_model <- function(spec, frame) {
     if (!is.null(spec$correlation) && any(vapply(terms, is_position, TRUE))) stop("random effects at positions, such as exp(time | id), cannot be combined with 'correlation'", call. = FALSE)
     for (t in terms) if (!t$known && !is_smooth(t) && !is_position(t)) {
         if (nlevels(t$f) < 2L) stop(sprintf("the grouping factor '%s' has only one level", t$name), call. = FALSE)
-        if (term_part(t) == "cond" && is.null(t$Q) && ncol(dp$X) && nlevels(t$f) * t$k >= n && spec$family$family %in% c("gaussian", "t", "Gamma", "inverse.gaussian", "lognormal") && nlevels(t$f) >= n)
+        if (term_part(t) == "cond" && is.null(t$Q) && !has_members(t) && ncol(dp$X) && nlevels(t$f) * t$k >= n && spec$family$family %in% c("gaussian", "t", "Gamma", "inverse.gaussian", "lognormal") && nlevels(t$f) >= n)
             stop(sprintf("the grouping factor '%s' has a level for every observation, so its variance cannot be separated from the residual variance", t$name), call. = FALSE)
     }
     if (is_sparse(fx$X) && needs_dense(spec, terms)) fx$X <- dense_x(fx$X)
@@ -486,9 +525,11 @@ fit_model <- function(M, spec, frame, call, formula, REML, nAGQ, start, control)
     exact <- name == "gaussian" && spec$family$link == "identity" && !several
     if (positions <- any(vapply(M$terms, is_position, TRUE))) auto <- FALSE
     if (inverse <- any(vapply(M$terms, function(t) !is.null(t$Q), TRUE))) auto <- FALSE # the levels are not independent
+    if (several_levels <- any(vapply(M$terms, has_members, TRUE))) auto <- FALSE
     if (auto && (REML || exact || !control$hessian || length(M$factors) != 1L || M$factors[[1L]]$K > 3L)) auto <- FALSE
     if (nAGQ > 1L) {
         if (positions) stop("nAGQ > 1 is not available with random effects at positions, such as exp(time | id)", call. = FALSE)
+        if (several_levels) stop("nAGQ > 1 is not available with mm(), because a row can belong to several levels", call. = FALSE)
         if (inverse) stop("nAGQ > 1 is not available with 'cov_inverse', because the levels are not independent", call. = FALSE)
         if (REML) stop("nAGQ > 1 cannot be combined with REML", call. = FALSE)
         if (length(M$factors) != 1L) stop("nAGQ > 1 needs exactly one grouping factor; use the Laplace approximation (nAGQ = 1)", call. = FALSE)
@@ -513,7 +554,7 @@ fit_model <- function(M, spec, frame, call, formula, REML, nAGQ, start, control)
     crossproducts <- TRUE; new_engine <- function() { e <- engine_new_cpp(M$data, exact, crossproducts); if (!is.null(e)) return(e); M <<- sort_model(M); engine_new_cpp(M$data, exact, crossproducts) }
     ptr <- new_engine()
     minutes <- engine_work_cpp(ptr) * 4.5e-8 / 60 # measured for fits of 3 to 130 seconds
-    if (minutes > 2) message(sprintf("%s have many levels that %s; this fit may take %s or more.", if (inverse) "The random effects" else "The crossed random effects", if (inverse) "are related or occur together" else "occur together", if (minutes < 90) sprintf("%.0f minutes", minutes) else if (minutes < 2880) sprintf("%.0f hours", minutes / 60) else sprintf("%.0f days", minutes / 1440)))
+    if (minutes > 2) message(sprintf("%s have many levels that %s; this fit may take %s or more.", if (inverse || several_levels) "The random effects" else "The crossed random effects", if (inverse) "are related or occur together" else "occur together", if (minutes < 90) sprintf("%.0f minutes", minutes) else if (minutes < 2880) sprintf("%.0f hours", minutes / 60) else sprintf("%.0f days", minutes / 1440)))
     s <- start_values(M$resp, M$offset, M, spec$family, if (engine_gram_cpp(ptr)) ptr)
     # With zero inflation, the starting coefficients come from the positive counts. If most zeros are ordinary ones, those from all
     # rows are better, which matters for models with many coefficients.

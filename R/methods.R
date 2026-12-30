@@ -326,7 +326,7 @@ predict.turboglmm <- function(object, newdata = NULL, type = c("response", "link
         if (future) warning("the prediction intervals refer to future responses, not to those used in the fit", call. = FALSE)
         if (!is.null(M$dp$offset)) offd <- as.numeric(M$dp$offset)
         X <- M$fx$X; off <- M$offset; Xd <- M$dp$X; Xz <- if (!is.null(M$zi)) M$zi$X
-        Z <- lapply(M$terms, function(t) if (t$known) matrix(1, object$nobs, 1L) else t$Z)
+        Z <- lapply(M$terms, function(t) if (t$known) matrix(1, object$nobs, 1L) else if (marginal && has_members(t)) scaled_design(t$Z, t$W) else t$Z)
         lev <- lapply(M$terms, function(t) if (!use_re && !is_smooth(t)) rep(0L, object$nobs) else term_index(t))
     } else {
         newdata <- as.data.frame(newdata)
@@ -338,12 +338,13 @@ predict.turboglmm <- function(object, newdata = NULL, type = c("response", "link
         d2 <- function(m) { f <- stats::model.frame(m$terms, newdata, xlev = m$xlev, na.action = stats::na.pass); if (length(all.vars(m$terms))) stats::model.matrix(m$terms, f, contrasts.arg = m$contrasts) else matrix(1, nrow(newdata), ncol(m$X), dimnames = list(NULL, colnames(m$X))) }
         dn <- if (!is.null(object$aux$disp)) new_dispersion(M$dp, newdata, future || type == "disp" || is_truncated(object$family$family)); Xd <- dn$X; if (!is.null(dn$offset)) offd <- dn$offset; Xz <- if (!is.null(M$zi)) d2(M$zi)
         Z <- lapply(M$terms, function(t) if (is_smooth(t)) sm[[t$smooth[1L]]]$rand[[t$smooth[2L]]] else if (is_position(t)) matrix(1, nrow(newdata), 1L) else if (!use_re && !marginal) matrix(0, nrow(newdata), t$k)
-                    else if (t$known) matrix(1, nrow(newdata), 1L) else term_matrix(t, newdata, t$tt, t$xlev)$Z)
+                    else if (t$known) matrix(1, nrow(newdata), 1L) else if (marginal && has_members(t)) scaled_design(term_matrix(t, newdata, t$tt, t$xlev)$Z, new_membership(t, newdata)) else term_matrix(t, newdata, t$tt, t$xlev)$Z)
         {
             lev <- lapply(M$terms, function(t) {
                 if (is_smooth(t)) return(rep(1L, nrow(newdata)))
                 if (!use_re) return(rep(0L, nrow(newdata))) # 0: leave the term out
                 if (is_position(t)) return(position_lookup(t, newdata, allow.new.levels))
+                if (has_members(t)) return(match_members(t, newdata, allow.new.levels))
                 vars <- all.vars(t$group); if (!all(vars %in% names(newdata))) stop("grouping variable not in 'newdata': ", t$name, "; use re.form = NA for predictions without random effects", call. = FALSE)
                 g <- if (length(vars) == 1L) as.character(newdata[[vars]]) else do.call(paste, c(lapply(newdata[vars], as.character), sep = ":"))
                 i <- match(g, t$levels)
@@ -365,9 +366,10 @@ predict.turboglmm <- function(object, newdata = NULL, type = c("response", "link
     }
     re <- list(cond = numeric(nr), disp = numeric(nr), zi = numeric(nr)) # random part of each predictor
     for (i in seq_along(M$terms)) if (use_re || is_smooth(M$terms[[i]])) {
+        k <- term_part(M$terms[[i]]); if (is_members(lev[[i]])) { re[[k]] <- re[[k]] + random_rows(Z[[i]], object$ranef[[i]], lev[[i]]); next }
         b <- object$ranef[[i]][lev[[i]], , drop = FALSE]; b[is.na(b)] <- 0
         if (is_position(M$terms[[i]]) && anyNA(lev[[i]])) b[] <- position_mean(M, i, object$internal$theta, object$internal$u, lev[[i]], attr(lev[[i]], "where"))
-        k <- term_part(M$terms[[i]]); re[[k]] <- re[[k]] + rowSums(Z[[i]] * b)
+        re[[k]] <- re[[k]] + rowSums(Z[[i]] * b)
     }
     phi <- if (is.null(object$aux$disp)) rep(1, nr) else exp(re$disp + log_dispersion(Xd, object$aux$disp))
     if (type == "disp") return(phi * exp(offd))
@@ -467,10 +469,12 @@ newrow_variance <- function(object, Xb, Z, lev, theta = TRUE, known = FALSE) {
     e <- engine_of(object); M <- e$model; it <- object$internal; n <- nrow(Xb); p <- length(it$beta)
     engine_set_state_cpp(e$ptr, it$u, it$beta)
     V0 <- engine_joint_cpp(e$ptr, c(it$beta, it$theta, it$aux))
-    Zs <- lapply(seq_along(M$factors), function(f) matrix(0, n, ncol(M$data$factors[[f]]$Z))); ls <- rep(list(rep(-1L, n)), length(M$factors)); extra <- numeric(n)
+    Zs <- lapply(seq_along(M$factors), function(f) matrix(0, n, ncol(M$data$factors[[f]]$Z))); ls <- rep(list(rep(-1L, n)), length(M$factors)); extra <- numeric(n); slots <- vector("list", length(M$factors))
     for (i in seq_along(M$terms)) {
         if (term_part(M$terms[[i]]) != "cond") next # these do not enter the predictor of the mean
-        t <- M$terms[[i]]; f <- M$tpos[[i]][1L]; cols <- M$zpos[i] + seq_len(t$k); new <- is.na(lev[[i]])
+        t <- M$terms[[i]]; f <- M$tpos[[i]][1L]; cols <- M$zpos[i] + seq_len(t$k)
+        if (is_members(l <- lev[[i]])) { l <- unclass(l); Zs[[f]][, cols] <- Z[[i]] %*% t$A; slots[[f]] <- membership_slots(l$W); extra <- extra + l$new * rowSums((Z[[i]] %*% object$Sigma[[i]]) * Z[[i]]); next }
+        new <- is.na(lev[[i]])
         if (is_position(t)) {
             if (all(lev[[i]] %in% 0L)) next
             r <- position_rows(M, i, it$theta, lev[[i]], attr(lev[[i]], "where")); Zs[[f]][, cols] <- r$t; extra <- extra + r$extra; ls[[f]] <- ifelse(is.na(r$level), -1L, r$level - 1L)
@@ -483,6 +487,13 @@ newrow_variance <- function(object, Xb, Z, lev, theta = TRUE, known = FALSE) {
             if (any(new)) extra[new] <- extra[new] + rowSums((Z[[i]][new, , drop = FALSE] %*% object$Sigma[[i]]) * Z[[i]][new, , drop = FALSE])
         }
     }
+    # a row with several levels of a factor has one element of Zs and ls for each of them
+    own <- rep(seq_along(slots), vapply(slots, function(s) if (is.null(s)) 1L else ncol(s$lev), 1L))
+    if (any(!vapply(slots, is.null, TRUE))) {
+        ls <- do.call(c, lapply(seq_along(slots), function(f) if (is.null(s <- slots[[f]])) ls[f] else lapply(seq_len(ncol(s$lev)), function(k) ifelse(s$member[, k] == 0, -1L, s$lev[, k]))))
+        Zs <- do.call(c, lapply(seq_along(slots), function(f) if (is.null(s <- slots[[f]])) Zs[f] else lapply(seq_len(ncol(s$lev)), function(k) Zs[[f]] * s$member[, k])))
+    }
+    own <- own - 1L
     few <- p > 0L && few_nonzero(object); slopes <- matrix(0, 0L, 0L)
     quad <- object$nAGQ > 1L && !known # conditional covariances and the derivatives of the conditional means by quadrature
     r <- if (quad) {
@@ -490,7 +501,7 @@ newrow_variance <- function(object, Xb, Z, lev, theta = TRUE, known = FALSE) {
         for (a in seq_len(ncol(z))) for (b in seq_len(ncol(z))) q[k] <- q[k] + z[k, a] * z[k, b] * cv[a, b, l[k] + 1L]
         if (few) { gh <- gauss_hermite(object$nAGQ); slopes <- engine_mean_slopes_cpp(e$ptr, c(it$beta, it$theta, it$aux), gh$node, log(gh$weight)); few <- length(slopes) > 0L }
         list(var = q, D = if (!few) matrix(0, n, p))
-    } else engine_newrow_cpp(e$ptr, Zs, ls, !few)
+    } else engine_newrow_cpp(e$ptr, Zs, ls, own, !few)
     v <- as.numeric(r$var) + extra
     if (p) {
         Xi <- (if (is.null(M$center)) Xb else sweep(Xb, 2L, M$center[M$ox$keep])) %*% M$ox$B # internal scale
@@ -505,7 +516,7 @@ newrow_variance <- function(object, Xb, Z, lev, theta = TRUE, known = FALSE) {
             st <- if (quad) moments(e$ptr, psi, M, object$nAGQ) else engine_state_cpp(e$ptr, psi, FALSE); re <- raw_ranef(M, st)$b; out <- numeric(n)
             for (i in seq_along(M$terms)) { if (term_part(M$terms[[i]]) != "cond") next; l <- lev[[i]]
                 if (is_position(M$terms[[i]]) && anyNA(l)) { out <- out + position_mean(M, i, psi[p + seq_along(it$theta)], st$u, l, attr(l, "where")); next }
-                l[l == 0L] <- NA; b <- re[[i]][l, , drop = FALSE]; b[is.na(b)] <- 0; out <- out + rowSums(Z[[i]] * b) }
+                out <- out + random_rows(Z[[i]], re[[i]], l) }
             out
         }
         psi <- c(it$beta, it$theta, it$aux)
@@ -514,11 +525,11 @@ newrow_variance <- function(object, Xb, Z, lev, theta = TRUE, known = FALSE) {
         if (full && !few) D <- cbind(D, dT)
     }
     if (!full) V <- if (known) V0 else V[seq_len(p), seq_len(p), drop = FALSE]
-    if (few) return(v + row_variance_cpp(e$ptr, Zs, ls, if (is_sparse(Xi)) column_storage(Xi) else as.matrix(Xi), V, dT, slopes))
+    if (few) return(v + row_variance_cpp(e$ptr, Zs, ls, own, if (is_sparse(Xi)) column_storage(Xi) else as.matrix(Xi), V, dT, slopes))
     v + rowSums((D %*% V) * D)
 }
 # TRUE if each row of the random-effects design has few nonzero elements, so that row_variance_cpp() is efficient
-few_nonzero <- function(object) { M <- engine_of(object)$model; length(M$data$factors) > 0L && sum(vapply(M$data$factors, function(f) ncol(f$Z), 1L)) <= 12L && !any(vapply(M$terms, is_position, TRUE)) }
+few_nonzero <- function(object) { M <- engine_of(object)$model; length(M$data$factors) > 0L && sum(vapply(M$data$factors, function(f) ncol(f$Z) * NCOL(f$lev), 1L)) <= 12L && !any(vapply(M$terms, is_position, TRUE)) }
 
 #' @rdname turboglmm-methods
 #' @param nsim Number of simulated responses.
@@ -550,7 +561,7 @@ simulate.turboglmm <- function(object, nsim = 1L, seed = NULL, re.form = NA, ...
             else {
                 e <- eigen(object$Sigma[[j]], symmetric = TRUE)
                 b <- matrix(stats::rnorm(nlevels(t$f) * t$k), ncol = t$k) %*% (sqrt(pmax(e$values, 0)) * t(e$vectors))
-                new[[object$component[j]]] <- new[[object$component[j]]] + rowSums(t$Z * b[as.integer(t$f), , drop = FALSE])
+                new[[object$component[j]]] <- new[[object$component[j]]] + random_rows(t$Z, b, term_index(t))
             }
         }
         if (!is.null(re.form)) { eta <- eta + new$cond; phi <- exp(i$fixed_disp + new$disp); if (!is.null(pzi)) pzi <- stats::plogis(i$fixed_zi + new$zi) }
@@ -689,7 +700,8 @@ print_notes <- function(x) {
 #' coefficients. In simulations of binary and Poisson models with a treatment assigned to whole groups,
 #' normal tests at the 5% level rejected a true null hypothesis in 7 to 15% of samples with 8 groups, and
 #' between-within tests in 2 to 9%. With 60 groups the two were similar. In crossed designs with 8 or 12 levels, the
-#' corresponding percentages were 10 to 13% and 5 to 7%.
+#' corresponding percentages were 10 to 13% and 5 to 7%. For terms with `mm()`, the same rule applies to a covariate that is the weighted sum of
+#' values of the levels, such as the mean size of the schools that a student attended.
 #'
 #' The method of Kenward and Roger (1997) is available for Gaussian models fitted by restricted maximum likelihood. In addition to the degrees of
 #' freedom, it increases the standard errors, which otherwise neglect that the variances and correlations are estimated, and it scales F statistics with several numerator

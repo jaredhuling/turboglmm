@@ -122,11 +122,12 @@ plot_groups <- function(object, x, groups = 6L, factor = NULL, interval = FALSE,
     if (!inherits(object, "turboglmm")) stop("'object' must be a model fitted by turboglmm()", call. = FALSE)
     if (object$family$family == "cumulative") stop("plot_groups() is not available for ordinal responses", call. = FALSE)
     bars <- Filter(function(b) term_part(b) == "cond", object$spec$bars); label <- vapply(bars, `[[`, "", "name"); if (!length(bars)) stop("the model has no random effects", call. = FALSE)
-    if (is.null(factor)) factor <- label[1L]; if (length(factor) != 1L || !factor %in% label) stop("'factor' must be one of the grouping factors: ", paste(unique(label), collapse = ", "), call. = FALSE)
+    if (is.null(factor)) factor <- label[order(vapply(bars, function(b) is_mm(b$group), TRUE))[1L]]; if (length(factor) != 1L || !factor %in% label) stop("'factor' must be one of the grouping factors: ", paste(unique(label), collapse = ", "), call. = FALSE)
     data <- original_data(object); if (is.null(data)) data <- as.data.frame(object$frame)
     if (missing(x) || !is.character(x) || length(x) != 1L) stop("'x' must be the name of a covariate, for example \"time\"", call. = FALSE)
     used <- unique(c(all.vars(object$spec$fixed), unlist(lapply(bars, function(b) c(all.vars(b$lhs), all.vars(b$group)))), all.vars(object$spec$ziformula), all.vars(object$spec$dispformula), unlist(lapply(object$spec$smooths, all.vars)), all.vars(object$call$offset)))
     used <- intersect(used, names(data)); if (!x %in% used) stop("'", x, "' is not a variable of the model", call. = FALSE); if (!is.numeric(data[[x]])) stop("'", x, "' is not numeric", call. = FALSE)
+    if (is_mm(bars[[match(factor, label)]]$group)) stop("plot_groups() is not available for mm(), because a row can belong to several levels", call. = FALSE)
     f <- group_factor(bars[[match(factor, label)]]$group, data); i <- row_info(object)
     if (is.numeric(groups)) {
         if (length(groups) != 1L || is.na(groups) || groups < 1) stop("'groups' must be one positive number, or the names of levels as text, for example c(\"1\", \"24\")", call. = FALSE)
@@ -134,9 +135,11 @@ plot_groups <- function(object, x, groups = 6L, factor = NULL, interval = FALSE,
     }
     groups <- as.character(groups); if (length(bad <- setdiff(groups, levels(f)))) stop("not a level of '", factor, "': ", paste(bad, collapse = ", "), call. = FALSE)
     common <- function(v) if (is.numeric(v)) mean(v) else { u <- unique(v); u[which.max(tabulate(match(v, u)))] }
+    ids <- setdiff(intersect(unlist(lapply(bars, function(b) all.vars(b$group))), used), x) # the other grouping variables have the most frequent combination of values
     lines <- lapply(groups, function(g) {
         d <- data[f == g, used, drop = FALSE]; r <- range(d[[x]]); if (r[1L] == r[2L]) r <- range(data[[x]])
-        nd <- d[rep(1L, n), , drop = FALSE]; for (v in used) if (length(unique(d[[v]])) > 1L) nd[[v]] <- rep(common(d[[v]]), n); nd[[x]] <- seq(r[1L], r[2L], length.out = n); rownames(nd) <- NULL; nd
+        own <- if (length(ids)) do.call(paste, c(lapply(d[ids], function(v) if (length(dim(v))) apply(as.matrix(v), 1L, paste, collapse = " ") else as.character(v)), sep = "\r")) else character(nrow(d))
+        nd <- d[rep(match(names(which.max(table(own))), own), n), , drop = FALSE]; for (v in setdiff(used, ids)) if (length(unique(d[[v]])) > 1L) nd[[v]] <- rep(common(d[[v]]), n); nd[[x]] <- seq(r[1L], r[2L], length.out = n); rownames(nd) <- NULL; nd
     })
     nd <- do.call(rbind, lines); panel <- function(g) base::factor(g, groups, paste0(factor, ": ", groups)); own <- predict.turboglmm(object, nd, interval = if (interval) "confidence" else "none", level = level); kind <- c("Group", "Random effects of zero")
     d <- data.frame(group = panel(rep(groups, each = n)), x = nd[[x]], own = if (interval) own[, "fit"] else as.numeric(own), zero = as.numeric(predict.turboglmm(object, nd, re.form = NA)))

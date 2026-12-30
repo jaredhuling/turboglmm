@@ -61,6 +61,7 @@ test_that("a sparse matrix can be a term of the formula", {
     expect_equal(a$loglik, b$loglik, tolerance = 1e-9); expect_equal(unname(a$coefficients), unname(b$coefficients), tolerance = 1e-5); expect_equal(names(a$coefficients)[3:4], c("Wc1", "Wc2"))
     expect_equal(predict(a, d[5:9, ], se.fit = TRUE), predict(b, d2[5:9, ], se.fit = TRUE), tolerance = 1e-5)
     d$x[1:7] <- NA; d2$x[1:7] <- NA; expect_equal(turboglmm(b ~ x + W + (1 | g), d, binomial, subset = tr == "a")$loglik, turboglmm(long, d2, binomial, subset = tr == "a")$loglik, tolerance = 1e-8)
+    expect_equal(turboglmm(b ~ x + W + (1 | g), list2env(as.list(d)), binomial)$loglik, turboglmm(b ~ x + W + (1 | g), d, binomial)$loglik, tolerance = 1e-10) # an environment with missing values
     local({ outside <- W; expect_equal(turboglmm(b ~ x + outside + (1 | g), ds, binomial)$loglik, a$loglik, tolerance = 1e-10) })
 })
 test_that("separation is handled with a sparse design", {

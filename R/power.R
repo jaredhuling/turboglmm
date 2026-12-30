@@ -100,6 +100,7 @@ plan_study <- function(formula, data = NULL, family = stats::gaussian(), groups 
 
     vars <- all.vars(formula[[3L]]); pf <- parse_formula(formula)
     bars <- c(pf$bars, if (!is.null(dots$ziformula)) parse_part(dots$ziformula, "zi")$bars, if (!is.null(dots$dispformula)) parse_part(dots$dispformula, "disp")$bars)
+    if (any(vapply(bars, function(b) is_mm(b$group), TRUE))) stop("plan_study() is not available for models with mm()", call. = FALSE)
     gv <- unique(unlist(lapply(bars, function(b) all.vars(b$group)))); if (!length(gv)) stop("the model needs at least one random effect, such as (1 | clinic)", call. = FALSE)
     if (!is.null(treatment) && (!is.character(treatment) || length(treatment) != 1L || !treatment %in% all.vars(pf$fixed[[3L]]))) stop("'treatment' must be the name of a variable in the fixed part of the formula", call. = FALSE)
     if (!is.character(test) || length(test) != 1L) stop("'test' must be a single name", call. = FALSE)

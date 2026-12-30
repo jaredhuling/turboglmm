@@ -25,6 +25,10 @@ kr_components <- function(object, rows) {
         } else if (t$known) list(cpp = list(kind = 2L, lev = as.integer(t$index)[rows] - 1L, K = tcrossprod(t$extra)), psi = th[1L]^2, unit = 1, linear = 1L, flat = TRUE, value = function(p) list(v = p))
         else if (!is.null(t$Q)) { f <- factor(as.integer(t$f)[rows]); o <- as.integer(levels(f)); E <- Matrix::sparseMatrix(i = o, j = seq_along(o), x = 1, dims = c(nrow(t$Q), length(o)))
             list(cpp = list(kind = 2L, lev = as.integer(f) - 1L, K = as.matrix(Matrix::solve(Matrix::forceSymmetric(t$Q), E)[o, , drop = FALSE])), psi = th[1L]^2, unit = 1, linear = 1L, flat = TRUE, value = function(p) list(v = p)) }
+        else if (has_members(t)) { # rows with the same product of W and the covariate have the same random effect
+            if (t$k > 1L) stop("the Kenward-Roger method is not available with random slopes for the levels in mm(); use ddf = \"satterthwaite\"", call. = FALSE)
+            W <- (t$W * t$Z[, 1L])[rows, , drop = FALSE]; s <- membership_slots(W); key <- do.call(paste, as.data.frame(cbind(s$lev, signif(s$member, 14)))); o <- which(!duplicated(key)); W <- W[o, , drop = FALSE]
+            list(cpp = list(kind = 2L, lev = match(key, key[o]) - 1L, K = as.matrix(Matrix::tcrossprod(W))), psi = as.numeric(object$Sigma[[i]]), unit = 1, linear = 1L, flat = TRUE, value = function(p) list(v = p)) }
         else c(list(cpp = list(kind = 0L, lev = cut(t$f), Z = unname(t$Z[rows, , drop = FALSE]))), kr_structure(M, i, theta))
     }
     # residuals: one variance or a model for it, and possibly a correlation
