@@ -54,6 +54,7 @@ Suggests:
     mgcv,
     numDeriv,
     ordinal,
+    osqp,
     performance,
     rmarkdown,
     sandwich,

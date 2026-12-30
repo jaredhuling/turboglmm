@@ -66,9 +66,19 @@ The mixed model itself is fitted without the weights. AIPW does not require a we
 
 ### Interpretation of the additional output
 
-The effective number of observations describes how much information remains after weighting. If a few patients with large weights dominate, this number is small, the estimate is imprecise, and the treatment groups may not overlap sufficiently for a comparison.
+The effective number of observations describes how much information remains after weighting. If a few patients with large weights dominate, this number is small, the estimate is imprecise, and the treatment groups may not overlap sufficiently for a comparison. The standard error can then be too small as well, because a weighted average that depends on a few patients varies little around their values.
 
 The standard errors treat the clinic as the unit of observation, so they remain valid if the random effects do not describe the dependence within clinics correctly. With fewer than 100 clusters they are computed by the jackknife, which repeats the calculation without each clinic in turn. The weights are also estimated again each time, so that the standard error reflects their uncertainty. If numerical weights are supplied, they are regarded as known.
+
+### Energy balancing weights
+
+Inverse probability weights depend on the model for the treatment. Energy balancing (Huling and Mak, 2024) avoids this model and chooses the weights that make the joint distributions of the covariates in the two treatment groups as similar as possible to each other and to the distribution in the population. It is requested with the argument `balancing_method`, and the squares of the covariates do not have to be specified.
+
+```{r, eval = requireNamespace("osqp", quietly = TRUE)}
+average_effects(fit, "treated", balancing_weights = ~ severity, balancing_method = "energy")
+```
+
+The website contains a [study of Catholic and public schools](https://jaredhuling.org/turboglmm/articles/schools.html) in which these weights give more reliable results than inverse probability weights.
 
 ### Weights from other packages
 
@@ -145,6 +155,10 @@ The estimate has a causal interpretation under conditions that the data cannot v
 * All confounders were measured and are included in the model or in the weights.
 * Each patient could have received either treatment. Very large weights and a small effective number of observations suggest that this is not the case for some patients.
 * The treatment of one patient does not affect the outcome of another. This may fail for vaccines, for example, or when clinicians who treat some patients differently also change how they care for others.
+
+## References
+
+Huling, J. D. and Mak, S. (2024). Energy balancing of covariate distributions. *Journal of Causal Inference* 12(1), 20220029. [doi:10.1515/jci-2022-0029](https://doi.org/10.1515/jci-2022-0029)
 
 ## Disclaimer
 

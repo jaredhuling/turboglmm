@@ -1,0 +1,164 @@
+---
+title: "Catholic and public schools"
+description: "The effect of a treatment that is given to whole groups, estimated with a mixed model and with energy balancing weights."
+---
+
+```{r setup, include = FALSE}
+source("_article.R")
+library(turboglmm); library(ggplot2); turboglmm_threads(1); options(width = 96)
+```
+
+This vignette shows how to compare two types of schools when their students differ, using a mixed model together with weights that balance the characteristics of the students and the schools. The data contain the mathematics scores of students in Catholic and public high schools in the United States. All students of a school belong to the same type, so the school is the unit that is compared, and the number of schools limits the information in the data. We compare two kinds of weights and explain how to recognize weights that lead to unreliable results.
+
+## Students and schools
+
+The data are a subset of the 1982 High School and Beyond survey, which is often used as an example for mixed models. The [documentation of the merTools package](https://search.r-project.org/CRAN/refmans/merTools/html/hsb.html) describes their origin. They are also available in the nlme package, with one data set for the students and one for the schools.
+
+```{r}
+students <- as.data.frame(nlme::MathAchieve)[c("School", "MathAch", "SES", "Minority", "Sex")]
+schools <- as.data.frame(nlme::MathAchSchool)[c("School", "Sector", "Size", "MEANSES")]
+d <- merge(students, schools, by = "School")
+d$School <- factor(d$School, ordered = FALSE)
+```
+
+```{r, include = FALSE}
+number <- function(x) format(x, big.mark = ","); one <- d[!duplicated(d$School), ]; stopifnot(nrow(d) == 7185, nlevels(d$School) == 160)
+raw <- with(d, tapply(MathAch, Sector, mean)); large <- with(one, tapply(Size > 1300, Sector, sum)); count <- table(one$Sector)
+```
+
+There are `r number(nrow(d))` students in `r count[["Public"]]` public and `r count[["Catholic"]]` Catholic schools. The variable `SES` is the socioeconomic status of the student, `MEANSES` is its mean in the school, and `Size` is the number of students in the school. The students of the two types of schools differ:
+
+```{r, echo = FALSE}
+show <- function(f) { v <- with(d, tapply(f, Sector, mean)); v[c("Public", "Catholic")] }
+z <- rbind("Mathematics score" = f1(show(d$MathAch)), "Socioeconomic status" = f2(show(d$SES)), "Minority students (%)" = f1(100 * show(d$Minority == "Yes")), "Female students (%)" = f1(100 * show(d$Sex == "Female")), "Students in the school" = number(round(show(d$Size))))
+knitr::kable(z, align = "rr", caption = "Averages over students")
+```
+
+The average score is `r f1(raw[["Catholic"]] - raw[["Public"]])` points higher in Catholic schools. For comparison, the standard deviation of the scores is `r f1(sd(d$MathAch))` points. Part of this difference may be due to the higher socioeconomic status of the students, and Catholic schools are also much smaller.
+
+## Mixed model
+
+We first adjust for these differences with a mixed model. It contains the characteristics of the students and the size of the school. The socioeconomic status enters twice, as the value of the student and as the mean of the school, because the average status in a school may be related to the scores of all its students. We also allow the difference between the two types of schools to depend on the status of the student. The random effects describe the remaining differences between schools, both in the average score and in the difference between minority and other students.
+
+```{r}
+fit <- turboglmm(MathAch ~ Sector * SES + MEANSES + Minority + Sex + Size + (1 + Minority | School),
+                 data = d)
+check_fit(fit)
+```
+
+```{r, include = FALSE}
+stopifnot(all(check_fit(fit)$status == "ok") || is.null(check_fit(fit)$status))
+model <- average_effects(fit, "Sector")
+```
+
+The function `average_effects()` predicts the score of all students, first as if every school were public and then as if every school were Catholic, and returns the difference between the two averages.
+
+```{r}
+average_effects(fit, "Sector")
+```
+
+The adjusted difference is `r f1(model$estimate)` points. It is correct if the model describes correctly how the scores depend on the covariates. This is difficult to verify for combinations of covariates that occur mostly in one type of school. For example, `r large[["Public"]]` of the `r count[["Public"]]` public schools have more than 1,300 students, but only `r large[["Catholic"]]` of the `r count[["Catholic"]]` Catholic schools.
+
+## Balancing weights
+
+Weights reduce the dependence on the model. They are chosen such that the weighted Catholic schools and the weighted public schools both resemble the population of all students. The weighted average of the residuals then estimates the error of the model in each type of school, and `average_effects()` corrects the estimate for it. The vignette on [treatment effects](treatment-effects.html) explains this approach in detail.
+
+The covariates are given as a formula. Because whole schools are compared, the function computes one weight for each school, from the averages of the covariates in the school. By default these are inverse probability weights, for which a logistic regression estimates the probability that a school is Catholic.
+
+```{r, message = FALSE}
+covariates <- ~ SES + Minority + Sex + Size
+logistic <- average_effects(fit, "Sector", balancing_weights = covariates)
+logistic
+```
+
+```{r, include = FALSE}
+wl <- tapply(weights(logistic), d$School, sum); type <- one$Sector[match(names(wl), one$School)]; cat_schools <- wl[type == "Catholic"]; top <- names(which.max(cat_schools)); size <- one$Size[one$School == top]
+effective <- function(w) { k <- tapply(w, d$School, sum); tapply(k, type, function(v) sum(v)^2 / sum(v^2)) }; el <- effective(weights(logistic)); part <- max(cat_schools) / sum(cat_schools)
+stopifnot(el[["Catholic"]] < 7, rank(-one$Size[one$Sector == "Catholic"])[one$School[one$Sector == "Catholic"] == top] == 1)
+sim <- read.csv("../../bench/gallery/schools/standard_errors.csv"); row.names(sim) <- sim$method
+```
+
+The last lines of the output show a problem. The effective number of Catholic schools is only `r f1(el[["Catholic"]])`, although there are `r count[["Catholic"]]`. The largest Catholic school has `r number(size)` students, and the logistic regression assigns such a large school a very low probability of being Catholic. It therefore receives `r pct(part)`% of the total weight of all Catholic schools, and the correction depends mostly on its students.
+
+The small standard error of `r f2(logistic$std.error)` is misleading. It is computed from the variation between schools, and if one school has much of the weight, the weighted average is close to the value of that school, so that little variation remains. We examined this in 1,000 data sets with the same schools and students and with scores simulated from the mixed model. The estimates with logistic weights had a standard deviation of `r f2(sim["logistic", "deviation"])`, but the average standard error was `r f2(sim["logistic", "standard_error"])`, and the 95% confidence intervals contained the true value in `r pct(sim["logistic", "coverage"])`% of the data sets.
+
+## Energy balancing
+
+Energy balancing (Huling and Mak, 2024) does not need a model for the type of school. It chooses the weights that make the joint distributions of the covariates in the two types of schools as similar as possible to each other and to the distribution in the population.
+
+```{r, message = FALSE}
+energy <- average_effects(fit, "Sector", balancing_weights = covariates, balancing_method = "energy")
+energy
+```
+
+```{r, include = FALSE}
+ee <- effective(weights(energy)); stopifnot(ee[["Catholic"]] > 25, energy$conf.low > 0)
+```
+
+The effective number of Catholic schools is now `r f1(ee[["Catholic"]])`. The estimate of `r f1(energy$estimate)` points is close to that of the mixed model, but its standard error of `r f2(energy$std.error)` is larger than the `r f2(model$std.error)` of the model alone, because the weights use the information in the data less efficiently. In the simulation, the standard error with these weights agreed well with the actual variation of the estimates (`r f2(sim["energy", "standard_error"])` and `r f2(sim["energy", "deviation"])`), and the intervals contained the true value in `r pct(sim["energy", "coverage"])`% of the data sets.
+
+The function `weights()` returns the weights of the students, so that we can examine how well the covariates are balanced. The figure shows the difference between the averages in Catholic and public schools, divided by the standard deviation of the covariate.
+
+```{r, fold = "Code for the figure", fig.height = 3}
+x <- with(d, data.frame("Socioeconomic status" = SES, "Minority students" = Minority == "Yes",
+                        "Female students" = Sex == "Female", "Size of the school" = Size,
+                        check.names = FALSE))
+catholic <- d$Sector == "Catholic"
+difference <- function(w) sapply(x, function(v)
+  (weighted.mean(v[catholic], w[catholic]) - weighted.mean(v[!catholic], w[!catholic])) / sd(v))
+used <- list("No weights" = rep(1, nrow(d)), "Logistic regression" = weights(logistic),
+             "Energy balancing" = weights(energy))
+balance <- data.frame(covariate = factor(rep(names(x), 3), rev(names(x))),
+                      weights = factor(rep(names(used), each = 4), names(used)),
+                      difference = unlist(lapply(used, difference)))
+ggplot(balance, aes(difference, covariate, color = weights, shape = weights)) +
+  geom_vline(xintercept = 0, color = "grey60") + geom_point(size = 2.6) +
+  scale_color_manual(values = c("grey55", "#D55E00", "#0072B2")) +
+  scale_x_continuous(limits = c(-1, 0.6), breaks = seq(-1, 0.5, 0.25)) +
+  labs(x = "Standardized difference, Catholic minus public", y = NULL, color = NULL, shape = NULL) +
+  theme_bw() + theme(legend.position = "top", panel.grid.minor = element_blank())
+```
+
+```{r, include = FALSE}
+b <- function(w) difference(used[[w]]); biggest <- function(w) max(abs(b(w)))
+stopifnot(biggest("Energy balancing") < 0.15, b("Logistic regression")[["Female students"]] > 0.3, b("Logistic regression")[["Size of the school"]] > 0.3, all(d$Sex[d$School == top] == "Female"))
+```
+
+Without weights, the two types of schools differ mostly in size and in socioeconomic status. Energy balancing reduces all differences to at most `r f2(biggest("Energy balancing"))` standard deviations. With the logistic weights, the Catholic schools are too large on average, by `r f2(b("Logistic regression")[["Size of the school"]])` standard deviations, and the proportion of female students, which was similar without weights, differs by `r f2(b("Logistic regression")[["Female students"]])` standard deviations. Both are consequences of the large weight of one school, which is a school for girls.
+
+## Differences by socioeconomic status
+
+The model allows the difference between the schools to depend on the socioeconomic status of the student. To see how large it is for different students, we divide them into three groups of equal size and estimate the difference in each group.
+
+```{r, message = FALSE}
+d$status <- cut(d$SES, quantile(d$SES, 0:3 / 3), c("Low", "Middle", "High"), include.lowest = TRUE)
+fit <- update(fit, data = d)
+groups <- average_effects(fit, "Sector", by = "status", balancing_weights = covariates,
+                          balancing_method = "energy")
+```
+
+```{r, echo = FALSE}
+knitr::kable(data.frame(groups$status, f1(groups$estimate), sprintf("%s to %s", f1(groups$conf.low), f1(groups$conf.high)), f1(groups$model.only)), align = "lrrr", col.names = c("Socioeconomic status", "Difference", "95% interval", "Difference from the model alone"))
+k <- summary(fit)$coefficients$cond["SectorCatholic:SES", ]; stopifnot(k[["Pr(>|t|)"]] < 0.001, diff(groups$estimate) < 0)
+inside <- sapply(levels(d$status), function(l) { u <- d$status == l; w <- weights(groups); sapply(x, function(v) (weighted.mean(v[u & catholic], w[u & catholic]) - weighted.mean(v[u & !catholic], w[u & !catholic])) / sd(v)) })
+```
+
+The difference is largest for students of low socioeconomic status, with `r f1(groups$estimate[1])` points, and small for those of high status. In other words, the scores depend less on socioeconomic status in Catholic schools. The corresponding interaction in the model is estimated as `r f1(k[["Estimate"]])` points per unit of `SES` (standard error `r f1(k[["Std. Error"]])`).
+
+The weights balance the covariates among all students. Within the three groups the balance is less close, with standardized differences of up to `r f2(max(abs(inside)))`, so the estimates for the groups depend more on the mixed model than the overall estimate.
+
+## Limitations
+
+The estimates have a causal interpretation only if all characteristics that affect both the choice of the school and the score were included. This is doubtful here. The data contain no earlier test scores, and families that choose a Catholic school may differ in ways that were not recorded. Weights cannot correct for this.
+
+We included the size of the school, so the estimates compare schools of the same size. If the size of a school affects the scores, this part of the difference between Catholic and public schools is not included. The data also contain the proportion of students in an academic program and a measure of the discrimination climate. We did not adjust for them, because they may be consequences of the type of school.
+
+All public schools in the data have both male and female students, whereas `r sum(tapply(d$Sex == "Female", d$School, mean)[as.character(one$School[one$Sector == "Catholic"])] %in% 0:1)` of the `r count[["Catholic"]]` Catholic schools have only one of the two. The weights balance the proportion of female students but cannot provide public schools that are comparable in this respect. Finally, the data are part of a survey, and the sampling weights are not available, so the results describe the students in the data.
+
+## References
+
+Huling, J. D. and Mak, S. (2024). Energy balancing of covariate distributions. *Journal of Causal Inference* 12(1), 20220029. [doi:10.1515/jci-2022-0029](https://doi.org/10.1515/jci-2022-0029)
+
+## Disclaimer
+
+Claude assisted with the writing of this article under the supervision of Jared Huling, who has reviewed all of the writing and work.

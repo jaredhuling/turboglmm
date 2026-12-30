@@ -3,7 +3,7 @@
 # balancing weights w, the mean under treatment a is the augmented inverse probability weighted estimator
 #   sum(h m_a) / sum(h) + sum(1(A = a) w (Y - m_a)) / sum(1(A = a) w),
 # where m_a is the mean that the model implies, averaged over the random effects.
-weighted_table <- function(object, variable, values, compare, by, weights, target, over, se, cluster, cores, level, cluster_means = TRUE) {
+weighted_table <- function(object, variable, values, compare, by, weights, method, target, over, se, cluster, cores, level, cluster_means = TRUE) {
     if (isTRUE(object$spec$prior$soft)) stop("balancing weights are not available for a fit with the penalty for separation", call. = FALSE)
     if (object$family$family == "cumulative") stop("balancing weights are not available for ordinal models", call. = FALSE)
     no_survey(object, "'balancing_weights'"); no_iterative(object, "'balancing_weights'"); object <- refit_ml(object); R <- engine_of(object)$model$resp
@@ -14,7 +14,7 @@ weighted_table <- function(object, variable, values, compare, by, weights, targe
     if (any(!as.character(values) %in% as.character(x))) stop("each of 'values' must occur in the data when balancing weights are used", call. = FALSE)
     cl <- cluster_ids(object, cluster); id <- as.integer(cl$f); m <- cl$m; g <- if (is.null(by)) factor(rep("all", n)) else droplevels(as.factor(full[[by]]))
     if (length(g) != n || anyNA(g)) stop("'by' must be the name of a variable in the data without missing values", call. = FALSE)
-    if (inherits(weights, "formula")) { full[[".cluster"]] <- id; made <- weights_from_formula(weights, variable, values, target); weights <- made$rule; described <- made$text(full) } else described <- NULL
+    if (inherits(weights, "formula")) { full[[".cluster"]] <- id; made <- weights_from_formula(weights, variable, values, target, method, over); weights <- made$rule; described <- made$text(full) } else described <- NULL
     rule <- if (is.function(weights)) weights; w <- read_weights(if (is.null(rule)) weights else rule(full), object, x, values, target)
     if (over == "clusters") { k <- tabulate(id, m)[id]; share <- function(v) v / k } else share <- identity
     if (!isTRUE(cluster_means) && !isFALSE(cluster_means)) stop("'cluster_means' must be TRUE or FALSE", call. = FALSE)
@@ -59,9 +59,13 @@ weighted_table <- function(object, variable, values, compare, by, weights, targe
     out$model.only <- back(target_of(e$model))
     ess <- vapply(values, function(v) { u <- w$weights[as.character(x) == as.character(v)]; sum(u)^2 / sum(u^2) }, 0); obs <- vapply(values, function(v) sum(as.character(x) == as.character(v)), 0)
     ecl <- vapply(values, function(v) { u <- rowsum(share(w$weights) * (as.character(x) == as.character(v)), id)[, 1L]; sum(u)^2 / sum(u^2) }, 0)
-    structure(out, compare = compare, marginal = TRUE, level = level, slope = FALSE, variable = variable, weighted = list(se = se, again = !is.null(rule), clusters = m, label = cl$label, over = over, effective = data.frame(value = lab, observations = obs, effective = ess, effective.clusters = ecl), estimand = w$estimand, source = described, means = added$names, reduced = isTRUE(added$reduced)),
+    structure(out, compare = compare, marginal = TRUE, level = level, slope = FALSE, variable = variable, weighted = list(se = se, again = !is.null(rule), clusters = m, label = cl$label, over = over, effective = data.frame(value = lab, observations = obs, effective = ess, effective.clusters = ecl), estimand = w$estimand, balancing = w$weights, source = described, means = added$names, reduced = isTRUE(added$reduced)),
               class = c("turboglmm_average", "data.frame"))
 }
+
+#' @rdname average_effects
+#' @export
+weights.turboglmm_average <- function(object, ...) attr(object, "weighted")$balancing
 
 # If treatment varies within clusters, unmeasured characteristics of the clusters can affect both treatment and outcome. The mixed
 # model regards the random effects as unrelated to the covariates. Its fixed effects are extended by the cluster means of the
@@ -113,21 +117,41 @@ read_weights <- function(w, object, x, values, target) {
 
 # Inverse probability weights from a formula for the covariates of the treatment. `rule` computes them from the data, whose column .cluster identifies the
 # clusters. If whole clusters are treated, the logistic regression has one row for each cluster, with the cluster means of the columns of the design matrix.
-weights_from_formula <- function(formula, variable, values, target) {
+# Energy balancing weights balance the covariates of the population over which the effect is averaged: a cluster counts according to its number of
+# subjects, or all clusters count equally with over = "clusters".
+weights_from_formula <- function(formula, variable, values, target, method = "logistic", over = "observations") {
     if (length(values) != 2L) stop("a formula for 'balancing_weights' needs a treatment with two values; for ", length(values), " values, a weightit object can be used", call. = FALSE)
     if (!is.null(target)) stop("a formula for 'balancing_weights' defines weights for the average effect in all subjects and cannot be combined with 'average_weights'; for another population, a weightit object can be used, for example with estimand = \"ATT\"", call. = FALSE)
     if (length(formula) == 3L) { if (!identical(all.vars(formula[[2L]]), variable)) stop("the left side of the formula for 'balancing_weights' must be the treatment, '", variable, "'", call. = FALSE); formula <- formula[-2L] }
     if (variable %in% all.vars(formula)) stop("the formula for 'balancing_weights' must contain the covariates and not the treatment", call. = FALSE)
     shown <- deparse1(formula[[2L]]); whole <- function(a, id) all(a == a[match(id, id)])
     rule <- function(d) {
-        a <- as.numeric(as.character(d[[variable]]) == as.character(values[2L])); id <- match(d$.cluster, unique(d$.cluster)); X <- stats::model.matrix(formula, stats::model.frame(formula, d, na.action = stats::na.pass))
+        a <- as.numeric(as.character(d[[variable]]) == as.character(values[2L])); id <- match(d$.cluster, unique(d$.cluster)); fr <- stats::model.frame(formula, d, na.action = stats::na.pass)
+        all_levels <- if (method == "energy") Filter(function(v) (is.factor(v) || is.character(v)) && length(unique(v)) > 2L, fr) # one column for each level, so that distances do not depend on the reference level
+        X <- stats::model.matrix(formula, fr, contrasts.arg = if (length(all_levels)) lapply(all_levels, function(v) stats::contrasts(as.factor(v), contrasts = FALSE)))
         if (anyNA(X)) stop("the covariates in the formula for 'balancing_weights' have missing values in rows that were used in the fit", call. = FALSE)
-        all_units <- whole(a, id); y <- a; if (all_units) { X <- rowsum(X, id) / tabulate(id); y <- a[match(seq_len(nrow(X)), id)] }
+        all_units <- whole(a, id); y <- a; size <- tabulate(id); if (all_units) { X <- rowsum(X, id) / size; y <- a[match(seq_len(nrow(X)), id)] }
+        if (method == "energy") { w <- energy_weights(X, y, if (all_units && over == "observations") size else if (!all_units && over == "clusters") 1 / size[id] else rep(1, length(y))); return(if (all_units) w[id] else w) }
         g <- suppressWarnings(stats::glm.fit(X, y, family = stats::binomial())); p <- g$fitted.values
         if (!g$converged || any(p < 1e-6 | p > 1 - 1e-6)) stop("the covariates in the formula for 'balancing_weights' predict the treatment of some ", if (all_units) "clusters" else "subjects", " almost perfectly, so the treatment groups cannot be compared with inverse probability weights", call. = FALSE)
         w <- ifelse(y == 1, 1 / p, 1 / (1 - p)); if (all_units) w[id] else w
     }
-    list(rule = rule, text = function(d) sprintf("logistic regression of %s on %s%s", variable, shown, if (whole(as.character(d[[variable]]), d$.cluster)) ", with one row for each cluster" else ""))
+    list(rule = rule, text = function(d) sprintf(if (method == "logistic") "Inverse probability weights: logistic regression of %s on %s%s" else "Energy balancing weights for %s and the covariates %s%s", variable, shown, if (whole(as.character(d[[variable]]), d$.cluster)) ", with one row for each cluster" else ""))
+}
+
+# Energy balancing weights for two treatment groups (Huling and Mak, 2024) and a population in which unit i has the share s_i. With a_i = w_i s_i, scaled to a
+# sum of one in each group, they minimize the energy distances between each group and the population and between the two groups. These depend on the distances d
+# only through the kernel k(x, y) = |x| + |y| - |x - y|, because the terms |x| + |y| cancel for sums of one. The kernel is positive semidefinite, and -d is
+# not, so that the quadratic problem is convex and the solver converges. The small multiple of the squared weights makes the solution unique.
+energy_weights <- function(X, treated, s, lambda = 1e-4) {
+    if (!requireNamespace("osqp", quietly = TRUE)) stop("balancing_method = \"energy\" needs the package osqp", call. = FALSE)
+    n <- length(treated); if (n > 5000L) stop("energy balancing needs the distances between all ", n, " units and is limited to 5000; weights from other packages can be supplied instead", call. = FALSE)
+    p <- s / sum(s); X <- sweep(X, 2L, colSums(X * p)); v <- sqrt(colSums(X^2 * p)); keep <- v > 1e-10; if (!any(keep)) stop("the formula for 'balancing_weights' contains no covariates that vary", call. = FALSE)
+    Z <- unname(sweep(X[, keep, drop = FALSE], 2L, v[keep], "/")); r <- sqrt(rowSums(Z^2)); K <- outer(r, r, "+") - as.matrix(stats::dist(Z)); one <- treated == 1
+    share <- s / ifelse(one, sum(s[one]), sum(s[!one])); P <- K * outer(one, one, function(a, b) ifelse(a == b, 2, -1)) * outer(share, share); diag(P) <- diag(P) + lambda * share^2 / 2
+    out <- osqp::solve_osqp(2 * P, -2 * drop(K %*% p) * share, rbind(diag(n), share * one, share * !one), c(rep(0, n), 1, 1), c(rep(Inf, n), 1, 1), osqp::osqpSettings(verbose = FALSE, max_iter = 50000L, eps_abs = 1e-8, eps_rel = 1e-8))
+    if (!out$info$status_val %in% 1:2) stop("the energy balancing weights could not be computed (", out$info$status, ")", call. = FALSE)
+    pmax(out$x, 0)
 }
 
 # Influence of each cluster (rows) on the reported parameters and theta, in the order of

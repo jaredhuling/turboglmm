@@ -68,3 +68,9 @@ For the article on national soccer teams, `data.R` downloads a fixed version of 
 ```sh
 cd gallery/soccer && Rscript data.R && Rscript tournaments.R
 ```
+
+For the article on Catholic and public schools, `standard_errors.R` compares the standard errors with the variation of the estimates in 1,000 simulated data sets and takes about three minutes.
+
+```sh
+cd gallery/schools && Rscript standard_errors.R
+```

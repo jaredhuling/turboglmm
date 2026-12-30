@@ -70,3 +70,16 @@ test_that("a formula gives the inverse probability weights of a logistic regress
     d$three <- rep(1:3, length.out = wn); expect_error(average_effects(turboglmm(y ~ factor(three) + three + (1 | id), d, binomial), "three", balancing_weights = ~ x), "two values")
     d$copy <- d$trt + rnorm(wn, sd = 1e-3); expect_error(average_effects(turboglmm(y ~ trt + (1 | id), d, binomial), "trt", balancing_weights = ~ copy), "almost perfectly")
 })
+
+test_that("energy balancing weights agree with WeightIt and balance the population of the average", {
+    skip_if_not_installed("osqp"); d <- transform(wd, q = factor(rep(c("a", "b", "c", "b"), length.out = wn))); f <- turboglmm(c ~ trt + x + (1 | id), d, poisson)
+    arm <- function(w, v, t) sum(w * v * t) / sum(w * t); w <- turboglmm:::energy_weights(cbind(d$x, d$z), d$trt, rep(1, wn)); expect_true(all(w >= 0)); for (v in c("x", "z")) for (t in 0:1) expect_lt(abs(arm(w, d[[v]], d$trt == t) - mean(d[[v]])), 0.05)
+    a <- average_effects(f, "trt", balancing_weights = ~ x + z, balancing_method = "energy", cluster_means = FALSE, se = "robust"); expect_equal(a$estimate, average_effects(f, "trt", balancing_weights = w, cluster_means = FALSE, se = "robust")$estimate, tolerance = 1e-6)
+    expect_equal(weights(a), w, tolerance = 1e-6); expect_null(weights(average_effects(f, "trt")))
+    expect_output(print(a), "Energy balancing weights for trt and the covariates x \\+ z"); expect_error(average_effects(f, "trt", balancing_weights = w, balancing_method = "energy"), "needs a formula")
+    # whole clusters are treated: the solution for clusters with sizes s is that for rows with the means of their cluster
+    e <- transform(d, trt = as.integer(as.integer(id) %% 2 == 0), mx = ave(x, id), mz = ave(z, id)); g <- turboglmm(c ~ trt + x + (1 | id), e, poisson); est <- function(...) average_effects(g, "trt", ..., se = "robust")$estimate
+    r <- turboglmm:::energy_weights(cbind(e$mx, e$mz), e$trt, rep(1, wn)); expect_equal(est(balancing_weights = ~ x + z, balancing_method = "energy"), est(balancing_weights = r), tolerance = 0.01)
+    u <- aggregate(cbind(x, z, trt) ~ id, e, mean); k <- turboglmm:::energy_weights(cbind(u$x, u$z), u$trt, rep(1, 24)); expect_equal(est(balancing_weights = ~ x + z, balancing_method = "energy", average_over = "clusters"), est(balancing_weights = k[match(e$id, u$id)], average_over = "clusters"), tolerance = 1e-6)
+    skip_if_not_installed("WeightIt"); W <- WeightIt::weightit(trt ~ x + z + q, d, method = "energy", estimand = "ATE"); expect_equal(average_effects(f, "trt", balancing_weights = ~ x + z + q, balancing_method = "energy", cluster_means = FALSE, se = "robust")$estimate, average_effects(f, "trt", balancing_weights = W, cluster_means = FALSE, se = "robust")$estimate, tolerance = 0.01)
+})
