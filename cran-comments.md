@@ -1,10 +1,16 @@
-This is the first submission of turboglmm.
+This is the first submission of turboglmm. I built the source archive
+with R 4.6.2. R CMD check --as-cran on Linux (R-devel) and win-builder
+on Windows (R-devel and R 4.6.2) reported no errors or warnings.
 
-The spelling NOTE concerns the surnames Kündig, Sigrist, Sterzinger and
-Kosmidis and the Lanczos algorithm. The checker reports “ndig” for Kündig.
+On Linux, R-devel skipped the math rendering check because V8 was
+unavailable. I ran the check locally with V8 on the same archive.
+The check found no problems with any of the 70 equations.
 
-The accuracy vignette links to the original questions on Cross Validated
-and Stack Overflow so readers can examine the data and models used in
-the comparisons. Both sites returned HTTP 403 to automated URL checks.
-The package uses stored results and makes no requests to these sites
-during installation, testing, or vignette building.
+The Windows spelling check flagged four surnames in DESCRIPTION
+(Kündig, Sigrist, Sterzinger and Kosmidis) and the name of the Lanczos
+algorithm. The checker reported "ndig" for Kündig.
+
+Some earlier URL checks returned HTTP 403 for links to Cross Validated
+and Stack Overflow in the accuracy vignette. The links identify the
+original questions. The vignette uses stored results and requires no
+access to either site.
