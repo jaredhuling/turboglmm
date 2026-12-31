@@ -26,8 +26,10 @@ Both \code{newresp} and \code{newweights} have one value for each row used in th
 A fitted model.
 }
 \description{
-The model is fitted again with the same design, and the estimates of \code{object} are the starting values. This is faster than a new
-call of \code{\link[=turboglmm]{turboglmm()}} and gives the same estimates. For a fit by \code{turboglmm()}, \code{lme4::refit(object, newresp, newweights)} is equivalent.
+\code{refit_response()} reuses the design and starts from the estimates in \code{object}.
+Refitting is usually faster than a new call to \code{\link[=turboglmm]{turboglmm()}}. When the
+likelihood has several local maxima, the two fits can give different estimates.
+For a fit by \code{turboglmm()}, \code{lme4::refit(object, newresp, newweights)} is equivalent.
 }
 \details{
 Unless you supply new \code{data}, \code{\link[stats:update]{stats::update()}} on a refit uses the rows of the refit, with its response

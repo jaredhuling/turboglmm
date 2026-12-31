@@ -397,18 +397,23 @@ with_seed <- function(seed, expr) {
     on.exit(if (is.null(old)) rm(".Random.seed", envir = globalenv()) else assign(".Random.seed", old, envir = globalenv()))
     set.seed(seed); expr
 }
+largest_laplace_change <- function(x) {
+    z <- x$change.in.se
+    if (any(!is.na(z))) max(abs(z), na.rm = TRUE) else NA_real_
+}
 #' @export
 print.turboglmm_laplace <- function(x, digits = 3L, ...) {
-    single <- startsWith(attr(x, "method"), "quad"); y <- x; class(y) <- "data.frame"; k <- attr(x, "scale"); m <- max(abs(x$change.in.se), na.rm = TRUE)
+    single <- startsWith(attr(x, "method"), "quad"); y <- x; class(y) <- "data.frame"; k <- attr(x, "scale"); m <- largest_laplace_change(x)
     back <- function(v) ifelse(k == "exp", exp(v), ifelse(k == "tanh", tanh(v), v)); y$estimate <- back(y$estimate); y$corrected <- back(y$corrected)
     cat(sprintf("Accuracy of the Laplace approximation (%s)\n", attr(x, "method")))
     if (isTRUE(attr(x, "refitted"))) cat("The model was refitted by maximum likelihood with the Laplace approximation.\n")
     cat(sprintf("Laplace estimates and predicted estimates with %s\n\n", if (single) "quadrature" else "the next term of the expansion"))
     print(format(y, digits = digits), ...)
     cat(sprintf("\nChange in log likelihood at the Laplace estimates: %.3f\n", attr(x, "loglik")))
-    cat(sprintf("Largest predicted change of an estimate: %.2f standard errors. ", m), if (m < 0.1) "The predicted changes in the estimates are small." else if (m < 0.5) "The approximation has a small effect on the estimates."
+    if (is.na(m)) cat("The effect of the approximation on the estimates could not be assessed.\n")
+    else cat(sprintf("Largest predicted change of an estimate: %.2f standard errors. ", m), if (m < 0.1) "The predicted changes in the estimates are small." else if (m < 0.5) "The approximation has a small effect on the estimates."
         else "The approximation has a material effect on the estimates.", "\n", sep = "")
-    if (m >= 0.1) cat(if (single) "Quadrature, which nAGQ = \"auto\" selects when needed, is more accurate.\n" else "correct_laplace() fits the model with this term.\n")
+    if (!is.na(m) && m >= 0.1) cat(if (single) "Quadrature, which nAGQ = \"auto\" selects when needed, is more accurate.\n" else "correct_laplace() fits the model with this term.\n")
     if (anyNA(x$corrected)) cat("No prediction is given for covariance matrices that are estimated as singular, for example a variance of zero.\n")
     if (isTRUE(attr(x, "saddle"))) cat("A covariance matrix estimated with less than full rank has full rank under the more accurate likelihood.\n")
     invisible(x)
@@ -468,9 +473,10 @@ check_fit <- function(object) {
     if (!separated && length(object$Sigma) && object$nAGQ == 1L && !object$REML && object$control$hessian && !any(object$singular) &&
         !exact_gaussian(object) && !several_predictors(object) && !is_iterative(object)) {
         lc <- tryCatch(check_laplace(object), error = function(e) NULL)
-        if (!is.null(lc)) { m <- max(abs(lc$change.in.se), na.rm = TRUE)
-            add("Laplace approximation", if (m < 0.1) "ok" else if (m < 0.5) "note" else "problem",
-                sprintf("The largest predicted change is about %.2f standard errors.%s", m, if (m < 0.1) "" else if (startsWith(attr(lc, "method"), "quad")) " Quadrature (nAGQ > 1) is more accurate." else " See check_laplace() for the affected parameters.")) }
+        m <- largest_laplace_change(lc)
+        if (is.na(m)) add("Laplace approximation", "note", "The effect of the approximation on the estimates could not be assessed.")
+        else add("Laplace approximation", if (m < 0.1) "ok" else if (m < 0.5) "note" else "problem",
+                 sprintf("The largest predicted change is about %.2f standard errors.%s", m, if (m < 0.1) "" else if (startsWith(attr(lc, "method"), "quad")) " Quadrature (nAGQ > 1) is more accurate." else " See check_laplace() for the affected parameters."))
     }
     if (is_iterative(object)) add("Monte Carlo error", if (object$fit$mc_ratio <= 0.1) "ok" else "note", sprintf("The fit used the iterative solver with %d random vectors. The Monte Carlo error of each estimate is at most %.2g of its standard error, and that of the log likelihood is %.2g. The accuracy of the Laplace approximation was not checked.", object$fit$probes, object$fit$mc_ratio, object$fit$mc_loglik))
     if (object$nAGQ > 1L) { ch <- object$fit$agq_change

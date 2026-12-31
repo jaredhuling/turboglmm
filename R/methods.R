@@ -585,8 +585,10 @@ simulate.turboglmm <- function(object, nsim = 1L, seed = NULL, re.form = NA, ...
 
 #' Refit a model to a new response or with new weights
 #'
-#' The model is fitted again with the same design, and the estimates of `object` are the starting values. This is faster than a new
-#' call of [turboglmm()] and gives the same estimates. For a fit by `turboglmm()`, `lme4::refit(object, newresp, newweights)` is equivalent.
+#' `refit_response()` reuses the design and starts from the estimates in `object`.
+#' Refitting is usually faster than a new call to [turboglmm()]. When the
+#' likelihood has several local maxima, the two fits can give different estimates.
+#' For a fit by `turboglmm()`, `lme4::refit(object, newresp, newweights)` is equivalent.
 #'
 #' Unless you supply new `data`, [stats::update()] on a refit uses the rows of the refit, with its response
 #' and prior weights. A new `subset` then refers to these rows. If you supply new `data`, the original

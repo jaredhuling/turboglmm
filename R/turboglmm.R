@@ -620,9 +620,20 @@ fit_model <- function(M, spec, frame, call, formula, REML, nAGQ, start, control)
         if (at(s2) < at(s)) s <- s2
     }
     if (!is.null(M$rescor)) { k <- M$rescor$npar; nt <- length(s$theta); s$theta <- c(s$theta, start_correlation(M)); s$prec <- append(s$prec, rep(1 / max(length(M$data$correlation$ptr) - 1, 10), k), nt) }
-    if (!is.null(start)) s <- warm_start(start, s, M)
+    # A square-root link can give distinct modes on either side of zero.
+    # Keep the ordinary starts as well as the supplied one for these small fits.
+    extra <- NULL
+    if (!is.null(start)) {
+        warm <- warm_start(start, s, M)
+        if (spec$family$link == "sqrt" && length(M$data$y) <= 1000L && !any(vapply(M$terms, is_reduced, TRUE)))
+            extra <- warm
+        else s <- warm
+    }
+    compare_modes <- spec$family$link == "sqrt" && (auto || nAGQ > 1L)
+    modes <- list()
     try_fit <- function(theta, aux, beta, skip = FALSE, newton = 15L) {
         r <- engine_fit_cpp(ptr, c(theta, aux), beta, s$prec, REML && length(beta) > 0L, control$hessian, control$maxit, control$tol, control$verbose, skip, newton)
+        if (compare_modes && isTRUE(r$ok)) modes[[length(modes) + 1L]] <<- r$mode
         if (!engine_gram_cpp(ptr, TRUE)) return(r)
         crossproducts <<- FALSE; ptr <<- new_engine() # the crossproducts are not accurate enough; see gram.h
         try_fit(theta, aux, beta, skip, newton)
@@ -666,8 +677,15 @@ fit_model <- function(M, spec, frame, call, formula, REML, nAGQ, start, control)
     # With a square-root link, the predictor of a group can be negative. The search does not cross zero in rows with positive
     # counts, which is best for most data, and a second search allows it. The higher likelihood wins.
     if (spec$family$link == "sqrt") {
-        engine_cross_zero_cpp(ptr, TRUE); r2 <- try_fit(s$theta, s$aux, s$beta); tries <- tries + 1L
-        if (isTRUE(r2$ok) && (!isTRUE(r$ok) || r2$value < r$value - 1e-6 && (isTRUE(r2$converged) || !isTRUE(r$converged)))) r <- r2 else engine_cross_zero_cpp(ptr, FALSE)
+        engine_cross_zero_cpp(ptr, TRUE)
+        crossed <- FALSE
+        for (a in c(list(s), if (!is.null(extra)) list(extra))) {
+            r2 <- try_fit(a$theta, a$aux, a$beta); tries <- tries + 1L
+            if (isTRUE(r2$ok) && (!isTRUE(r$ok) || r2$value < r$value - 1e-6 && (isTRUE(r2$converged) || !isTRUE(r$converged)))) {
+                r <- r2; crossed <- TRUE
+            }
+        }
+        if (!crossed) engine_cross_zero_cpp(ptr, FALSE)
     }
     if (several && !isTRUE(r$ok)) for (a in c(0.1, 0.01)) { # the curvature is safe when the variances are small
         r <- try_fit(moderate_theta(M, a), s$aux, s$beta, skip = a < 0.1); tries <- tries + 1L; if (isTRUE(r$ok)) break }
@@ -679,7 +697,8 @@ fit_model <- function(M, spec, frame, call, formula, REML, nAGQ, start, control)
     # point in coordinates that remove the difficulty (see rotate_terms).
     if (rotatable && isTRUE(r$ok) && !isTRUE(r$converged) && all(is.finite(r$psi))) {
         pp <- split_psi(M, r$psi, REML && ncol(M$ox$B) > 0L); e <- eigen_rotation(M, pp$theta)
-        old <- list(M = M, ptr = ptr)
+        old <- list(M = M, ptr = ptr, modes = modes)
+        modes <- list() # the rotated coordinates require their own starting values
         M <- rotate_terms(M, e$rotation); ptr <- new_engine()
         r2 <- try_fit(e$theta, pp$aux, if (length(pp$beta)) pp$beta else s$beta, skip = TRUE)
         if (isTRUE(r2$ok) && r2$value <= r$value + 1e-6 * (1 + abs(r$value))) {
@@ -688,7 +707,7 @@ fit_model <- function(M, spec, frame, call, formula, REML, nAGQ, start, control)
                 it <- M$tstart[i] + seq_len(M$npar[i]); L <- matrix(0, ncol(Q), ncol(Q)); L[lower.tri(L, TRUE)] <- s$theta[it]
                 L <- chol_psd(crossprod(Q, tcrossprod(L)) %*% Q); s$theta[it] <- L[lower.tri(L, TRUE)]
             }
-        } else { M <- old$M; ptr <- old$ptr }
+        } else { M <- old$M; ptr <- old$ptr; modes <- old$modes }
     }
     # Other starting values, used only when the first fit does not pass the check.
     alt <- list(c(0.25, 0), c(3, 0), c(1, 1), c(0.1, 1))
@@ -698,7 +717,10 @@ fit_model <- function(M, spec, frame, call, formula, REML, nAGQ, start, control)
     # The same holds for some families and links with one predictor, but there other starting values are tried first.
     # With three correlated random effects the many points would take too long.
     quadrature <- !several && auto && !reduced && M$factors[[1L]]$K < 3L
-    if (reduced && auto && isTRUE(r$ok) && (!isTRUE(r$converged) || largest_sd(ptr, r, FALSE, M$unit) > 5)) { rescue <- TRUE; r$converged <- FALSE; r$psi <- c(s$beta, s$theta, s$aux) }
+    if (reduced && auto && isTRUE(r$ok) && (!isTRUE(r$converged) || largest_sd(ptr, r, FALSE, M$unit) > 5)) {
+        rescue <- TRUE; r$converged <- FALSE
+        r$psi <- c(s$beta, s$theta, s$aux); r$mode <- NULL
+    }
     while (!rescue && (!isTRUE(r$ok) || !isTRUE(r$converged)) && tries <= control$restarts) {
         a <- alt[[(tries - 1L) %% length(alt) + 1L]]
         beta <- if (a[2L] == 1) s$beta * 0.5 else s$beta
@@ -729,6 +751,17 @@ fit_model <- function(M, spec, frame, call, formula, REML, nAGQ, start, control)
     }
     agq_fit <- function(r, k, newton = TRUE) {
         gh <- gauss_hermite(k)
+        # For a square-root link different modes can put the quadrature nodes
+        # on opposite sides of zero. Compare them at the same outer parameters.
+        if (length(modes) && !is.null(r$mode)) {
+            starts <- c(list(r$mode), modes)
+            values <- vapply(starts, function(u) {
+                engine_set_state_cpp(ptr, u, numeric())
+                as.numeric(engine_agq_value_cpp(ptr, r$psi, gh$node, log(gh$weight), FALSE))
+            }, 0)
+            if (min(values) < values[1L] - 1e-6) r$mode <- starts[[which.min(values)]]
+        }
+        restore_mode(ptr, r)
         engine_eval_cpp(ptr, r$psi, FALSE, FALSE, 1e-10)
         H <- if (length(r$hessian) && isTRUE(r$converged)) r$hessian else diag(c(rep(length(M$data$y) / (4 * M$unit^2), length(r$psi) - length(s$prec)), 1 / s$prec), length(r$psi))
         rq <- engine_agq_fit_cpp(ptr, r$psi, H, gh$node, log(gh$weight), control$maxit, control$tol, control$verbose, newton)
@@ -744,6 +777,7 @@ fit_model <- function(M, spec, frame, call, formula, REML, nAGQ, start, control)
             two <- Filter(Negate(is.null), list(try_agq(r, FALSE), try_agq(list(psi = c(s$beta, if (reduced) others[[length(others)]] else moderate_theta(M, 0.5), s$aux), converged = FALSE), FALSE))); tries <- tries + 1L
             r2 <- if (length(two)) try_agq(two[[which.min(vapply(two, `[[`, 0, "value"))]], TRUE); if (!is.null(r2) && all(is.finite(r2$psi))) { r <- r2; nAGQ <- first; first <- first + 1L } }
         settled <- function(k) {
+            restore_mode(ptr, r)
             check <- agq_shift(ptr, r$psi, r$hessian, k, ncol(M$ox$B))
             saddle <<- check$saddle
             agq_change <<- max(abs(check$shift))
@@ -866,9 +900,16 @@ gauss_hermite <- function(n) {
     list(node = x, weight = w / sum(w))
 }
 
+# The engine is shared by all starts. Restore the selected start before
+# evaluating its parameters, including beta when it was integrated out.
+restore_mode <- function(ptr, r) {
+    if (!is.null(r$mode)) engine_set_state_cpp(ptr, r$mode, if (is.null(r$mode_beta)) numeric() else r$mode_beta)
+}
+
 # Largest standard deviation that a random-effects term adds to the linear
 # predictor, in the units of unit_of(). The internal design columns have unit mean square.
 largest_sd <- function(ptr, r, REML, unit) {
+    restore_mode(ptr, r)
     s <- engine_state_cpp(ptr, r$psi, REML); L <- s$Lambda[vapply(s$Lambda, ncol, 1L) > 0L]
     max(0, abs(s$position_sd), vapply(L, function(l) max(sqrt(rowSums(l^2))), 0)) / unit
 }
@@ -930,7 +971,14 @@ warm_start <- function(start, s, M) {
         }
         s$warm <- TRUE
     }
-    if (length(it$theta) == length(s$theta)) s$theta <- ifelse(abs(it$theta) < 1e-3, sign(it$theta + 1e-300) * 1e-2, it$theta)
+    if (length(it$theta) == length(s$theta)) {
+        # Move away from a zero variance to let it grow on new data. On the
+        # original data that perturbation can lose a maximum at zero.
+        s$theta <- it$theta
+        near <- abs(s$theta) < 1e-3
+        if (any(near) && !identical(M, start$cache$model))
+            s$theta[near] <- sign(s$theta[near] + 1e-300) * 1e-2
+    }
     if (length(it$aux) == length(s$aux) && identical(names(start$aux$cuts), if (isTRUE(M$data$family$bounds > 0L)) c("lower", "upper")[bitwAnd(M$data$family$bounds, 1:2) > 0L] else names(start$aux$cuts))) s$aux <- it$aux
     if (length(it$beta) == length(s$beta)) {
         # same column space or not, start from the closest linear predictor
@@ -1147,7 +1195,17 @@ safe_inverse <- function(H) {
 make_fit <- function(M, spec, frame, call, formula, REML, nAGQ, r, ptr, control, tries) {
     REML <- REML && ncol(M$ox$B) > 0L
     pp <- split_psi(M, r$psi, REML)
+    restore_mode(ptr, r)
     st <- engine_state_cpp(ptr, r$psi, REML)
+    # Only a direct Laplace fit uses the same objective for both evaluations.
+    # Quadrature, a second-order correction and extra Monte Carlo draws change it.
+    # Survey cluster weights multiply the integrated likelihood contributions
+    # but do not enter the conditional mode calculation, even with one node.
+    if (nAGQ == 1L && !length(M$data$cw) && !is.null(r$mode) && !isTRUE(r$iterative)) {
+        if (isTRUE(r$converged) && abs(st$value - r$value) > 1e-6 + 1e-9 * abs(r$value))
+            stop("the final random effects do not reproduce the optimized Laplace likelihood", call. = FALSE)
+        r$value <- st$value
+    }
     if (gram <- engine_gram_cpp(ptr)) st$eta <- gaussian_eta_cpp(M$data, st$beta, st$u, st$Lambda)
     beta_i <- if (REML) st$beta else pp$beta
     p <- length(beta_i); nt <- length(pp$theta); na <- length(pp$aux)

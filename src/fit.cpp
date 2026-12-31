@@ -307,7 +307,16 @@ void engine_set_state_cpp(SEXP ptr, Vec u, Vec beta) {
 static Mat inverse_of(const Eigen::LLT<Mat>& L, int nt) { if (L.rows() < 200) return L.solve(Mat::Identity(L.rows(), L.rows())); Mat out; dense_inverse(L.matrixLLT(), out, nt); return out; }
 // Everything the methods need at the parameter value psi.
 static List state(Engine& E, const Vec& psi) {
-    Vec g; const double f = E.gram ? E.gram_value(psi, &g, true) : E.objective(psi, &g, 1e-20);
+    Vec g;
+    double f = E.gram ? E.gram_value(psi, &g, true) : E.objective(psi, &g, 1e-20);
+    // The last start tried need not be the one selected. Its random effects
+    // can be too far from the mode for Newton's method to reach it in 60 steps.
+    if (!std::isfinite(f) && !E.gram && E.q) {
+        E.u.setZero();
+        f = E.objective(psi, &g, 1e-20);
+    }
+    // A failed evaluation leaves the predictors and inverse blocks incomplete.
+    if (!std::isfinite(f)) Rcpp::stop("the model could not be evaluated at the selected parameter values");
     Mat half; if (E.border && E.P.p && E.KX.rows()) { half = E.KX.transpose(); E.Cllt.matrixL().solveInPlace(half); } // covariance from the fixed effects: half'half
     const int hidden = E.P.hidden, nf = static_cast<int>(E.own.size()); List Lam(nf), cv(nf); std::vector<std::vector<double>> pb(E.pt.size()), pv(E.pt.size()); // by level and position
     for (int j = 0; j < nf; ++j) {
@@ -390,7 +399,7 @@ static bool fd_hessian(Engine& E, const Vec& x, const Vec& h, Mat& H) {
             ok = std::isfinite(fp) && std::isfinite(fm) && gp.allFinite() && gm.allFinite();
             if (ok) H.col(j) = (gp - gm) / (2 * st);
         }
-        if (!ok) return false;
+        if (!ok) { E.u = u0; if (E.border) E.beta = b0; return false; }
         Rcpp::checkUserInterrupt();
     }
     if (first) H.block(first, 0, n - first, first) = H.block(0, first, first, n - first).transpose();
@@ -608,7 +617,7 @@ List engine_fit_cpp(SEXP ptr, Vec theta_aux, Vec beta, Vec prec, bool reml, bool
     E.nfactor = E.neval = 0; E.cg_iterations = 0;
     if (E.gram && E.nd() == 1 && m > 1) return fit_gram(E, theta_aux, prec, reml || p == 0, hessian, maxit, tol, verbose, newton_maxit);
     MonteCarlo mc; if (E.iterative) { use_probes(E, 32); E.probe_tol = 1e-5; }
-    E.beta = beta; E.u.setZero();
+    E.beta = beta; E.u.setZero(); E.last_mode.resize(0);
     struct Guard { Engine& e; Guard(Engine& x) : e(x) { e.guard = e.P.fs.multi || !(e.iterative || e.P.fs.constant_weight()) ? 0.3 : 0; } ~Guard() { e.guard = 0; } } guard(E);
     const auto report = [&](int it, double f, const Vec&) {
         if (verbose) Rcpp::Rcout << (E.border ? "stage 1" : "stage 2") << "  iteration " << it << "  -2 log L = " << 2 * f << "\n";
@@ -679,10 +688,18 @@ List engine_fit_cpp(SEXP ptr, Vec theta_aux, Vec beta, Vec prec, bool reml, bool
         }
         if (verbose) Rcpp::Rcout << "check    -2 log L = " << 2 * pl.f << "  expected remaining change = " << 2 * pl.decrement << "\n";
     }
-    return List::create(Named("ok") = true, Named("psi") = pl.x, Named("value") = pl.f, Named("gradient") = pl.g, Named("hessian") = pl.H,
+    List result = List::create(Named("ok") = true, Named("psi") = pl.x, Named("value") = pl.f, Named("gradient") = pl.g, Named("hessian") = pl.H,
                         Named("decrement") = pl.decrement, Named("mineig") = pl.mineig, Named("flat") = pl.flat, Named("converged") = pl.ok,
                         Named("iterations") = Rcpp::IntegerVector::create(it1, it2), Named("evaluations") = E.neval, Named("factorizations") = E.nfactor,
                         Named("sparse") = E.sparse, Named("iterative") = E.iterative, Named("probes") = mc.probes, Named("mc_ratio") = mc.ratio, Named("mc_loglik") = mc.loglik, Named("cg_iterations") = double(E.cg_iterations), Named("mc_draws") = E.iterative ? Vec(0.5 * E.probe_ld) : Vec());
+    // Keep the starting point for the final mode search with this candidate.
+    // Another start can lead to a different mode even at the same parameters.
+    if (!E.P.fs.constant_weight() && E.q) {
+        if (E.P.hidden) result["mode"] = Vec(E.u.tail(E.q2));
+        else result["mode"] = E.u;
+        if (reml) result["mode_beta"] = E.beta;
+    }
+    return result;
 }
 
 struct UseQuadrature {
@@ -750,7 +767,8 @@ List engine_agq_fit_cpp(SEXP ptr, Vec psi, Mat hess, Vec node, Vec lweight, int 
         const Polish pl = polish(E, psi, 1e-3 * sc, tol, 15);
         if (pl.ok && std::isfinite(pl.f) && pl.mineig > 0) return List::create(Named("ok") = true, Named("psi") = pl.x, Named("value") = pl.f, Named("gradient") = pl.g, Named("hessian") = pl.H,
                         Named("decrement") = pl.decrement, Named("mineig") = pl.mineig, Named("flat") = pl.flat, Named("converged") = true,
-                        Named("iterations") = Rcpp::IntegerVector::create(0, pl.iter), Named("evaluations") = E.neval, Named("factorizations") = E.nfactor, Named("sparse") = false);
+                        Named("iterations") = Rcpp::IntegerVector::create(0, pl.iter), Named("evaluations") = E.neval, Named("factorizations") = E.nfactor, Named("sparse") = false,
+                        Named("mode") = E.u);
     }
     Eigen::SelfAdjointEigenSolver<Mat> es(Mat(sc.asDiagonal() * hess * sc.asDiagonal()));
     const Mat W = sc.asDiagonal() * es.eigenvectors() * es.eigenvalues().cwiseAbs().cwiseMax(1e-4).cwiseSqrt().cwiseInverse().asDiagonal();
@@ -782,7 +800,8 @@ List engine_agq_fit_cpp(SEXP ptr, Vec psi, Mat hess, Vec node, Vec lweight, int 
     }
     return List::create(Named("ok") = true, Named("psi") = pl.x, Named("value") = pl.f, Named("gradient") = pl.g, Named("hessian") = pl.H,
                         Named("decrement") = pl.decrement, Named("mineig") = pl.mineig, Named("flat") = pl.flat, Named("converged") = pl.ok,
-                        Named("iterations") = Rcpp::IntegerVector::create(0, r.iter), Named("evaluations") = E.neval, Named("factorizations") = E.nfactor, Named("sparse") = false);
+                        Named("iterations") = Rcpp::IntegerVector::create(0, r.iter), Named("evaluations") = E.neval, Named("factorizations") = E.nfactor, Named("sparse") = false,
+                        Named("mode") = E.u);
 }
 
 // Gradient of the log likelihood in psi for each cluster of rows (rows of the
