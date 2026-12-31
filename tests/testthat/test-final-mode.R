@@ -64,3 +64,31 @@ test_that("a refit can retain a zero variance or move away from it on new data",
     changed <- refit_response(f, z)
     expect_gt(cor(predict(changed, type = "link"), sin(2 * x)), 0.7)
 })
+
+test_that("large negative binomial counts preserve the selected mode and likelihood", {
+    # Outlier data set 34 in bench/study/accuracy_links.R.
+    set.seed(36561003)
+    id <- gl(50, 20)
+    X <- matrix(rnorm(3000), 1000, dimnames = list(NULL, paste0("x", 1:3)))
+    mu <- exp(pmin(1 + drop(X %*% rnorm(3, sd = 0.5)) + rnorm(50, sd = 0.5)[id], 12))
+    y <- rnbinom(1000, mu = mu, size = 1)
+    i <- sample(1000, 5)
+    y[i] <- y[i] + rnbinom(5, mu = max(mu) * 50, size = 1)
+    d <- data.frame(y, id, X)
+    for (k in list(1, "auto")) {
+        f <- turboglmm(y ~ x1 + x2 + x3 + (1 | id), d, nbinom2(), nAGQ = k)
+        expect_true(f$fit$converged)
+        m <- fitted(f)
+        theta <- sigma(f)
+        b <- ranef(f)$id[[1L]]
+        v <- f$Sigma$id[1L]
+        score <- theta * (y - m) / (theta + m)
+        expect_lt(max(abs(drop(rowsum(score, id)) - b / v)), 1e-6)
+        if (k == 1) {
+            h <- 1 + v * rowsum((y + theta) * m * theta / (m + theta)^2, id)
+            ll <- sum(dnbinom(y, mu = m, size = theta, log = TRUE)) -
+                (sum(b^2) / v + sum(log(h))) / 2
+            expect_lt(abs(ll - as.numeric(logLik(f))), 1e-5)
+        }
+    }
+})

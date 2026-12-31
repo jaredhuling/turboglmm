@@ -160,9 +160,12 @@ inline T log_density(int link, const Obs& o, const T& e, const T& a0, const T& a
     } else if constexpr (F == NB2 || F == TRUNC_NB2) { // a0 = log(theta), Var = m + m^2 / theta
         if (link != LOG && link != SQRT && !(val(e) > 0)) return bad(e);
         const T th = jexp(a0);
-        const T lr = log1pexp(log_mean(link, e) + neg(a0)); // log(1 + m / theta)
+        const T x = log_mean(link, e) + neg(a0);
+        // Keep both log probabilities accurate, including their derivatives.
+        const T tail = log1pexp(val(x) > 0 ? neg(x) : x);
+        const T lr = val(x) > 0 ? x + tail : tail; // log(1 + m / theta)
         T l = neg(th * lr);
-        if (y != 0) l = l + y * (log_mean(link, e) + neg(a0) + neg(lr)) + lgamma_diff(th, y);
+        if (y != 0) l = l + y * (val(x) > 0 ? neg(tail) : x + neg(tail)) + lgamma_diff(th, y);
         if constexpr (F == TRUNC_NB2) {
             if (y == 0) { possible = false; return Make<T>::cst(0); }
             l = l + neg(log1mexp(th * lr));
@@ -439,7 +442,8 @@ inline double fast_gamma(const EvalIn& in, Index k, const EvalOut& o, int order,
 // l = -theta log(1 + m / theta) + y log(p) + lgamma(theta + y) - lgamma(theta).
 inline double fast_nb2(const EvalIn& in, Index k, const EvalOut& o, int order) {
     InMap y(in.y, k), a0(in.a[0], k), wt(in.wt, k), eta(in.eta, k);
-    const Block x = eta - a0, th = a0.exp(), u = (-x.abs()).exp(), c = u / (1 + u), lr = x.max(0.0) + u.log1p();
+    const Block x = eta - a0, th = a0.exp(), u = (-x.abs()).exp(), c = u / (1 + u);
+    const Block soft = u.log1p(), lr = x.max(0.0) + soft;
     Block g(k), g1(k); double t0[64], t1[64], at = std::numeric_limits<double>::quiet_NaN(); bool have[64];
     for (Index i = 0; i < k; ++i) { // gamma functions, stored for small counts
         if (th[i] != at) { at = th[i]; std::fill(have, have + 64, false); }
@@ -448,14 +452,17 @@ inline double fast_nb2(const EvalIn& in, Index k, const EvalOut& o, int order) {
         const Jet2 t = lgamma_diff(Jet2{{at, 1, 0}}, y[i]); g[i] = t.v[0]; g1[i] = t.v[1];
         if (store) { have[j] = true; t0[j] = g[i]; t1[j] = g1[i]; }
     }
-    const double ll = (wt * (g - th * lr + y * (x - lr))).sum();
+    // When p is near one, compute log(p) and the score from the small tail
+    // directly. Subtracting (y + theta) * p from y loses precision for large counts.
+    const double ll = (wt * (g - th * lr + y * (x.min(0.0) - soft))).sum();
     if (order == 0) return ll;
     const Block p = (x > 0).select(1 - c, c), pq = c * (1 - c), n = y + th;
-    OutMap(o.s, k) = wt * (y - n * p); OutMap(o.w, k) = wt * n * pq;
+    const Block score = (x > 0).select(n * c - th, y - n * c);
+    OutMap(o.s, k) = wt * score; OutMap(o.w, k) = wt * n * pq;
     if (order == 3) {
         OutMap(o.dw, k) = wt * n * pq * (1 - 2 * p);
         if (o.la[0]) {
-            OutMap(o.la[0], k) = wt * (n * p - y - th * lr + th * g1); OutMap(o.sa[0], k) = wt * (n * pq - th * p);
+            OutMap(o.la[0], k) = wt * (-score - th * lr + th * g1); OutMap(o.sa[0], k) = wt * (n * pq - th * p);
             OutMap(o.wa[0], k) = wt * pq * (th - n * (1 - 2 * p));
         }
     }

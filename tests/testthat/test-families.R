@@ -101,3 +101,19 @@ test_that("fits are accurate when a dispersion parameter approaches its limit", 
         d <- sim(5000 + k, function(eta) plogis(0.3 * eta + 1e-4 * rnorm(160))); expect_gt(fit(y ~ x + (1 | id), d, beta_family())$aux$disp, 15)
     }
 })
+
+test_that("negative binomial scores retain precision for large counts", {
+    f <- list(code = family_table$nbinom2$code, link_code = link_codes[["log"]],
+              disp = TRUE, shape = FALSE, zi = FALSE, ncat = 0L)
+    y <- 7914755
+    mu <- 1e7
+    theta <- 0.3
+    score <- theta * (y - mu) / (theta + mu)
+    # Zero inflation uses the generic calculation. For y > 0 the score is unchanged.
+    for (zi in c(FALSE, TRUE)) {
+        f$zi <- zi
+        r <- family_eval_cpp(f, y, 1, 1, log(mu), log(theta), 0, -2, TRUE)
+        expect_lt(abs(r$s2 - score), 1e-13)
+        expect_lt(abs(r$deriv[1, 1] - score), 1e-13)
+    }
+})
