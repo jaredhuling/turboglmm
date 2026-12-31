@@ -5,7 +5,7 @@ each of the following environments.
 
 ## Test environments
 
-* GitHub Actions, Ubuntu 26.04.1 LTS, R-devel (r91195)
+* GitHub Actions, Ubuntu 26.04.1 LTS, R-devel (r91200)
 * win-builder, Windows Server 2022, R-devel (r91164) and R-release (4.6.2)
 
 ## R CMD check results
