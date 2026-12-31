@@ -117,9 +117,9 @@ position_mean <- function(M, i, theta, u, unit, where) {
 }
 # Rows of `newdata`: the unit, or NA for a new position, with the level and the scaled coordinates as an attribute.
 position_lookup <- function(t, newdata, allow_new) {
-    vars <- all.vars(t$group); need <- c(vars, all.vars(t$lhs)); miss <- setdiff(need, names(newdata))
+    vars <- all.vars(t$group); need <- all.vars(t$lhs); miss <- setdiff(need, names(newdata))
     if (length(miss)) stop("variable not in 'newdata': ", paste(miss, collapse = ", "), "; use re.form = NA for predictions without random effects", call. = FALSE)
-    lev <- if (!length(vars)) rep(1L, nrow(newdata)) else match(if (length(vars) == 1L) as.character(newdata[[vars]]) else do.call(paste, c(lapply(newdata[vars], as.character), sep = ":")), t$levels)
+    lev <- if (!length(vars)) rep(1L, nrow(newdata)) else match(new_groups(t, newdata), t$levels)
     if (anyNA(lev) && !allow_new) stop(sprintf("'newdata' has levels of '%s' that were not in the data; use allow.new.levels = TRUE", t$name), call. = FALSE)
     P <- coordinates_of(t, newdata) / t$scale; if (t$type == "ar1" && any(abs(P - round(P)) > 1e-8, na.rm = TRUE)) stop("ar1() needs whole-number positions", call. = FALSE)
     if (anyNA(P)) stop("missing positions in 'newdata'", call. = FALSE)

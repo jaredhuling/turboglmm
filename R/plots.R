@@ -128,7 +128,7 @@ plot_groups <- function(object, x, groups = 6L, factor = NULL, interval = FALSE,
     used <- unique(c(all.vars(object$spec$fixed), unlist(lapply(bars, function(b) c(all.vars(b$lhs), all.vars(b$group)))), all.vars(object$spec$ziformula), all.vars(object$spec$dispformula), unlist(lapply(object$spec$smooths, all.vars)), all.vars(object$call$offset)))
     used <- intersect(used, names(data)); if (!x %in% used) stop("'", x, "' is not a variable of the model", call. = FALSE); if (!is.numeric(data[[x]])) stop("'", x, "' is not numeric", call. = FALSE)
     if (is_mm(bars[[match(factor, label)]]$group)) stop("plot_groups() is not available for mm(), because a row can belong to several levels", call. = FALSE)
-    f <- group_factor(bars[[match(factor, label)]]$group, data); i <- row_info(object)
+    bar <- bars[[match(factor, label)]]; f <- group_factor(bar$group, data, bar$env); i <- row_info(object)
     if (is.numeric(groups)) {
         if (length(groups) != 1L || is.na(groups) || groups < 1) stop("'groups' must be one positive number, or the names of levels as text, for example c(\"1\", \"24\")", call. = FALSE)
         shift <- tapply(object$linear.predictors - as.numeric(stats::na.omit(predict.turboglmm(object, type = "link", re.form = NA))), f, mean); groups <- names(shift)[order(shift)][unique(round(seq(1, length(shift), length.out = min(groups, length(shift)))))]

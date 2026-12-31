@@ -125,16 +125,9 @@ fixed_design <- function(spec, frame) {
 needs_dense <- function(spec, terms) {
     any(vapply(terms, function(t) term_part(t) != "cond" || is_position(t) || identical(t$type, "rr"), TRUE)) || !is.null(spec$correlation) || !is.null(spec$survey) || isTRUE(spec$prior$beta_prec > 0)
 }
-# The call of model.frame() with the additional variable .row_number in the formula, which has the given values.
-numbered_call <- function(call, env, number) {
-    f <- call$formula; data <- eval(call$data, env); own <- is.environment(data); e <- new.env(parent = if (own) data else environment(f)); assign(".row_number", number, e)
-    f[[3L]] <- call("+", f[[3L]], quote(.row_number)); if (own) call$data <- e else environment(f) <- e # variables are looked up in `data` only if it is an environment
+# Pass row numbers through the same subset and na.action as the response.
+numbered_call <- function(call, data, number, key) {
+    f <- call$formula; own <- is.environment(data); e <- new.env(parent = if (own) data else environment(f)); assign(key, number, e)
+    f[[3L]] <- call("+", f[[3L]], as.name(key)); if (own) call$data <- e else environment(f) <- e
     call$formula <- f; call
-}
-# The rows of the matrices that belong to the rows of the model frame, as columns of the model frame.
-add_matrices <- function(frame, mats, call, env) {
-    n <- nrow(mats[[1L]]); if (nrow(frame) == n) i <- seq_len(n) else { # the same selection of rows, applied to their numbers
-        i <- eval(numbered_call(call, env, seq_len(n)), env)[[".row_number"]] }
-    for (l in names(mats)) frame[[l]] <- column_storage(mats[[l]][i, , drop = FALSE])
-    frame
 }

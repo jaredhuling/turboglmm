@@ -402,9 +402,23 @@ turboglmm <- function(formula, data = NULL, family = stats::gaussian(), ziformul
                      weights, offset, subset, na.action, contrasts = NULL, REML = NULL, nAGQ = "auto",
                      cov = NULL, cov_inverse = NULL, correlation = NULL, prior = NULL, start = NULL, id = NULL, entry = NULL, control = turboglmm_control()) {
     cl <- match.call()
+    data_arg <- cl$data
+    # match.call() can leave ..1, ..2, etc. when a wrapper forwards arguments
+    # through dots. Recover the expressions before model.frame() evaluates
+    # them in the data and before saving the call for prediction and update().
+    for (arg in names(cl)[-1L]) {
+        value <- cl[[arg]]
+        if (is.symbol(value) && startsWith(as.character(value), ".."))
+            cl[arg] <- list(eval(call("substitute", as.name(arg))))
+    }
+    # Evaluate data in the wrapper, where the original promise is available.
+    # Keep the expanded expression in cl for subsequent calls to update().
+    mfc <- cl[c(1L, match(c("data", "subset", "weights", "offset", "na.action", "id"), names(cl), 0L))]
+    mfc[[1L]] <- quote(stats::model.frame)
+    mfc$data <- data_arg
     if (!is.null(surv <- survival_formula(formula, data))) { # Surv() specifies a Cox model
         for (a in setdiff(names(cl)[-1L], c("formula", "data", "weights", "offset", "subset", "na.action", "contrasts", "REML", "nAGQ", "id", "entry", "cov", "control", ""))) no_cox(sprintf("the argument '%s'", a))
-        if (is.null(data)) data <- environment(surv); return(turboglmm_cox(cl, surv, data, contrasts, nAGQ, entry, control, parent.frame(), REML, cov))
+        if (is.null(data)) data <- environment(surv); return(turboglmm_cox(cl, mfc, surv, data, contrasts, nAGQ, entry, control, parent.frame(), REML, cov))
     }
     if (!is.null(cl[["id"]]) || !is.null(entry)) stop("'id' and 'entry' are arguments for Cox models, whose response is Surv(time, status) or Surv(start, stop, status)", call. = FALSE)
     if (!is.null(theta <- fixed_theta(family))) { # MASS::negative.binomial(theta)
@@ -441,19 +455,21 @@ turboglmm <- function(formula, data = NULL, family = stats::gaussian(), ziformul
     if (is.data.frame(data)) pf <- expand_dot(pf, data)
     pf$bars <- c(pf$bars, zf$bars, df$bars)
     mats <- matrix_terms(pf$fixed, data); own <- without_terms(pf$fixed, names(mats)) # sparse matrices in the formula are not part of model.frame()
-    mfc <- cl[c(1L, match(c("data", "subset", "weights", "offset", "na.action"), names(cl), 0L))]
-    mfc[[1L]] <- quote(stats::model.frame)
+    mfc$id <- NULL
     mfc$formula <- frame_formula(own, pf$bars, c(list(zf$fixed, df$fixed, correlation_vars(rescor)), lapply(sm$smooths, function(e) as.call(list(as.name("~"), e)))), data)
     members <- membership_columns(pf$bars, data); whole <- is.null(cl$na.action) && is.null(attr(data, "na.action"))
     if (length(members) && !is.null(rescor)) stop("'correlation' cannot be combined with mm()", call. = FALSE)
     if (length(members) && identical(control$solver, "iterative")) stop("the iterative solver is not available with mm()", call. = FALSE)
-    frame <- if (length(members)) membership_frame(members, mfc, parent.frame(), whole, NROW(eval(pf$fixed[[2L]], if (is.environment(data)) NULL else data, if (is.environment(data)) data else environment(formula)))) else complete_frame(mfc, parent.frame(), whole)
+    frame <- if (length(members) || length(mats)) {
+        n <- if (length(mats)) nrow(mats[[1L]]) else NROW(eval(pf$fixed[[2L]], data, environment(formula)))
+        matrix_frame(members, mats, mfc, parent.frame(), whole, n, data)
+    } else complete_frame(mfc, parent.frame(), whole)
     if (nrow(frame) == 0L) stop("no complete observations", call. = FALSE)
-    if (length(mats)) frame <- add_matrices(frame, mats, mfc, parent.frame())
     if (known) { df$fixed <- fix_offsets(df$fixed, names(frame), data); dispformula <- fix_offsets(dispformula, names(frame), data) }
 
     spec <- list(fixed = pf$fixed, bars = pf$bars, ziformula = ziformula, dispformula = dispformula, zi_fixed = zf$fixed, disp_fixed = df$fixed, contrasts = contrasts, smooths = sm$smooths,
                  cov = cov, cov_inverse = cov_inverse, correlation = rescor, prior = check_prior(prior), family = family, sparse = control$sparse_x)
+    if (!is.null(cl$offset)) spec$offset_vars <- intersect(all.vars(cl$offset), names(data))
     if (is.null(REML)) REML <- family$family == "gaussian" && family$link == "identity"
     M <- build_model(spec, frame)
     if (isTRUE(control$setup_only)) return(list(M = M, spec = spec, frame = frame, call = cl, formula = formula, REML = REML, nAGQ = nAGQ, control = control)) # for turboglmm_many()
@@ -502,10 +518,11 @@ update.turboglmm <- function(object, formula., ..., evaluate = TRUE) {
 
 # The model frame. If the data are complete, the copies made by na.omit() are avoided.
 complete_frame <- function(call, env, default_action) {
-    fast <- default_action && identical(getOption("na.action"), "na.omit")
+    fast <- default_action && is.null(call$subset) && identical(getOption("na.action"), "na.omit")
     if (fast) { call$na.action <- quote(stats::na.pass); frame <- eval(call, env); fast <- !any(vapply(frame, anyNA, TRUE, recursive = TRUE)); call$na.action <- NULL }
     if (!fast) frame <- eval(call, env)
-    for (v in names(frame)) if (is.factor(x <- frame[[v]]) && any(tabulate(x, nlevels(x)) == 0L)) { a <- attr(x, "contrasts"); x <- x[, drop = TRUE]; attr(x, "contrasts") <- a; frame[[v]] <- x }
+    # A factor response retains its reference level after subsetting or omitting missing values.
+    for (v in names(frame)[-1L]) if (is.factor(x <- frame[[v]]) && any(tabulate(x, nlevels(x)) == 0L)) { a <- attr(x, "contrasts"); x <- x[, drop = TRUE]; attr(x, "contrasts") <- a; frame[[v]] <- x }
     frame
 }
 
@@ -539,8 +556,7 @@ build_model <- function(spec, frame) {
     for (o in list(frame[["(offset)"]], fx$offset)) if (!is.null(o)) off <- off + as.numeric(o)
     resp <- make_response(frame_response(frame), stats::model.weights(frame), spec$family)
     spec$family <- limited_family(spec$family, resp)
-    check_support(resp, spec$family$family, !is.null(spec$ziformula))
-    if (spec$family$family %in% c("gaussian", "t") && n > 1L && all(resp$y == resp$y[1L]) && all(off == off[1L])) stop("the response has the same value in all rows used", call. = FALSE)
+    check_support(resp, spec$family$family, !is.null(spec$ziformula), off)
     zi <- if (is.null(spec$ziformula)) NULL else sub_design(spec$zi_fixed, frame)
     dp <- disp_design(spec$disp_fixed, frame, spec$family); resp <- known_dispersion(resp, dp)
     terms <- make_terms(spec$bars, frame, spec$cov, spec$cov_inverse); smooths <- NULL
@@ -599,7 +615,7 @@ fit_model <- function(M, spec, frame, call, formula, REML, nAGQ, start, control)
     dropped <- setdiff(seq_along(M$xnames), M$ox$keep)
     if (length(dropped)) message("fixed-effect columns dropped because they are linear combinations of others: ", paste(M$xnames[dropped], collapse = ", "))
     if (control$separation == "penalize" && is_binomial(name) && !REML && !several && !isTRUE(spec$prior$soft) && !isTRUE(spec$prior$beta_prec > 0) && is.null(spec$survey) && known_separation(M, spec$family$link)) {
-        message(separation_note); spec$prior$soft <- TRUE; start <- NULL # a fit without the penalty would be discarded
+        message(separation_note); spec$auto_soft <- spec$prior$soft <- TRUE; start <- NULL # a fit without the penalty would be discarded
     }
     if (isTRUE(spec$prior$soft)) {
         if (!is_binomial(name)) stop("the penalty 'soft' is available only for binary and binomial responses", call. = FALSE)
@@ -816,7 +832,7 @@ fit_model <- function(M, spec, frame, call, formula, REML, nAGQ, start, control)
     sep <- separation(out)
     if (sep && control$separation == "penalize" && !REML && !several && is_binomial(name)) {
         message(separation_note)
-        spec$prior$soft <- TRUE
+        spec$auto_soft <- spec$prior$soft <- TRUE
         return(fit_model(M, spec, frame, call, formula, REML, if (asked_auto) "auto" else nAGQ0, NULL, control))
     }
     if (length(out$fit$at_limit)) warning("the standard deviation of ", paste(out$fit$at_limit, collapse = " and "), " is at its upper limit: groups seem to have this feature entirely or not at all; see check_fit()", call. = FALSE)
@@ -852,7 +868,7 @@ refit_ml <- function(object, quiet = FALSE) {
     soft <- isTRUE(object$spec$prior$soft)
     if (!object$REML && !soft) return(object)
     if (!quiet) message("model refitted by maximum likelihood", if (object$REML) " (REML = FALSE)" else " without the penalty")
-    spec <- object$spec; spec$prior$soft <- FALSE; M <- engine_of(object)$model; M$data$soft <- 0
+    spec <- object$spec; spec$auto_soft <- spec$prior$soft <- FALSE; M <- engine_of(object)$model; M$data$soft <- 0
     ctl <- object$control; if (soft) ctl$separation <- "warn"
     f <- function() fit_model(M, spec, object$frame, object$call, object$formula, FALSE, object$nAGQ, if (soft) NULL else object, ctl)
     if (soft) suppressWarnings(f()) else f()
@@ -1281,6 +1297,9 @@ make_fit <- function(M, spec, frame, call, formula, REML, nAGQ, r, ptr, control,
     re <- raw_ranef(M, if (nAGQ > 1L) mo else st)
     inv <- if (isTRUE(M$sorted)) NULL else order(M$perm)
     eta <- if (is.null(inv)) as.numeric(st$eta) else as.numeric(st$eta)[inv]
+    # The ordinal engine centers X. Report eta on the same scale as the
+    # thresholds above, so that cuts - eta is unchanged by centering.
+    if (f$ncat > 0L) eta <- eta + shift
     er <- lapply(seq_along(M$data$parts), function(j) if (is.null(inv)) as.numeric(st$eta_random[, j]) else as.numeric(st$eta_random[inv, j])); names(er) <- names(M$data$parts)
     npar <- p + nt + na
     ll <- -r$value + soft

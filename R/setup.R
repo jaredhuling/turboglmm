@@ -75,7 +75,7 @@ exact_gaussian <- function(object) object$family$family == "gaussian" && object$
 # One model frame holding the response and the raw variables of every part of the
 # model, so that terms such as log(x) or poly(x, 2) can be evaluated in each part.
 frame_formula <- function(fixed, bars, others, data) {
-    env <- environment(fixed); bars <- lapply(bars, function(b) { if (is_mm(b$group)) b$group <- 1; b }) # see membership_frame()
+    env <- environment(fixed); bars <- lapply(bars, function(b) { if (is_mm(b$group)) b$group <- 1; b }) # see matrix_frame()
     vars <- unique(c(all.vars(fixed[[3L]]), unlist(lapply(bars, function(b) c(all.vars(b$lhs), all.vars(b$group)))), unlist(lapply(others, all.vars))))
     n <- NROW(eval(fixed[[2L]], data, env))
     for (g in unique(unlist(lapply(bars, function(b) all.vars(b$group)))))
@@ -105,14 +105,38 @@ quick_factor <- function(x) {
     u <- sort(unique(x)); l <- as.character(u); if (anyDuplicated(l)) return(as.factor(x))
     structure(match(x, u), levels = l, class = "factor")
 }
-group_factor <- function(group, data, sep = ":") {
-    vars <- all.vars(group)
-    if (!length(vars)) return(factor(rep("all", NROW(data[[1L]])))) # as in exp(x + y | 1)
-    f <- lapply(vars, function(v) data[[v]])
-    miss <- vapply(f, is.null, TRUE)
-    if (any(miss)) stop("grouping variable not found: ", paste(vars[miss], collapse = ", "), call. = FALSE)
-    if (length(f) == 1L) { g <- quick_factor(f[[1L]]); return(if (any(tabulate(g, nlevels(g)) == 0L)) droplevels(g) else g) }
-    interaction(lapply(f, as.factor), sep = sep, drop = TRUE, lex.order = TRUE)
+# Split a nested group at formula operators only. In particular, the variables
+# inside a call such as ceiling(id / 3) are not separate grouping factors.
+group_parts <- function(group) {
+    if (is.call(group) && (identical(group[[1L]], quote(`:`)) || identical(group[[1L]], quote(`+`))) && length(group) == 3L)
+        c(group_parts(group[[2L]]), group_parts(group[[3L]]))
+    else list(group)
+}
+group_factor <- function(group, data, env = parent.frame()) {
+    if (!length(all.vars(group))) return(factor(rep("all", nrow(data)))) # as in exp(x + y | 1)
+    parts <- group_parts(group)
+    f <- lapply(parts, function(e) {
+        x <- if (is.symbol(e)) data[[as.character(e)]] else eval(e, data, env)
+        if (is.null(x)) stop("grouping variable not found: ", deparse1(e), call. = FALSE)
+        if (!is.atomic(x) || !is.null(dim(x)) || length(x) != nrow(data) || anyNA(x))
+            stop("'", deparse1(e), "' must give one nonmissing group per row; try creating the grouping column before fitting", call. = FALSE)
+        g <- quick_factor(x)
+        if (any(tabulate(g, nlevels(g)) == 0L)) g <- droplevels(g)
+        if (length(parts) > 1L) {
+            # Escape separators within a component so ("a:b", "c") and ("a", "b:c") stay distinct.
+            lev <- levels(g)
+            if (any(grepl("[:%]", lev))) levels(g) <- gsub(":", "%3A", gsub("%", "%25", lev, fixed = TRUE), fixed = TRUE)
+        }
+        g
+    })
+    if (length(f) == 1L) f[[1L]] else interaction(f, sep = ":", drop = TRUE, lex.order = TRUE)
+}
+
+new_groups <- function(t, newdata) {
+    vars <- if (is.null(t$group_vars)) all.vars(t$group) else t$group_vars
+    if (!all(vars %in% names(newdata))) stop("grouping variable not in 'newdata': ", t$name, "; use re.form = NA for predictions without random effects", call. = FALSE)
+    if (is.symbol(t$group)) return(as.character(newdata[[as.character(t$group)]]))
+    as.character(group_factor(t$group, newdata, t$env))
 }
 
 # ---- designs ---------------------------------------------------------------
@@ -175,7 +199,10 @@ make_terms <- function(bars, data, cov = NULL, cov_inverse = NULL) {
             if (!is.null(cov[[b$name]]) || !is.null(cov_inverse[[b$name]])) stop("known covariance matrices are not available for the levels in mm()", call. = FALSE)
             W <- membership(b$group, data, b$env)$W; W <- W[, Matrix::colSums(W != 0) > 0, drop = FALSE]; if (!ncol(W)) stop(sprintf("no row belongs to a level of %s", b$name), call. = FALSE)
             g <- factor(colnames(W)[membership_slots(W)$lev[, 1L] + 1L], levels = colnames(W)) # one of the levels of each row; W has all of them
-        } else g <- group_factor(b$group, data)
+        } else {
+            if (is.call(b$group)) b$group_vars <- intersect(all.vars(b$group), names(data))
+            g <- group_factor(b$group, data, b$env)
+        }
         if (!is.null(P <- coordinates_of(b, data))) { out[[i]] <- make_position_term(b, P, g); next }
         if (!length(all.vars(b$group))) stop(sprintf("the random effects in (%s | %s) have a constant as their group; this is available for processes in time or space, for example exp(x + y | 1)", b$label, deparse1(b$group)), call. = FALSE)
         if (is_curve(b)) { m <- list(Z = b$Z); b$Z <- NULL } else m <- term_matrix(b, data)
@@ -295,16 +322,19 @@ make_response <- function(y, w, family) {
     if (name == "cumulative") {
         if (!is.factor(y)) y <- factor(y, ordered = TRUE)
         y <- droplevels(y); lev <- levels(y); ncat <- length(lev)
+        if (any(w == 0) && any(w > 0) && any(tabulate(y[w > 0], ncat) == 0L))
+            stop("an ordinal category occurs only in rows with zero weight; remove those rows before fitting", call. = FALSE)
         if (ncat < 3L) stop("an ordinal response needs at least 3 categories; use family = binomial for 2", call. = FALSE)
         y <- as.numeric(y)
     } else if (is_binomial(name)) {
         if (is.matrix(y)) {
             if (ncol(y) != 2L) stop("a matrix response must have two columns: successes and failures", call. = FALSE)
+            if (any(!is.finite(y)) || any(y < 0)) stop("successes and failures must be finite and nonnegative", call. = FALSE)
             size <- y[, 1L] + y[, 2L]; y <- y[, 1L]
         } else {
             if (is.character(y)) stop("a binomial response cannot be a character vector; use a factor, whose first level is the failure, or a comparison such as I(y == \"", y[1L], "\")", call. = FALSE)
             if (is.factor(y)) {
-                y <- droplevels(y); lev <- levels(y)
+                lev <- levels(y) # the first level is failure even if every observed response is a success
                 if (length(lev) > 2L) message("the response has ", length(lev), " levels; '", lev[1L], "' is modeled as failure and all others as success")
                 y <- as.numeric(y != lev[1L])
             }
@@ -368,17 +398,37 @@ known_dispersion <- function(resp, dp) {
 # Rows that contribute to the likelihood. As in glm(), only these count as observations.
 used_rows <- function(resp) resp$wt > 0 & resp$size > 0
 # Which bounds occur in an ordered beta response: 1 for 0, 2 for 1, 3 for both.
-bounds_in <- function(y, name) if (name == "ordbeta") as.integer(any(y == 0) + 2L * any(y == 1)) else 0L
-check_support <- function(resp, name, zi) {
+bounds_in <- function(resp, name) {
+    if (name != "ordbeta") return(0L)
+    y <- resp$y[used_rows(resp)]
+    as.integer(any(y == 0) + 2L * any(y == 1))
+}
+# Reuse the design only when the same rows contribute to the likelihood.
+# Both the ordered-beta cutpoints and the engine's response vectors depend on y.
+replace_response <- function(M, spec, frame, y) {
+    resp <- make_response(y, stats::model.weights(frame), spec$family)
+    if (resp$ncat != M$data$family$ncat) stop("the new response has a different number of categories", call. = FALSE)
+    if (!identical(used_rows(M$resp), used_rows(resp))) return(build_model(spec, frame))
+    check_support(resp, spec$family$family, !is.null(spec$ziformula), M$offset)
+    M$resp <- known_dispersion(resp, M$dp)
+    M$data$family$bounds <- bounds_in(resp, spec$family$family)
+    for (v in c("y", "size", "wt")) M$data[[v]] <- M$resp[[v]][M$perm]
+    M
+}
+
+check_support <- function(resp, name, zi, off = NULL) {
     y <- resp$y
+    if (name %in% c("gaussian", "t") && length(y) > 1L && all(y == y[1L]) && !is.null(off) && all(off == off[1L]))
+        stop("the response has the same value in all rows used", call. = FALSE)
     if ((is_count(name) || name == "tweedie") && all(y == 0)) warning("every response is zero, so the estimates are at the limit of their range and have no meaning", call. = FALSE)
     if (name %in% c("Gamma", "inverse.gaussian", "lognormal") && any(if (zi) y < 0 else y <= 0))
         stop(sprintf("the %s family needs a positive response%s", name, if (any(y < 0)) "" else "; for exact zeros add ziformula = ~ 1 or use family = tweedie()"), call. = FALSE)
     if (name == "tweedie" && all(y > 0)) message("no response is zero, whereas the tweedie family is intended for data with exact zeros; Gamma(link = \"log\") and lognormal() are alternatives")
     if (name == "ordbeta") {
         if (any(y < 0 | y > 1)) stop("the ordbeta family needs values from 0 to 1; a response between a and b can be rescaled as (y - a) / (b - a)", call. = FALSE)
-        if (all(y == 0 | y == 1)) stop("every response is 0 or 1; use family = binomial", call. = FALSE)
-        if (all(y > 0 & y < 1)) message("no response equals 0 or 1, so the ordbeta family is the same as beta_family()")
+        y <- y[used_rows(resp)]
+        if (length(y) && all(y == 0 | y == 1)) stop("every response is 0 or 1; use family = binomial", call. = FALSE)
+        if (length(y) && all(y > 0 & y < 1)) message("no response equals 0 or 1, so the ordbeta family is the same as beta_family()")
     }
     if (name == "beta" && any(y >= 1 | (if (zi) y < 0 else y <= 0)))
         stop("the beta family needs values strictly between 0 and 1", if (all(y <= 1 & y >= 0)) "; for exact zeros or ones use family = ordbeta()" else "", call. = FALSE)
@@ -448,7 +498,7 @@ engine_data <- function(resp, offset, X, Xdisp, Xzi, terms, family, prior, corre
     data <- list(y = rows(resp$y), size = rows(resp$size), wt = rows(resp$wt), offset = rows(offset),
                  X = if (is_sparse(ox$X)) column_storage(rows(ox$X)) else unname(rows(ox$X)),
                  logdet_x = if (ncol(ox$B)) sum(log(abs(if (is_sparse(ox$X)) ox$scale else diag(ox$B)))) else 0,
-                 family = list(code = tab$code, link_code = link_codes[[family$link]], limit = if (is.null(family$limit)) 0 else family$limit, disp = disp, shape = isTRUE(tab$shape), zi = zi, ncat = resp$ncat, bounds = bounds_in(resp$y, name)),
+                 family = list(code = tab$code, link_code = link_codes[[family$link]], limit = if (is.null(family$limit)) 0 else family$limit, disp = disp, shape = isTRUE(tab$shape), zi = zi, ncat = resp$ncat, bounds = bounds_in(resp, name)),
                  Xdisp = if (disp) unname(rows(od$X)) else matrix(0, 0L, 0L),
                  Xzi = if (zi) unname(rows(oz$X)) else matrix(0, 0L, 0L),
                  beta_prec = prior$beta_prec, beta_pen = rep(if (pen) 1 else 0, ncol(ox$B)), cov_shape = prior$cov_shape,

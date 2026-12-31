@@ -168,7 +168,7 @@ shape_value <- function(object) switch(object$family$family, t = exp(object$aux$
 
 category_probs <- function(object, eta) {
     cuts <- object$aux$cuts; F <- object$family$linkinv
-    P <- cbind(sapply(cuts, function(k) F(k - eta)), 1); P <- matrix(P, length(eta))
+    P <- cbind(matrix(F(outer(-eta, cuts, "+")), nrow = length(eta)), 1)
     out <- P - cbind(0, P[, -ncol(P), drop = FALSE])
     colnames(out) <- engine_of(object)$model$resp$levels; out
 }
@@ -182,7 +182,8 @@ fitted.turboglmm <- function(object, ...) {
         mu <- response_mean(object$family$family, object$family$linkinv(object$linear.predictors), i$phi, i$shape)
         if (is.null(i$pzi)) mu else mu * (1 - i$pzi)
     }
-    stats::napredict(object$na.action, if (is.matrix(out)) out else stats::setNames(out, rownames(object$frame)))
+    if (is.matrix(out)) rownames(out) <- rownames(object$frame) else names(out) <- rownames(object$frame)
+    stats::napredict(object$na.action, out)
 }
 
 #' Residuals of a mixed model
@@ -218,6 +219,7 @@ residuals.turboglmm <- function(object, type = c("pearson", "response", "quantil
             v <- response_var(name, mu0, i$phi, i$shape, i$wt, i$size)
             if (!is.null(i$pzi)) v <- (1 - i$pzi) * (v + i$pzi * m^2)
             r <- r / sqrt(v)
+            if (is_binomial(name)) r[i$size == 0] <- 0
         }
     }
     stats::naresid(object$na.action, stats::setNames(r, rownames(object$frame)))
@@ -330,11 +332,25 @@ predict.turboglmm <- function(object, newdata = NULL, type = c("response", "link
         lev <- lapply(M$terms, function(t) if (!use_re && !is_smooth(t)) rep(0L, object$nobs) else term_index(t))
     } else {
         newdata <- as.data.frame(newdata)
+        # model.frame() also looks in the formula environment. A training vector
+        # found there can silently replace a missing predictor, even in a new order.
+        fixed <- if (is.null(M$fx$own_terms)) M$fx$terms else M$fx$own_terms
+        expr <- c(list(fixed, M$dp$terms, M$zi$terms), object$spec$smooths)
+        if (use_re || marginal) expr <- c(expr, lapply(object$spec$bars, `[[`, "lhs"))
+        required <- intersect(unlist(lapply(expr, all.vars)), names(object$frame))
+        miss <- setdiff(required, names(newdata))
+        if (length(miss)) stop("predictor not in 'newdata': ", paste(miss, collapse = ", "), call. = FALSE)
         fx <- new_fixed_design(M$fx, newdata); X <- fx$X
         sm <- lapply(M$smooths, smooth_design, newdata)
         for (i in seq_along(sm)) if (length(k <- M$smooths[[i]]$fixed)) { colnames(sm[[i]]$Xf) <- k; X <- cbind(X, sm[[i]]$Xf) }
         off <- rep(0, nrow(X)); o <- fx$offset; if (!is.null(o)) off <- off + o
-        if (!is.null(object$call$offset)) off <- off + eval(object$call$offset, newdata, environment(object$formula))
+        if (!is.null(object$call$offset)) {
+            missing_offset <- setdiff(object$spec$offset_vars, names(newdata))
+            if (length(missing_offset)) stop("offset variable not in 'newdata': ", paste(missing_offset, collapse = ", "), call. = FALSE)
+            o <- eval(object$call$offset, newdata, environment(object$formula))
+            if (!length(o) %in% c(1L, nrow(X))) stop("the offset must supply one value per row of 'newdata'", call. = FALSE)
+            off <- off + as.numeric(o)
+        }
         d2 <- function(m) { f <- stats::model.frame(m$terms, newdata, xlev = m$xlev, na.action = stats::na.pass); if (length(all.vars(m$terms))) stats::model.matrix(m$terms, f, contrasts.arg = m$contrasts) else matrix(1, nrow(newdata), ncol(m$X), dimnames = list(NULL, colnames(m$X))) }
         dn <- if (!is.null(object$aux$disp)) new_dispersion(M$dp, newdata, future || type == "disp" || is_truncated(object$family$family)); Xd <- dn$X; if (!is.null(dn$offset)) offd <- dn$offset; Xz <- if (!is.null(M$zi)) d2(M$zi)
         Z <- lapply(M$terms, function(t) if (is_smooth(t)) sm[[t$smooth[1L]]]$rand[[t$smooth[2L]]] else if (is_position(t)) matrix(1, nrow(newdata), 1L) else if (!use_re && !marginal) matrix(0, nrow(newdata), t$k)
@@ -345,9 +361,7 @@ predict.turboglmm <- function(object, newdata = NULL, type = c("response", "link
                 if (!use_re) return(rep(0L, nrow(newdata))) # 0: leave the term out
                 if (is_position(t)) return(position_lookup(t, newdata, allow.new.levels))
                 if (has_members(t)) return(match_members(t, newdata, allow.new.levels))
-                vars <- all.vars(t$group); if (!all(vars %in% names(newdata))) stop("grouping variable not in 'newdata': ", t$name, "; use re.form = NA for predictions without random effects", call. = FALSE)
-                g <- if (length(vars) == 1L) as.character(newdata[[vars]]) else do.call(paste, c(lapply(newdata[vars], as.character), sep = ":"))
-                i <- match(g, t$levels)
+                i <- match(new_groups(t, newdata), t$levels)
                 if (anyNA(i) && !allow.new.levels) stop(sprintf("'newdata' has levels of '%s' that were not in the data; use allow.new.levels = TRUE", t$name), call. = FALSE)
                 i
             })
@@ -372,9 +386,9 @@ predict.turboglmm <- function(object, newdata = NULL, type = c("response", "link
         re[[k]] <- re[[k]] + rowSums(Z[[i]] * b)
     }
     phi <- if (is.null(object$aux$disp)) rep(1, nr) else exp(re$disp + log_dispersion(Xd, object$aux$disp))
-    if (type == "disp") return(phi * exp(offd))
+    if (type == "disp") return(if (is.null(newdata)) stats::napredict(object$na.action, phi * exp(offd)) else phi * exp(offd))
     pz <- if (is.null(object$aux$zi)) rep(0, nr) else stats::plogis(re$zi + as.numeric(Xz[, names(object$aux$zi), drop = FALSE] %*% object$aux$zi))
-    if (type == "zprob") return(pz)
+    if (type == "zprob") return(if (is.null(newdata)) stats::napredict(object$na.action, pz) else pz)
     bn <- names(object$coefficients)[!is.na(object$coefficients)]
     eta <- off + as.numeric(X[, bn, drop = FALSE] %*% object$coefficients[bn]) + re$cond
     linkinv <- object$family$linkinv
@@ -401,7 +415,15 @@ predict.turboglmm <- function(object, newdata = NULL, type = c("response", "link
     if (type != "link") { h <- 1e-5 * pmax(se, 1e-6); se <- se * abs(to_mean(eta + h) - to_mean(eta - h)) / (2 * h) }
     names(se) <- rn
     if (interval != "none") return(interval_output(object, fit, lim, if (want_se) se, rn, is.null(newdata)))
-    list(fit = fit, se.fit = se)
+    prediction_output(object, fit, se, is.null(newdata))
+}
+
+prediction_output <- function(object, fit, se, in_sample) {
+    if (in_sample) {
+        fit <- stats::napredict(object$na.action, fit)
+        if (!is.null(se)) se <- stats::napredict(object$na.action, se)
+    }
+    if (is.null(se)) fit else list(fit = fit, se.fit = se)
 }
 
 # Mean of the response averaged over the random effects. The random part of the
@@ -416,7 +438,7 @@ marginal_mean <- function(object, X, off, Z, Xd, Xz, type, se.fit, rn, in_sample
     # the derivatives for the fixed effects are those for the linear predictor times the design
     a <- which(f$cond); b <- which(!f$cond); d <- f$slope(f$par); v <- d^2 * row_quad(f$X, f$V[a, a, drop = FALSE])
     if (length(b)) { J <- num_jacobian(function(x) f$mean(replace(f$par, b, x)), f$par[b]); v <- v + 2 * d * rowSums(as.matrix(f$X %*% f$V[a, b, drop = FALSE]) * J) + rowSums((J %*% f$V[b, b, drop = FALSE]) * J) }
-    list(fit = fit, se.fit = stats::setNames(sqrt(pmax(v, 0)), rn))
+    prediction_output(object, fit, stats::setNames(sqrt(pmax(v, 0)), rn), in_sample)
 }
 # The mean of the response as a function of the reported parameters and theta, their values `par`,
 # and their covariance matrix V. With average = FALSE the random effects are set to zero.
@@ -504,7 +526,9 @@ newrow_variance <- function(object, Xb, Z, lev, theta = TRUE, known = FALSE) {
     } else engine_newrow_cpp(e$ptr, Zs, ls, own, !few)
     v <- as.numeric(r$var) + extra
     if (p) {
-        Xi <- (if (is.null(M$center)) Xb else sweep(Xb, 2L, M$center[M$ox$keep])) %*% M$ox$B # internal scale
+        # The reported link predictor is X beta + Z b, even when the ordinal
+        # likelihood uses centered X and correspondingly shifted thresholds.
+        Xi <- Xb %*% M$ox$B
         D <- if (!few) as.matrix(Xi) - r$D
     } else D <- matrix(0, n, 0L)
     V <- it$V; rest <- seq_len(ncol(V) - p) + p; full <- theta && !known && length(rest) && !anyNA(V) && !object$REML
@@ -573,8 +597,10 @@ simulate.turboglmm <- function(object, nsim = 1L, seed = NULL, re.form = NA, ...
              else eta + sqrt(phi / i$wt) * engine_color_cpp(engine_of(object)$ptr, c(object$internal$theta, object$internal$aux), matrix(stats::rnorm(n)))[order(M$perm)]
         if (is_binomial(name)) {
             if (is.matrix(y0)) return(structure(cbind(y, i$size - y), dimnames = list(NULL, colnames(y0))))
-            if (is.factor(y0)) return(factor(levels(y0)[1L + y], levels = levels(y0)))
-            y <- y / i$size
+            # A factor can represent a single trial, but a grouped draw may be a proportion.
+            if (is.factor(y0) && nlevels(y0) == 2L && all(i$size == 1))
+                return(factor(levels(y0)[1L + y], levels = levels(y0)))
+            y <- y / pmax(1, i$size) # zero trials contribute zero successes
         }
         y
     })
@@ -616,16 +642,16 @@ refit_response <- function(object, newresp = NULL, newweights = NULL, hessian = 
         if (!is.numeric(newweights) || length(newweights) != nrow(frame) || any(!is.finite(newweights))) stop("'newweights' must contain one finite number for each of the ", nrow(frame), " rows used in the fit", call. = FALSE)
         frame[["(weights)"]] <- as.numeric(newweights)
     }
-    before <- used_rows(M$resp); M$resp <- known_dispersion(make_response(newresp, stats::model.weights(frame), object$family), M$dp)
-    if (!identical(before, used_rows(M$resp))) M <- build_model(object$spec, frame) # the rows used determine the coordinates of the fixed effects
-    if (M$resp$ncat != M$data$family$ncat) stop("the new response has a different number of categories", call. = FALSE)
-    M$data$family$bounds <- bounds_in(M$resp$y, object$family$family)
-    M$data$y <- M$resp$y[M$perm]; M$data$size <- M$resp$size[M$perm]; M$data$wt <- M$resp$wt[M$perm]
+    spec <- object$spec; start <- object
+    if (isTRUE(spec$auto_soft)) {
+        # Decide separation anew. An explicitly requested penalty stays in force.
+        spec$auto_soft <- spec$prior$soft <- FALSE; M$data$soft <- 0; start <- NULL
+    }
+    M <- replace_response(M, spec, frame, newresp)
     ctl <- object$control; ctl$hessian <- hessian
     if (isTRUE(object$corrected)) ctl$hessian <- TRUE
-    spec <- object$spec
     spec$refitted <- isTRUE(spec$refitted) || !is.null(newresp) || !is.null(newweights)
-    out <- fit_model(M, spec, frame, object$call, object$formula, object$REML, object$nAGQ, object, ctl)
+    out <- fit_model(M, spec, frame, object$call, object$formula, object$REML, object$nAGQ, start, ctl)
     if (isTRUE(object$corrected)) correct_laplace(out) else out
 }
 

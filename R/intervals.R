@@ -21,8 +21,8 @@ check_interval <- function(object, interval, type, level) {
     if (several_predictors(object)) stop("prediction intervals are not available for models with random effects in 'ziformula' or 'dispformula'; use simulate()", call. = FALSE)
 }
 interval_output <- function(object, fit, lim, se, rn, in_sample) {
-    m <- cbind(fit = as.numeric(fit), lwr = as.numeric(lim[[1L]]), upr = as.numeric(lim[[2L]])); rownames(m) <- rn; if (in_sample) m <- stats::napredict(object$na.action, m)
-    if (is.null(se)) m else list(fit = m, se.fit = se)
+    m <- cbind(fit = as.numeric(fit), lwr = as.numeric(lim[[1L]]), upr = as.numeric(lim[[2L]])); rownames(m) <- rn
+    prediction_output(object, m, se, in_sample)
 }
 # Limits for a new observation in each row. `lev` contains the levels of the grouping factors, or is NULL for a new group, whose random effects have the
 # estimated covariance matrices.

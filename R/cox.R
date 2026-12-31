@@ -98,12 +98,11 @@ cox_build <- function(spec, frame) {
     M$fx$X <- dense_x(M$fx$X); if (!is.null(w <- stats::model.weights(frame))) M$resp$wt <- as.numeric(w); M$cox <- TRUE; M
 }
 
-turboglmm_cox <- function(cl, formula, data, contrasts, nAGQ, entry, control, env, REML = NULL, cov = NULL) {
+turboglmm_cox <- function(cl, mfc, formula, data, contrasts, nAGQ, entry, control, env, REML = NULL, cov = NULL) {
     sm <- extract_smooths(formula); if (length(sm$smooths)) no_cox("a smooth term")
     pf <- parse_formula(sm$fixed); if (is.data.frame(data)) pf <- expand_dot(pf, data); st <- split_strata(pf$fixed); pf$fixed <- st$fixed
     if (length(mats <- matrix_terms(pf$fixed, data))) stop("Cox models do not accept a matrix from the Matrix package. Use an ordinary matrix, for example ", names(mats)[1L], " <- as.matrix(", names(mats)[1L], ")", call. = FALSE)
     if (any(vapply(pf$bars, function(b) is_mm(b$group), TRUE))) no_cox("mm()")
-    mfc <- cl[c(1L, match(c("data", "subset", "weights", "offset", "na.action", "id"), names(cl), 0L))]; mfc[[1L]] <- quote(stats::model.frame)
     mfc$formula <- frame_formula(pf$fixed, pf$bars, lapply(st$strata, function(e) call("~", e)), data); frame <- complete_frame(mfc, env, is.null(cl$na.action) && is.null(attr(data, "na.action")))
     if (nrow(frame) == 0L) stop("no complete observations", call. = FALSE)
     spec <- list(fixed = pf$fixed, bars = pf$bars, dispformula = ~ 1, zi_fixed = NULL, disp_fixed = ~ 1, contrasts = contrasts, smooths = list(), prior = check_prior(NULL), family = structure(list(family = "cox", link = "log", linkfun = log, linkinv = exp), class = "family"), sparse = control$sparse_x, strata = st$strata, entry = entry, cov = check_cov(cov, pf$bars))

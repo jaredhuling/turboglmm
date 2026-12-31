@@ -136,9 +136,13 @@ print.turboglmm_family <- function(x, ...) {
 limited_family <- function(family, resp) {
     count <- family$family %in% c("poisson", "nbinom2", "nbinom1", "tweedie") && family$link == "identity"
     if (!count && !(family$family == "binomial" && family$link == "log")) return(family)
-    d <- family$limit
-    if (is.null(d)) d <- if (count) limit_width * mean(resp$y[resp$wt > 0]) else limit_width
-    if (!is.finite(d) || d <= 0) return(family)
+    # A refit may have a different mean or a different set of positive weights.
+    d <- if (count) limit_width * mean(resp$y[resp$wt > 0]) else limit_width
+    if (!is.finite(d) || d <= 0) {
+        link <- stats::make.link(family$link)
+        family$limit <- NULL; family$linkinv <- link$linkinv; family$mu.eta <- link$mu.eta
+        return(family)
+    }
     soft <- function(x) d * ifelse(x > 30 * d, x / d, log1p(exp(pmin(x / d, 30))))
     family$limit <- d
     family$linkinv <- if (count) function(eta) soft(eta) else function(eta) exp(-soft(-eta))

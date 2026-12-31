@@ -330,10 +330,7 @@ simulate_study <- function(study, plan, seed, level) {
     tryCatch(suppressMessages(suppressWarnings({
         o <- study$object; S <- study$setup; y <- simulate.turboglmm(o, 1L)[[1L]]; frame <- S$frame; frame[[1L]] <- y; M <- S$M
         if (o$family$family == "cumulative") M <- build_model(S$spec, frame)
-        else {
-            M$resp <- known_dispersion(make_response(y, NULL, o$family), M$dp); check_support(M$resp, o$family$family, !is.null(S$spec$ziformula)); M$data$family$bounds <- bounds_in(M$resp$y, o$family$family)
-            for (v in c("y", "size", "wt")) M$data[[v]] <- M$resp[[v]][M$perm]
-        }
+        else M <- replace_response(M, S$spec, frame, y)
         fit <- fit_model(M, S$spec, frame, S$call, S$formula, S$REML, S$nAGQ, NULL, S$control)
         if (!fit$fit$converged) bad
         else if (plan$test %in% c("difference", "ratio", "oddsratio")) {

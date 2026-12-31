@@ -77,10 +77,15 @@ cluster_ids <- function(object, cluster, independent = TRUE) {
         if (!length(own)) stop("a grouping variable is needed for a model whose only random effects are smooth terms, for example ~ id", call. = FALSE)
         i <- own[which.min(vapply(M$terms[own], function(t) nlevels(t$f), 1L))]; f <- M$terms[[i]]$f; label <- M$terms[[i]]$name }
     } else if (inherits(cluster, "formula")) {
-        label <- deparse1(cluster[[length(cluster)]]); env <- environment(object$formula); data <- eval(object$call$data, env)
-        v <- all.vars(cluster); fr <- object$frame
-        f <- if (all(v %in% names(fr))) group_factor(cluster[[length(cluster)]], fr)
-             else { g <- group_factor(cluster[[length(cluster)]], as.data.frame(data)); if (!is.null(object$na.action)) g <- g[-object$na.action]; if (length(g) != n) stop("the variable in 'cluster' does not match the data of the fit; pass it as a vector", call. = FALSE); droplevels(g) }
+        label <- deparse1(cluster[[length(cluster)]])
+        # A cluster outside the formula still has to follow the fitted rows,
+        # including a subset that merely reordered the observations.
+        fr <- object$frame
+        if (!all(all.vars(cluster) %in% names(fr))) {
+            fr <- original_data(object)
+            if (is.null(fr)) stop("the variable in 'cluster' does not match the data of the fit; pass it as a vector", call. = FALSE)
+        }
+        f <- group_factor(cluster[[length(cluster)]], fr, environment(cluster))
     } else { f <- droplevels(as.factor(cluster)); label <- if (independent) "cluster" else "group" }
     if (length(f) != n) stop(sprintf("'cluster' has %d elements but the fit used %d observations", length(f), n), call. = FALSE)
     if (anyNA(f)) stop("'cluster' has missing values", call. = FALSE)

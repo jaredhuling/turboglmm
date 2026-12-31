@@ -40,14 +40,23 @@ membership_columns <- function(bars, data) {
     g <- Filter(is_mm, lapply(bars, `[[`, "group")); if (!length(g)) return(NULL)
     names(g) <- vapply(g, deparse1, ""); g <- g[!duplicated(names(g))]; env <- bars[[1L]]$env; lapply(g, membership, data, env)
 }
-# The model frame with these matrices as columns. Rows with an unknown membership are treated as rows with missing values.
-membership_frame <- function(members, call, env, default_action, response) {
-    n <- vapply(members, function(m) nrow(m$W), 1L); if (any(n != n[1L])) stop("the terms with mm() have different numbers of rows", call. = FALSE)
-    f0 <- call$formula; if (n[1L] != response) stop(sprintf("%s has %d rows, but the data have %d", names(members)[1L], n[1L], response), call. = FALSE)
-    number <- seq_len(n[1L]); number[Reduce(`|`, lapply(members, `[[`, "missing"))] <- NA; frame <- complete_frame(numbered_call(call, env, number), env, default_action); i <- frame[[".row_number"]]
-    if (anyNA(i)) stop("the levels in mm() are missing in some rows, which 'na.action' does not remove", call. = FALSE)
-    old <- attr(frame, "terms"); tt <- stats::terms(f0); at <- match(".row_number", names(attr(old, "dataClasses"))); attr(tt, "predvars") <- attr(old, "predvars")[-(at + 1L)]; attr(tt, "dataClasses") <- attr(old, "dataClasses")[-at]
-    frame[[".row_number"]] <- NULL; attr(frame, "terms") <- tt
+# Sparse predictors and membership matrices must follow exactly the same row
+# selection, including repeated rows and permutations that preserve the row count.
+matrix_frame <- function(members, mats, call, env, default_action, response, data) {
+    number <- seq_len(response)
+    if (length(members)) {
+        n <- vapply(members, function(m) nrow(m$W), 1L); if (any(n != n[1L])) stop("the terms with mm() have different numbers of rows", call. = FALSE)
+        if (n[1L] != response) stop(sprintf("%s has %d rows, but the data have %d", names(members)[1L], n[1L], response), call. = FALSE)
+        number[Reduce(`|`, lapply(members, `[[`, "missing"))] <- NA
+    }
+    key <- ".row_number"
+    while (key %in% c(names(data), all.vars(call$formula))) key <- paste0(key, "_")
+    frame <- complete_frame(numbered_call(call, data, number, key), env, default_action); i <- frame[[key]]
+    if (anyNA(i)) stop("missing row indices or levels in mm() that 'na.action' does not remove", call. = FALSE)
+    old <- attr(frame, "terms"); tt <- stats::terms(call$formula); at <- match(key, names(attr(old, "dataClasses")))
+    attr(tt, "predvars") <- attr(old, "predvars")[-(at + 1L)]; attr(tt, "dataClasses") <- attr(old, "dataClasses")[-at]
+    frame[[key]] <- NULL; attr(frame, "terms") <- tt
+    for (l in names(mats)) frame[[l]] <- column_storage(mats[[l]][i, , drop = FALSE])
     for (l in names(members)) {
         W <- members[[l]]$W[i, , drop = FALSE]; s <- Matrix::rowSums(W); frame[[l]] <- W; one <- function(k) if (k == 1L) "row" else "rows"
         if (members[[l]]$given && (k <- sum(abs(s - 1) > 1e-6))) message(sprintf("the weights in %s do not add up to one in %d %s; they are used as given", l, k, one(k)))

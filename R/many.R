@@ -31,20 +31,25 @@
 #' @export
 turboglmm_many <- function(formula, data, responses, family = stats::gaussian(), ..., ddf = NULL, cores = 1L) {
     if (!inherits(formula, "formula") || length(formula) != 2L) stop("'formula' must be one-sided, for example ~ x + (1 | id)", call. = FALSE)
-    data <- as.data.frame(data); family <- resolve_family(family, parent.frame()); dots <- list(...)
+    data <- as.data.frame(data); dots <- list(...)
+    if (is.null(fixed_theta(family))) family <- resolve_family(family, parent.frame())
     if (any(c("subset", "na.action") %in% names(dots))) stop("'subset' and 'na.action' are not available in turboglmm_many()", call. = FALSE)
     Y <- if (is.character(responses)) data[responses] else as.data.frame(responses, stringsAsFactors = FALSE)
     if (nrow(Y) != nrow(data)) stop(sprintf("'responses' has %d rows but 'data' has %d", nrow(Y), nrow(data)), call. = FALSE)
     if (is.null(names(Y))) names(Y) <- paste0("y", seq_along(Y))
     names(Y) <- make.unique(names(Y)); env <- environment(formula)
-    f <- stats::as.formula(call("~", as.name(".response"), formula[[2L]]), env = env)
-    call_fit <- function(y, ...) { d <- data; d$.response <- y; do.call(turboglmm, c(list(f, d, family), dots, list(...))) }
+    if (is.character(responses) && "." %in% all.vars(formula))
+        data <- data[setdiff(names(data), setdiff(responses, all.vars(formula)))]
+    key <- ".response"
+    while (key %in% c(names(data), all.vars(formula))) key <- paste0(key, "_")
+    f <- stats::as.formula(call("~", as.name(key), formula[[2L]]), env = env)
+    call_fit <- function(y, ...) { d <- data; d[[key]] <- y; do.call(turboglmm, c(list(f, d, family), dots, list(...))) }
     complete <- !vapply(Y, anyNA, TRUE); shared <- NULL
     if (any(complete) && family$family != "cumulative") {
         ctl <- if (is.null(dots$control)) turboglmm_control() else dots$control; ctl$setup_only <- TRUE
         d2 <- dots; d2$control <- NULL; d <- data
         for (y in Y[complete]) { # a response that the family does not allow is reported in its own row
-            d$.response <- y; shared <- tryCatch(do.call(turboglmm, c(list(f, d, family), d2, list(control = ctl))), error = function(e) NULL)
+            d[[key]] <- y; shared <- tryCatch(do.call(turboglmm, c(list(f, d, family), d2, list(control = ctl))), error = function(e) NULL)
             if (!is.null(shared)) break
         }
         if (!is.null(shared)) { rows <- seq_len(nrow(data)); if (!is.null(a <- attr(shared$frame, "na.action"))) rows <- rows[-a]; shared$control$setup_only <- NULL }
@@ -55,8 +60,7 @@ turboglmm_many <- function(formula, data, responses, family = stats::gaussian(),
             if (is.null(shared) || !complete[j]) call_fit(Y[[j]])
             else {
                 y <- Y[[j]][rows]; M <- shared$M; frame <- shared$frame; frame[[1L]] <- y
-                M$resp <- known_dispersion(make_response(y, stats::model.weights(frame), family), M$dp); check_support(M$resp, family$family, !is.null(shared$spec$ziformula))
-                for (v in c("y", "size", "wt")) M$data[[v]] <- M$resp[[v]][M$perm]
+                M <- replace_response(M, shared$spec, frame, y)
                 fit_model(M, shared$spec, frame, shared$call, shared$formula, shared$REML, shared$nAGQ, NULL, shared$control)
             }
         }, error = function(e) { note(e); NULL }), warning = function(w) { note(w); invokeRestart("muffleWarning") }, message = function(m) { note(m); invokeRestart("muffleMessage") })

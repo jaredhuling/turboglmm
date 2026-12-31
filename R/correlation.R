@@ -26,7 +26,7 @@ position_parts <- function(e) if (is.call(e) && identical(e[[1L]], as.name("+"))
 
 make_correlation <- function(s, frame, terms, tab_lev) {
     n <- nrow(frame); type <- s$type
-    g <- if (is.null(s$group)) factor(rep(1L, n)) else group_factor(s$group, frame)
+    g <- if (is.null(s$group)) factor(rep(1L, n)) else group_factor(s$group, frame, s$env)
     gname <- if (is.null(s$group)) "all rows" else paste0("'", deparse1(s$group), "'")
     for (t in terms) if (!is.null(t$f) && nlevels(t$f) > 1L && any(t$f != t$f[match(levels(g), g)][as.integer(g)]))
         stop(sprintf("rows of the same group of %s in 'correlation' belong to different levels of '%s'. Each grouping factor of the random effects must be constant within these groups", gname, t$name), call. = FALSE)
